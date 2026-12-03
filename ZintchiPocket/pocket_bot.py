@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Zintchi Pocket — بوت تداول لحساب الديمو في Pocket Option (الإصدار 2، مبني من جديد).
+Zintchi Pocket 4 — بوت تداول لحساب الديمو في Pocket Option، لأكثر من شخص (كل واحد حسابه) + بوت تيليجرام وتطبيق داخله.
 
 • يتصل بسيرفر الديمو فقط، وكل صفقة تنرسل بـ isDemo=1 (ما يلمس الحساب الحقيقي أبدًا).
 • 12 بوت تحليل (منها محرك شموع يابانية مخصص لبوكت) ← نظام استنتاج يتعلم لكل مدة صفقة.
@@ -17,17 +17,22 @@ Zintchi Pocket — بوت تداول لحساب الديمو في Pocket Option 
 import base64
 import bisect
 import hashlib
+import hmac
 import json
 import math
 import os
+import platform
 import random
 import re
 import secrets
+import shutil
 import socket
 import sqlite3
 import ssl
 import struct
+import subprocess
 import sys
+import tarfile
 import threading
 import time
 import urllib.error
@@ -46,7 +51,7 @@ try:
 except Exception:
     pass
 
-VERSION = "3.1"
+VERSION = "4.0"
 
 # ============ الإعدادات (تتغير من الصفحة، وتنحفظ في settings.json) ============
 PORT = 8000
@@ -197,15 +202,17 @@ def po_url_ok(url):
 
 def redact(t):
     t = re.sub(r'("session"\s*:\s*")[^"]+(")', r"\1***\2", str(t))
-    for sec in (PO_SSID, TG_TOKEN):
+    secs = [PO_SSID] + [a.ssid for a in list(globals().get("ACCOUNTS", {}).values())]
+    for sec in secs + [TG_TOKEN]:
         if sec and len(sec) > 8:
             t = t.replace(sec, "***")
-    try:
-        ss = po_auth(PO_SSID)["session"] if PO_SSID else ""
-        if len(ss) > 8:
-            t = t.replace(ss, "***")
-    except ValueError:
-        pass
+    for sec in secs:
+        try:
+            ss = po_auth(sec)["session"] if sec else ""
+            if len(ss) > 8:
+                t = t.replace(ss, "***")
+        except ValueError:
+            pass
     t = re.sub(r"[\w.+-]+@[\w-]+\.[\w.-]+", "***@***", t)
     return re.sub(r"\b[0-9a-fA-F]{24,}\b", "***", t)
 
@@ -265,14 +272,18 @@ def po_variants(d):
     return res
 
 
-def po_login_gate():
-    """حماية من الدخول المتكرر (يخلي المنصة تقفل الجلسة)."""
+PO_LOGINS_BY = {}
+
+
+def po_login_gate(key=""):
+    """حماية من الدخول المتكرر (يخلي المنصة تقفل الجلسة) — لكل حساب لحاله."""
+    q = PO_LOGINS if not key else PO_LOGINS_BY.setdefault(key, deque(maxlen=20))
     now = time.time()
-    if len([t for t in PO_LOGINS if now - t < 600]) >= 10:
+    if len([t for t in q if now - t < 600]) >= 10:
         return False
-    if PO_LOGINS and now - PO_LOGINS[-1] < PO_LOGIN_GAP[0]:
-        time.sleep(PO_LOGIN_GAP[0] - (now - PO_LOGINS[-1]))
-    PO_LOGINS.append(time.time())
+    if q and now - q[-1] < PO_LOGIN_GAP[0]:
+        time.sleep(PO_LOGIN_GAP[0] - (now - q[-1]))
+    q.append(time.time())
     return True
 
 
@@ -557,9 +568,12 @@ class POFeed(BaseFeed):
     """Pocket Option عبر Socket.IO — سيرفر الديمو فقط، و isDemo=1 بالدخول وبكل صفقة."""
     name = "pocket"
 
-    def __init__(s, ssid=None, urls=None, connect=True, wait=15):
+    def __init__(s, ssid=None, urls=None, connect=True, wait=15, pref=None, on_pref=None):
         BaseFeed.__init__(s)
         s.auth = po_auth(ssid if ssid is not None else PO_SSID)
+        s.pref = pref if pref is not None else PO_PREF       # أنجح طريقة دخول (لكل حساب)
+        s.on_pref = on_pref or save_settings
+        s.closed = False
         s.urls = [u for u in (urls or PO_URLS) if po_url_ok(u)]
         s.ws, s.url, s.pending_bin, s.rej_txt, s.t_auth = None, None, None, "", time.time()
         s.by_action, s.samples, s.probe_done, s.subs, s.hist_req = {}, {}, False, [], {}
@@ -571,12 +585,12 @@ class POFeed(BaseFeed):
         errs, rej = [], []
         variants = po_variants(s.auth)
         plan = [(vi, ui) for vi in range(len(variants)) for ui in range(len(s.urls))]
-        pv, pu = PO_PREF.get("v"), PO_PREF.get("u")
+        pv, pu = s.pref.get("v"), s.pref.get("u")
         if pv is not None and pu is not None and (pv, pu) in plan:
             plan.remove((pv, pu))
             plan.insert(0, (pv, pu))
         for vi, ui in plan[:6]:
-            if not po_login_gate():
+            if not po_login_gate(s.auth["session"][:24] if s.pref is not PO_PREF else ""):
                 s.err = "دخلت مرات كثيرة بوقت قصير — أنتظر دقايق عشان المنصة ما تقفل الجلسة"
                 return False
             url = s.urls[ui]
@@ -602,9 +616,9 @@ class POFeed(BaseFeed):
                 time.sleep(0.1)
             if s.authed:
                 s.t_auth = time.time()
-                if PO_PREF.get("v") != vi or PO_PREF.get("u") != ui:
-                    PO_PREF.update(v=vi, u=ui)
-                    save_settings()
+                if s.pref.get("v") != vi or s.pref.get("u") != ui:
+                    s.pref.update(v=vi, u=ui)
+                    s.on_pref()
                 threading.Thread(target=s._keepalive, args=(s.gen,), daemon=True).start()
                 return True
             rej.append(s.rej_txt or ("رفض" if s.unauth else "ما رد"))
@@ -625,7 +639,7 @@ class POFeed(BaseFeed):
 
     def _keepalive(s, gen):
         """ping كل 20 ثانية. ولو السيرفر سكت 90 ثانية (اتصال ميت بدون ما ينقفل) نقفله عشان يعيد الاتصال."""
-        while s.gen == gen and FEED_GEN == gen and s.alive():
+        while s.gen == gen and not s.closed and s.alive():
             time.sleep(KEEPALIVE[0])
             ws = s.ws
             if ws is not None and time.time() - ws.last_rx > KEEPALIVE[1]:
@@ -649,6 +663,7 @@ class POFeed(BaseFeed):
         s.authed = False
 
     def close(s):
+        s.closed = True
         if s.ws is not None:
             s.ws.close()
 
@@ -1012,7 +1027,7 @@ class SimFeed(BaseFeed):
         return round(p, 6)
 
     def _loop(s):
-        while s.run and FEED_GEN == s.gen:
+        while s.run:
             t = srv()
             for sym in s.px:
                 s.tick(sym, t, s._step(sym))
@@ -1564,7 +1579,9 @@ def analyze(ser, now):
     ph = (now % 60) / 60.0 * 2 * math.pi
     feats["ph_s"], feats["ph_c"] = math.sin(ph), math.cos(ph)
     r = cread(c)
-    return {"feats": feats, "votes": votes, "notes": notes, "patterns": c.patterns, "shape": shape_vec(c),
+    rd = r["reads"].get(60) or r["reads"].get(15)
+    lv = {"sup": rd["ctx"]["sup"], "res": rd["ctx"]["res"], "atr": rd["ctx"]["atr"]} if rd else {}
+    return {"levels": lv, "feats": feats, "votes": votes, "notes": notes, "patterns": c.patterns, "shape": shape_vec(c),
             "price": c.p, "t": now, "er": er, "vol5": c.vol5, "story": r["story"], "cverdict": r["verdict"], "cscore": r["score"]}
 
 
@@ -1628,6 +1645,25 @@ def conf_bin(p):
     return i
 
 
+CROSS_SIG = ("council", "cl", "mem", "tr60", "tr15", "z15", "lv", "cs60", "cs15", "m30", "dip", "bb15", "mh60", "dv60", "fib")
+CROSS_CTX = ("er", "adx", "sq", "loc60", "bbw")
+
+
+def cross_feats(x):
+    """ميزات النموذج الثاني: كل إشارة لحالها + «إشارة × سياق» (مثلًا: نمط شموع × مكانه، زخم × قوة الترند).
+    كذا يتعلّم إن نفس الإشارة تنفع بسوق وتخرب بسوق ثاني."""
+    out = {k: x[k] for k in CROSS_SIG if x.get(k)}
+    for a in CROSS_SIG:
+        va = x.get(a)
+        if not va:
+            continue
+        for b in CROSS_CTX:
+            vb = x.get(b)
+            if vb:
+                out[a + "*" + b] = va * vb
+    return out
+
+
 def regime_of(an):
     """نوع السوق: T = ترند ماشي، R = متذبذب. كل محلل له دقة مختلفة بكل نوع."""
     return "T" if an.get("er", 0.0) > 0.35 else "R"
@@ -1651,6 +1687,7 @@ class Brain:
     def __init__(s):
         s.lk = threading.RLock()
         s.models = {h: FTRL() for h in HORIZONS}
+        s.models2 = {h: FTRL(alpha=0.04) for h in HORIZONS}   # النموذج الثاني: يتعلّم «تركيبات» الإشارات مع نوع السوق
         s.cal = {h: [[0.0, 0.0] for _ in CONF_BINS] for h in HORIZONS}        # [صح، عدد] لكل درجة ثقة
         s.ev = {h: {"n": 0, "w": 0, "pre_n": 0, "pre_w": 0} for h in HORIZONS}
         s.recent = {h: deque(maxlen=400) for h in HORIZONS}
@@ -1753,18 +1790,33 @@ class Brain:
         lo_loss = wilson_lo(n - w, n)            # أقل نسبة خسارة محتملة
         return 1 - lo_loss < 1.0 / (1.0 + (PAYOUT_REF[0] or 0.85))   # حتى أفضل تقدير للفوز تحت نقطة التعادل
 
+    def p_pair(s, h, x):
+        """احتمال الصعود من النموذجين (الأساسي + نموذج التركيبات)."""
+        p1 = s.models[h].predict(x)
+        if s.models2[h].seen < 200:
+            return p1, p1
+        return p1, s.models2[h].predict(cross_feats(x))
+
+    def p_of(s, h, x):
+        p1, p2 = s.p_pair(h, x)
+        return (p1 + p2) / 2.0
+
     def predict(s, an, payout):
-        """لكل مدة: احتمال الصعود، الاتجاه، الثقة المعايرة، القيمة المتوقعة. ويرجّع أفضل مدة."""
+        """لكل مدة: احتمال الصعود، الاتجاه، الثقة المعايرة، القيمة المتوقعة. ويرجّع أفضل مدة.
+        المدة ما تنفع إلا لو النموذجين متفقين على الاتجاه (استنتاج من زاويتين)."""
         out = {}
         with s.lk:
             for h in HORIZONS:
                 x = s.x_for(an, h)
-                p = s.models[h].predict(x)
+                p1, p2 = s.p_pair(h, x)
+                p = (p1 + p2) / 2.0
                 conf, nb = s.calibrated(h, p)
                 d = "BUY" if p >= 0.5 else "SELL"
                 ev = conf * payout - (1 - conf) if payout else -1
-                out[h] = {"p": p, "dir": d, "conf": conf, "bin_n": nb, "ev": ev, "ok": s.qualified(h), "x": x}
-        cands = [(v["ev"], h) for h, v in out.items() if v["ok"] and v["conf"] >= MIN_CONF and v["ev"] > 0 and v["bin_n"] >= 25]
+                split = (p1 - 0.5) * (p2 - 0.5) < 0
+                out[h] = {"p": p, "p1": p1, "p2": p2, "split": split, "dir": d, "conf": conf, "bin_n": nb, "ev": ev,
+                          "ok": s.qualified(h), "x": x}
+        cands = [(v["ev"], h) for h, v in out.items() if v["ok"] and not v["split"] and v["conf"] >= MIN_CONF and v["ev"] > 0 and v["bin_n"] >= 25]
         best = max(cands)[1] if cands else None
         return out, best
 
@@ -1777,7 +1829,7 @@ class Brain:
         with s.lk:
             p = preds.get(h)
             if p is None:
-                p = s.models[h].predict(xs[h])
+                p = s.p_of(h, xs[h])
             if evaluate:
                 right = (p >= 0.5) == up
                 if source == "pre":
@@ -1790,6 +1842,7 @@ class Brain:
                     cb = s.cal[h][conf_bin(p)]
                     cb[0], cb[1] = cb[0] * dec + right, cb[1] * dec + 1
             s.models[h].update(xs[h], y, 0.5 if source == "pre" else 1.0)
+            s.models2[h].update(cross_feats(xs[h]), y, 0.5 if source == "pre" else 1.0)
             reg = regime_of(an)
             for b, v in an["votes"].items():
                 if abs(v) >= 0.2 and b in s.bot:
@@ -1849,6 +1902,7 @@ class Brain:
     def dump(s):
         with s.lk:
             return {"v": 2, "models": {str(h): m.dump() for h, m in s.models.items()},
+                    "models2": {str(h): m.dump() for h, m in s.models2.items()},
                     "cal": {str(h): v for h, v in s.cal.items()}, "ev": {str(h): v for h, v in s.ev.items()},
                     "bot": {b: {str(h): v for h, v in d.items()} for b, d in s.bot.items()}, "pat": s.pat,
                     "mem": [[list(v), {str(h): o for h, o in out.items()}] for v, out in list(s.mem) if out],
@@ -1864,6 +1918,8 @@ class Brain:
                 k = str(h)
                 if k in d.get("models", {}):
                     s.models[h].load(d["models"][k])
+                if k in (d.get("models2") or {}):
+                    s.models2[h].load(d["models2"][k])
                 if k in d.get("cal", {}) and len(d["cal"][k]) == len(CONF_BINS):   # تغيّر عدد الدرجات = تبدأ من جديد
                     s.cal[h] = [list(map(float, v)) for v in d["cal"][k]]
                 if k in d.get("ev", {}):
@@ -1953,6 +2009,59 @@ def deliberate(brain, an, d, h):
     txt.append(("✅ القرار: ندخل." if ok else "⏸ القرار: ننتظر — " + why))
     return {"ok": ok, "agree": agree, "p_ev": p_ev, "exp": xr, "why": why, "regime": regime, "text": txt,
             "pro": [b for _, b in pro[:4]], "con": [b for _, b in con[:4]]}
+
+
+def fmt_px(v):
+    return ("%.5f" % v).rstrip("0").rstrip(".") if v is not None else "—"
+
+
+def conclude(L, h=None):
+    """الاستنتاج: يبني «قضية الشراء» و«قضية البيع» من المحللين (موزونة بصدقهم)، ويحدد المستوى اللي يلغي الفكرة،
+    ويطلع خلاصة واضحة بجملة وحدة — مثل محلل يكتب تقرير قبل الصفقة."""
+    an, pred, best = L["an"], L["pred"], L.get("best")
+    h = h or best or 60
+    reg = regime_of(an)
+    bull, bear = [], []
+    for b, v in an["votes"].items():
+        if abs(v) < 0.25:
+            continue
+        w = abs(BRAIN.bot_edge(b, h, reg)) + 0.02
+        item = (w * abs(v), "%s: %s" % (BOT_AR[b].split(" ", 1)[1], an["notes"].get(b, "")))
+        (bull if v > 0 else bear).append(item)
+    bull.sort(reverse=True)
+    bear.sort(reverse=True)
+    sb, ss = sum(w for w, _ in bull), sum(w for w, _ in bear)
+    pv = pred[h]
+    d = pv["dir"]
+    lv = an.get("levels") or {}
+    p0 = an.get("price")
+    a = lv.get("atr") or 0
+    if d == "BUY":
+        lvl = lv.get("sup") if lv.get("sup") is not None else (p0 - 2 * a if p0 and a else None)
+        inval = "لو السعر نزل تحت %s (الدعم) الفكرة تنلغي" % fmt_px(lvl) if lvl else ""
+        target = lv.get("res")
+    else:
+        lvl = lv.get("res") if lv.get("res") is not None else (p0 + 2 * a if p0 and a else None)
+        inval = "لو السعر طلع فوق %s (المقاومة) الفكرة تنلغي" % fmt_px(lvl) if lvl else ""
+        target = lv.get("sup")
+    tot = sb + ss
+    tilt = (sb - ss) / tot if tot else 0.0
+    side = "الشراء" if d == "BUY" else "البيع"
+    agree_models = not pv.get("split")
+    if best is None:
+        head = "⏸ ما فيه فرصة تستاهل الحين"
+        why = "الثقة أو الجاهزية ما تكفي، أو النموذجين مختلفين" if pv.get("split") else "الثقة أو الجاهزية ما تكفي"
+    else:
+        jd = L.get("judge") or {}
+        head = ("✅ %s %s" % (side, dur_ar(h))) if jd.get("ok", True) else "⏸ %s مرشّح لكن الحكم قال ننتظر" % side
+        why = "قضية %s أقوى (%d%% من وزن الأدلة)%s" % (side, round(100 * max(sb, ss) / tot) if tot else 50,
+                                                     "، والنموذجين متفقين" if agree_models else "")
+    summ = "%s — %s. السوق %s." % (head, why, "ماشي بترند" if reg == "T" else "متذبذب")
+    if target is not None and best is not None:
+        summ += " الهدف القريب %s." % fmt_px(target)
+    return {"head": head, "summary": summ, "bull": [t for _, t in bull[:4]], "bear": [t for _, t in bear[:4]],
+            "invalid": inval, "tilt": round(tilt, 2), "models": [round(100 * pv.get("p1", pv["p"])), round(100 * pv.get("p2", pv["p"]))],
+            "conf": round(100 * pv["conf"], 1), "h": h, "dir": d}
 
 
 class EntryTimer:
@@ -2075,7 +2184,7 @@ class Learner:
         with s.brain.lk:
             for h in HORIZONS:
                 xs[h] = s.brain.x_for(an, h)
-                preds[h] = s.brain.models[h].predict(xs[h])
+                preds[h] = s.brain.p_of(h, xs[h])
         s.brain.remember(an)
         dec = None
         if s.source != "pre":            # قرار «لو كنت بتدخل الحين» ← ينحفظ بدفتر الخبرة بعد ما تبان النتيجة
@@ -2158,6 +2267,11 @@ def db():
         c.execute("CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT)")
         c.execute("""CREATE TABLE IF NOT EXISTS trades (id TEXT PRIMARY KEY, t REAL, sym TEXT, asset TEXT, sig TEXT, amount REAL,
                      dur INTEGER, conf REAL, kind TEXT, status TEXT, result TEXT, profit REAL, open REAL, close REAL, msg TEXT, why TEXT)""")
+        c.execute("CREATE TABLE IF NOT EXISTS users (uid TEXT PRIMARY KEY, name TEXT, role TEXT, ssid TEXT, pref TEXT, cfg TEXT, created REAL)")
+        try:   # النسخ القديمة: عمود صاحب الصفقة
+            c.execute("ALTER TABLE trades ADD COLUMN uid TEXT")
+        except sqlite3.OperationalError:
+            pass
         c.commit()
         _DB[0] = c
     return _DB[0]
@@ -2438,7 +2552,16 @@ BT = {}
 
 
 # ============ الإعدادات ============
-def apply_setting(k, v):
+USER_KEYS = ("AUTO", "AMOUNT", "MAX_OPEN", "MAX_PER_HOUR", "DAILY_STOP_LOSS", "DAILY_TAKE_PROFIT",
+             "LOSS_STREAK_PAUSE", "PAUSE_MIN", "MIN_PAYOUT", "MIN_CONF", "ENTRY_SMART", "TG_SIGNALS")   # كل حساب له قيمه
+TG_ADMINS = []      # Chat ID المسؤولين (يوافقون على المستخدمين الجدد)
+TUNNEL = True       # رابط عام للتطبيق داخل تيليجرام (عن طريق cloudflared — مجاني وبدون حساب)
+PUBLIC_URL = ""     # لو عندك رابط https خاص فيك (اختياري)
+APP_URL = [""]      # رابط التطبيق داخل تيليجرام (يتحدّث لحاله)
+
+
+def check_setting(k, v):
+    """يتأكد من القيمة وحدودها ← (True، القيمة) أو (False، السبب)."""
     if k not in SETTINGS:
         return False, "إعداد غير معروف: %s" % k
     typ, lo, hi, ar = SETTINGS[k]
@@ -2447,25 +2570,37 @@ def apply_setting(k, v):
             v = v if isinstance(v, bool) else str(v).lower() in ("1", "true", "on", "yes", "نعم")
         else:
             v = typ(v)
+            if typ is float and not math.isfinite(v):
+                raise ValueError
             if (lo is not None and v < lo) or (hi is not None and v > hi):
                 return False, "%s لازم بين %s و %s" % (ar, lo, hi)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return False, "قيمة غلط لـ %s" % ar
-    globals()[k] = v
-    return True, "%s = %s" % (ar, v)
+    return True, v
+
+
+def apply_setting(k, v):
+    ok, r = check_setting(k, v)
+    if not ok:
+        return False, r
+    globals()[k] = r
+    return True, "%s = %s" % (SETTINGS[k][3], r)
 
 
 def save_settings():
     try:
         with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
-            json.dump({"ver": 20, "settings": {k: globals()[k] for k in SETTINGS},
-                       "telegram": {"token": TG_TOKEN, "chat": TG_CHAT}, "pocket": {"ssid": PO_SSID, "pref": PO_PREF}},
+            json.dump({"ver": 40, "settings": {k: globals()[k] for k in SETTINGS},
+                       "telegram": {"token": TG_TOKEN, "chat": TG_CHAT, "admins": TG_ADMINS},
+                       "app": {"tunnel": TUNNEL, "public_url": PUBLIC_URL},
+                       "pocket": {"ssid": PO_SSID, "pref": PO_PREF}},
                       f, ensure_ascii=False, indent=1)
     except OSError as e:
         print("تعذّر حفظ الإعدادات:", e)
 
 
 def load_settings():
+    global TUNNEL, PUBLIC_URL
     try:
         with open(SETTINGS_FILE, encoding="utf-8") as f:
             d = json.load(f)
@@ -2485,95 +2620,16 @@ def load_settings():
         globals()["TG_TOKEN"] = str(tg["token"]).strip()
     if not os.environ.get("TG_CHAT") and tg.get("chat"):
         globals()["TG_CHAT"] = str(tg["chat"]).strip()
-
-
-# ============ تيليجرام ============
-class Telegram:
-    def __init__(s):
-        s.q, s.ok, s.err, s.off = deque(maxlen=200), False, "", 0
-        s.ev = threading.Event()
-        threading.Thread(target=s._sender, daemon=True).start()
-        threading.Thread(target=s._poller, daemon=True).start()
-
-    def api(s, method, params, timeout=35):
-        url = "https://api.telegram.org/bot%s/%s" % (TG_TOKEN, method)
-        data = urllib.parse.urlencode(params).encode()
-        with urllib.request.urlopen(urllib.request.Request(url, data=data), timeout=timeout) as r:
-            return json.loads(r.read().decode())
-
-    def send(s, html):
-        if TG_TOKEN and TG_CHAT:
-            s.q.append(html)
-            s.ev.set()
-
-    def _sender(s):
-        while True:
-            s.ev.wait(5)
-            s.ev.clear()
-            while s.q and TG_TOKEN and TG_CHAT:
-                m = s.q.popleft()
-                try:
-                    s.api("sendMessage", {"chat_id": TG_CHAT, "text": m, "parse_mode": "HTML", "disable_web_page_preview": 1}, 20)
-                    s.ok, s.err = True, ""
-                except Exception as e:
-                    s.ok, s.err = False, redact(str(e))[:120]
-                    time.sleep(3)
-                time.sleep(0.05)
-
-    def _poller(s):
-        while True:
-            if not TG_TOKEN:
-                time.sleep(5)
-                continue
-            try:
-                r = s.api("getUpdates", {"offset": s.off, "timeout": 25}, 35)
-                for u in r.get("result", []):
-                    s.off = u["update_id"] + 1
-                    m = u.get("message") or {}
-                    chat = str((m.get("chat") or {}).get("id", ""))
-                    txt = (m.get("text") or "").strip()
-                    if not txt.startswith("/"):
-                        continue
-                    if not TG_CHAT:
-                        if txt.startswith("/start") and chat:   # نعرضها بالصفحة وأنت تختار (ما نربط تلقائيًا)
-                            fr = m.get("from") or {}
-                            TG_SEEN[chat] = (fr.get("first_name") or "") + (" @" + fr["username"] if fr.get("username") else "")
-                        continue   # حماية: ما نربط أي محادثة تلقائيًا (أي شخص يكتب للبوت كان ياخذ التحكم) — الربط من tg_setup.py
-                    if chat == str(TG_CHAT):
-                        s.send(tg_command(txt.split()[0].split("@")[0].lower()))
-            except Exception as e:
-                s.err = redact(str(e))[:120]
-                time.sleep(10)
-
-
-def tg_command(cmd):
-    if cmd in ("/auto_on", "/on"):
-        apply_setting("AUTO", True)
-        save_settings()
-        return "🤖 <b>التداول التلقائي شغّال</b> — البوت يدخل الصفقات ويختار المدة بنفسه (ديمو)."
-    if cmd in ("/auto_off", "/off"):
-        apply_setting("AUTO", False)
-        save_settings()
-        return "⏸ <b>وقّفت التداول التلقائي.</b>"
-    if cmd in ("/report", "/today"):
-        return day_report_html()
-    if cmd in ("/status", "/start"):
-        f = FEED_REF[0]
-        st = today_stats()
-        return ("<b>Zintchi Pocket</b> %s\n%s\nالتلقائي: %s\nاليوم: %d صفقة · %d ربح · %d خسارة · صافي %+.2f$\n\n"
-                "الأوامر: /auto_on /auto_off /report /status") % (
-            VERSION, "🟢 متصل بالديمو" if f is not None and f.authed else "🔴 مو متصل", "شغّال 🤖" if AUTO else "واقف ⏸",
-            st["n"], st["w"], st["l"], st["pnl"])
-    return "الأوامر: /status /auto_on /auto_off /report"
-
-
-NOTIFY = None
-TG_SEEN = {}   # محادثات كتبت /start للبوت (قبل الربط) — تختار منها بالصفحة
-
-
-def notify(html):
-    if NOTIFY is not None and TG_SIGNALS:
-        NOTIFY.send(html)
+    adm = tg.get("admins") or []
+    if isinstance(adm, (str, int)):
+        adm = [adm]
+    TG_ADMINS[:] = [str(a).strip() for a in adm if str(a).strip().lstrip("-").isdigit()]
+    if TG_CHAT and TG_CHAT not in TG_ADMINS:     # الربط القديم (محادثة وحدة) ← صاحبها مسؤول
+        TG_ADMINS.append(TG_CHAT)
+    app = d.get("app") or {}
+    if "tunnel" in app:
+        TUNNEL = bool(app["tunnel"])
+    PUBLIC_URL = str(app.get("public_url") or "").strip()
 
 
 def html_esc(t):
@@ -2584,28 +2640,884 @@ def sig_ar(sig):
     return "🟢 شراء ▲" if sig == "BUY" else "🔴 بيع ▼"
 
 
-# ============ الصفقات والمخاطر ============
-LAST = {}          # سوق -> آخر تحليل وتوقع
-OPEN = {}          # رقم الصفقة -> الطلب
-RISK = {"paused_until": 0.0, "streak": 0, "why": ""}
-PENDING = {}       # سوق -> دخول ينتظر لحظته (توقيت ذكي)
-TRADE_LK = threading.RLock()   # الصفقات تتعدّل من الحلقة ومن الصفحة بنفس الوقت
-HOUR = deque(maxlen=200)
+def money(v):
+    return ("%+.2f$" % v) if v else "0$"
+
+
+# ============ الحسابات: أكثر من شخص، وكل واحد له حسابه ============
+# كل حساب: توكن بوكت حقه، اتصال حقه، صفقاته وإعداداته ومخاطره. التحليل والتعلّم مشتركين (عقل واحد يتعلم من الكل).
+# التداول التلقائي يشتغل على هذا الجهاز — يعني لو طلعت من تيليجرام أو سكّرت الجوال، البوت يكمل لحاله.
+ROLES_AR = {"admin": "👑 مسؤول", "user": "👤 مستخدم", "pending": "⏳ ينتظر الموافقة", "blocked": "⛔ موقوف"}
+ACCOUNTS = {}
+ACC_LK = threading.RLock()
+SIM_FEED = [None]
+
+
+class Account:
+    def __init__(s, uid, name="", role="user", ssid="", pref=None, cfg=None, created=None):
+        s.uid, s.name, s.role, s.ssid = str(uid), (name or str(uid)).strip()[:60], role, (ssid or "").strip()
+        s.pref, s.cfg = dict(pref or {}), dict(cfg or {})
+        s.created = created or time.time()
+        s.feed = None
+        s.open, s.pending, s.signals = {}, {}, {}
+        s.risk = {"paused_until": 0.0, "streak": 0, "why": ""}
+        s.hour = deque(maxlen=200)
+        s.conn, s.err, s.need_ssid = "يبدأ…", "", not s.ssid
+        s.reconnect, s.dead, s.tries, s.sig_t = False, False, 0, 0.0
+        s.ui, s.thread = {}, None
+
+    def get(s, k):
+        v = s.cfg.get(k)
+        if v is None:
+            return globals()[k]
+        if k == "MIN_CONF":
+            return max(v, MIN_CONF)      # الحساب يقدر يشدّد الثقة بس، ما ينزلها عن حد المسؤول
+        return v
+
+    def set(s, k, v, save=True):
+        if k not in USER_KEYS:
+            return False, "هذا الإعداد للمسؤول بس"
+        ok, r = check_setting(k, v)
+        if not ok:
+            return False, r
+        if k == "MIN_CONF" and r < MIN_CONF:
+            return False, "أقل ثقة ما تنزل عن %.2f (حد المسؤول)" % MIN_CONF
+        s.cfg[k] = r
+        if k == "AUTO" and not r:
+            s.pending.clear()
+        if save:
+            user_save(s)
+        return True, "%s = %s" % (SETTINGS[k][3], r)
+
+    @property
+    def is_tg(s):
+        return s.uid.lstrip("-").isdigit()
+
+    def can_trade(s):
+        return s.role in ("admin", "user")
+
+    def authed(s):
+        f = s.feed
+        return f is not None and f.authed and f.alive() and not f.real_seen
+
+    def view(s):
+        f = s.feed
+        return {"uid": s.uid, "name": s.name, "role": s.role, "role_ar": ROLES_AR.get(s.role, s.role), "conn": s.conn,
+                "err": s.err, "need_ssid": s.need_ssid and s.can_trade(), "linked": bool(s.ssid) or SIM, "authed": s.authed(),
+                "balance": f.balance if f is not None else None, "real_seen": bool(f is not None and f.real_seen),
+                "auto": bool(s.get("AUTO")), "risk": s.risk["why"], "open": len(s.open), "tg": s.is_tg,
+                "settings": {k: s.get(k) for k in USER_KEYS}}
+
+
+def accounts():
+    with ACC_LK:
+        return list(ACCOUNTS.values())
+
+
+def get_acc(uid):
+    return ACCOUNTS.get(str(uid)) if uid is not None else None
+
+
+def user_save(acc):
+    db_exec("INSERT OR REPLACE INTO users (uid,name,role,ssid,pref,cfg,created) VALUES (?,?,?,?,?,?,?)",
+            (acc.uid, acc.name, acc.role, acc.ssid, json.dumps(acc.pref), json.dumps(acc.cfg), acc.created))
+
+
+def user_add(uid, name="", role="user", start=True):
+    with ACC_LK:
+        acc = ACCOUNTS.get(str(uid))
+        if acc is None:
+            acc = ACCOUNTS[str(uid)] = Account(uid, name, role)
+            user_save(acc)
+    if start:
+        acc_start(acc)
+    return acc
+
+
+def user_set_role(acc, role):
+    acc.role = role
+    if role in ("blocked", "pending"):
+        acc.cfg["AUTO"] = False
+        acc.pending.clear()
+        acc.reconnect = True
+    user_save(acc)
+    if role in ("admin", "user"):
+        acc_start(acc)
+
+
+def user_delete(acc):
+    with ACC_LK:
+        ACCOUNTS.pop(acc.uid, None)
+    acc.dead = True
+    acc.cfg["AUTO"] = False
+    db_exec("DELETE FROM users WHERE uid=?", (acc.uid,))
+
+
+def users_load(start=True):
+    """يحمّل الحسابات من قاعدة البيانات. أول مرة: ينقل ربط النسخة القديمة لحساب «هذا الجهاز»."""
+    for uid, name, role, ssid, pref, cfg, created in db_rows("SELECT uid,name,role,ssid,pref,cfg,created FROM users"):
+        try:
+            pr, cf = json.loads(pref or "{}"), json.loads(cfg or "{}")
+        except ValueError:
+            pr, cf = {}, {}
+        ACCOUNTS[uid] = Account(uid, name, role or "user", ssid or "", pr, {k: v for k, v in cf.items() if k in USER_KEYS}, created)
+    for a in TG_ADMINS:
+        acc = ACCOUNTS.get(a) or user_add(a, "المسؤول", "admin", start=False)
+        if acc.role != "admin":
+            acc.role = "admin"
+            user_save(acc)
+    if not any(a.uid == "local" or (a.is_tg and a.uid in TG_ADMINS) for a in accounts()):
+        user_add("local", "هذا الجهاز", "admin", start=False)
+    if PO_SSID:   # ربط قديم (من النسخة 3 أو po_setup.py) ← لحساب المسؤول
+        tgt = ACCOUNTS.get(TG_CHAT) or ACCOUNTS.get("local") or next((a for a in accounts() if a.role == "admin"), None)
+        if tgt is not None and tgt.ssid != PO_SSID:
+            tgt.ssid, tgt.pref, tgt.need_ssid = PO_SSID, dict(PO_PREF), False
+            if AUTO and "AUTO" not in tgt.cfg:
+                tgt.cfg["AUTO"] = True
+            user_save(tgt)
+        globals()["PO_SSID"] = ""
+        PO_PREF.clear()
+        save_settings()
+    if start:
+        for acc in accounts():
+            acc_start(acc)
+
+
+def sim_feed():
+    with ACC_LK:
+        if SIM_FEED[0] is None:
+            SIM_FEED[0] = SimFeed()
+        return SIM_FEED[0]
+
+
+def acc_start(acc):
+    if acc.thread is not None and acc.thread.is_alive():
+        return
+    acc.dead = False
+    acc.thread = threading.Thread(target=acc_conn_loop, args=(acc,), daemon=True)
+    acc.thread.start()
+
+
+def acc_conn_loop(acc):
+    """يحافظ على اتصال الحساب بالديمو: يدخل، ويعيد لو انقطع، ويوقف لو الحساب انوقف."""
+    delay = 5
+    while not acc.dead:
+        try:
+            if not acc.can_trade():
+                if acc.feed is not None and not SIM:
+                    acc.feed.close()
+                acc.feed, acc.conn = None, ROLES_AR.get(acc.role, acc.role)
+                time.sleep(1)
+                continue
+            if SIM:
+                acc.feed, acc.conn, acc.need_ssid = sim_feed(), "محاكاة", False
+                if acc.reconnect:
+                    acc.reconnect = False
+                    acc.tries += 1
+                time.sleep(0.5)
+                continue
+            if not acc.ssid:
+                acc.conn, acc.need_ssid = "ينتظر ربط الحساب", True
+                time.sleep(1)
+                continue
+            if acc.reconnect and acc.feed is not None:
+                acc.feed.close()
+                acc.feed = None
+            if acc.feed is None:
+                acc.reconnect, acc.conn = False, "يتصل بالديمو…"
+                try:
+                    f = POFeed(acc.ssid, pref=acc.pref, on_pref=lambda a=acc: user_save(a))
+                except ValueError as e:
+                    acc.conn, acc.err, acc.need_ssid = "التوكن غلط", str(e), True
+                    acc.tries += 1
+                    time.sleep(3)
+                    continue
+                acc.err = f.err
+                if not f.authed:
+                    f.close()
+                    acc.conn, acc.need_ssid = "ما دخل", f.unauth
+                    acc.tries += 1
+                    wait = 300 if f.unauth else delay
+                    delay = min(delay * 2, 120)
+                    for _ in range(int(wait * 2)):
+                        if acc.reconnect or acc.dead:
+                            break
+                        time.sleep(0.5)
+                    continue
+                acc.feed, acc.need_ssid = f, False
+                acc.tries += 1
+                delay = 5
+            f = acc.feed
+            if not f.alive():
+                acc.conn, acc.err = "انقطع — يعيد الاتصال", f.err
+                f.close()
+                acc.feed = None
+                for _ in range(int(delay * 2)):
+                    if acc.reconnect or acc.dead:
+                        break
+                    time.sleep(0.5)
+                delay = min(delay * 2, 120)
+                continue
+            acc.conn, acc.err = "متصل", (f.err if f.real_seen else "")
+            time.sleep(0.5)
+        except Exception as e:
+            acc.err = "خطأ: %s" % redact(str(e))[:120]
+            time.sleep(2)
+    if acc.feed is not None and not SIM:
+        acc.feed.close()
+    acc.feed = None
+
+
+def link_account(acc, raw, wait=45):
+    """يربط توكن بوكت بالحساب وينتظر الرد الحقيقي من المنصة."""
+    ss = str(raw or "").strip()
+    try:
+        po_auth(ss)
+    except ValueError as e:
+        return {"ok": False, "msg": str(e)}
+    if not acc.can_trade():
+        return {"ok": False, "msg": "حسابك لسا ما انقبل"}
+    t0 = acc.tries
+    acc.ssid, acc.pref, acc.need_ssid, acc.err = ss, {}, False, ""
+    user_save(acc)
+    acc.reconnect = True
+    acc_start(acc)
+    t_end = time.time() + wait
+    while time.time() < t_end:
+        if acc.tries > t0:
+            f = acc.feed
+            if f is not None and f.authed:
+                return {"ok": True, "msg": "تم الدخول للديمو ✓" + (" — الرصيد $%s" % format(f.balance, ",.2f") if f.balance is not None else "")}
+            return {"ok": False, "msg": acc.err or "المنصة رفضت التوكن"}
+        time.sleep(0.2)
+    return {"ok": False, "msg": "حفظته — يحاول يدخل الحين (شوف الحالة)"}
+
+
+def data_feed():
+    """مصدر الأسعار للتحليل: أول حساب متصل (المسؤول أول). التحليل واحد للكل، والصفقات كل واحد من حسابه."""
+    if SIM:
+        return sim_feed()
+    cur = FEED_REF[0]
+    accs = sorted(accounts(), key=lambda a: (a.role != "admin", a.created))
+    if cur is not None and cur.authed and cur.alive() and any(a.feed is cur for a in accs):
+        return cur
+    for a in accs:
+        f = a.feed
+        if f is not None and f.authed and f.alive():
+            return f
+    return None
+
+
+# ============ تيليجرام: بوت لأكثر من شخص + تطبيق بواجهة كاملة ============
+TGBOT = None
+
+
+def B(t, d):
+    return {"text": t, "callback_data": d[:64]}
+
+
+def BW(t, url):
+    return {"text": t, "web_app": {"url": url}}
+
+
+def notify_user(acc, html, kb=None, force=False):
+    """رسالة لصاحب الحساب بتيليجرام (لو حسابه من تيليجرام ورسائله شغّالة)."""
+    if TGBOT is None or acc is None or not acc.is_tg or acc.role == "blocked":
+        return
+    if force or acc.get("TG_SIGNALS"):
+        TGBOT.send(acc.uid, html, kb)
+
+
+def notify_admins(html, kb=None):
+    if TGBOT is None:
+        return
+    for a in TG_ADMINS:
+        TGBOT.send(a, html, kb)
+
+
+def init_data_user(init, token=None, max_age=86400):
+    """يتحقق من توقيع تيليجرام لبيانات التطبيق (initData) ← رقم المستخدم، أو None لو مزوّر/قديم.
+    المفتاح = HMAC_SHA256("WebAppData", توكن البوت) · التوقيع = HMAC_SHA256(المفتاح، الحقول مرتبة)."""
+    token = token if token is not None else TG_TOKEN
+    if not init or not token or len(init) > 8192:
+        return None
+    try:
+        pairs = urllib.parse.parse_qsl(init, keep_blank_values=True, strict_parsing=True)
+    except ValueError:
+        return None
+    d = dict(pairs)
+    h = d.pop("hash", "")
+    if not h or len(d) != len(pairs) - 1:
+        return None
+    dcs = "\n".join("%s=%s" % (k, d[k]) for k in sorted(d))
+    secret = hmac.new(b"WebAppData", token.encode(), hashlib.sha256).digest()
+    if not hmac.compare_digest(hmac.new(secret, dcs.encode(), hashlib.sha256).hexdigest(), h):
+        return None
+    try:
+        age = time.time() - int(d.get("auth_date", "0"))
+        uid = json.loads(d.get("user") or "{}").get("id")
+    except (ValueError, AttributeError):
+        return None
+    if uid is None or age > max_age or age < -300:
+        return None
+    return str(uid)
+
+
+def opp_pick(now, need_ok=True):
+    """أقوى فرصة الحين بين كل الأسواق ← (سوق، تحليله، المدة) أو None."""
+    best = None
+    for sym, L in list(LAST.items()):
+        if now - L.get("t", 0) > 8 or L.get("best") is None:
+            continue
+        if need_ok and not (L.get("judge") or {}).get("ok", True):
+            continue
+        b = L["pred"][L["best"]]
+        if best is None or b["ev"] > best[0]:
+            best = (b["ev"], sym, L)
+    return (best[1], best[2], best[2]["best"]) if best else None
+
+
+def hero_view(now=None):
+    """بطاقة «أقوى فرصة» مع الاستنتاج كامل (لو ما فيه فرصة: أقرب سوق لها وليش لا)."""
+    now = now or srv()
+    f = FEED_REF[0]
+    pk = opp_pick(now, need_ok=False)
+    if pk is None:
+        cands = [(max(v["conf"] for v in L["pred"].values()), s_, L) for s_, L in list(LAST.items()) if now - L.get("t", 0) < 10]
+        if not cands:
+            return None
+        _, sym, L = max(cands, key=lambda z: z[0])
+        h = max(L["pred"], key=lambda k: L["pred"][k]["conf"])
+    else:
+        sym, L, h = pk
+    c = conclude(L, h)
+    c.update(sym=sym, name=f.name_of(sym) if f else sym, ok=pk is not None and (L.get("judge") or {}).get("ok", True),
+             judge=(L.get("judge") or {}).get("text", [])[:4], cverdict=L["an"].get("cverdict", ""), price=L["an"].get("price"),
+             pay=f.payout(sym) if f else None)
+    return c
+
+
+class TGBot:
+    """بوت تيليجرام: قائمة أزرار كاملة (كل شي من داخل المحادثة) + زر يفتح التطبيق بالواجهة الكاملة.
+    كل شخص يكتب /start يصير له حساب خاص (بعد موافقة المسؤول)."""
+
+    def __init__(s, token, start=True):
+        s.token, s.q, s.ev = token, deque(maxlen=800), threading.Event()
+        s.ok, s.err, s.off, s.me, s.menu_url, s.sync = False, "", 0, {}, None, not start
+        s.lk = threading.Lock()
+        if start:
+            threading.Thread(target=s._sender, daemon=True).start()
+            threading.Thread(target=s._poller, daemon=True).start()
+
+    # ---------- الإرسال ----------
+    def api(s, method, params=None, timeout=35):
+        url = "https://api.telegram.org/bot%s/%s" % (s.token, method)
+        p = {k: (json.dumps(v, ensure_ascii=False) if isinstance(v, (dict, list)) else v) for k, v in (params or {}).items() if v is not None}
+        data = urllib.parse.urlencode(p).encode()
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, data=data), timeout=timeout) as r:
+                return json.loads(r.read().decode())
+        except urllib.error.HTTPError as e:
+            try:
+                return json.loads(e.read().decode())
+            except Exception:
+                raise e
+
+    def call(s, method, params):
+        s.q.append((method, params))
+        s.ev.set()
+        if s.sync:
+            s.flush()
+
+    def send(s, chat, html, kb=None):
+        s.call("sendMessage", {"chat_id": chat, "text": html[:4000], "parse_mode": "HTML", "disable_web_page_preview": True,
+                               "reply_markup": {"inline_keyboard": kb} if kb else None})
+
+    def show(s, acc, html, kb, mid=None):
+        """يعرض شاشة: يعدّل نفس الرسالة (تنقّل سلس بين الشاشات) أو يرسل جديدة."""
+        if mid:
+            s.call("editMessageText", {"chat_id": acc.uid, "message_id": mid, "text": html[:4000], "parse_mode": "HTML",
+                                       "disable_web_page_preview": True, "reply_markup": {"inline_keyboard": kb}})
+        else:
+            s.send(acc.uid, html, kb)
+
+    def flush(s):
+        with s.lk:
+            while s.q:
+                method, params = s.q.popleft()
+                try:
+                    r = s.api(method, params, 20)
+                    if r.get("ok"):
+                        s.ok, s.err = True, ""
+                    else:
+                        desc = str(r.get("description", ""))
+                        if "not modified" in desc:
+                            continue
+                        ra = ((r.get("parameters") or {}).get("retry_after"))
+                        if ra and not s.sync:
+                            time.sleep(min(30, int(ra)))
+                            s.q.appendleft((method, params))
+                            continue
+                        if method == "editMessageText":     # الرسالة قديمة/انحذفت ← نرسل جديدة
+                            s.q.appendleft(("sendMessage", {k: v for k, v in params.items() if k != "message_id"}))
+                            continue
+                        s.err = redact(desc)[:120]
+                except Exception as e:
+                    s.ok, s.err = False, redact(str(e))[:120]
+                    if not s.sync:
+                        s.q.appendleft((method, params))
+                        time.sleep(3)
+                        return
+                if not s.sync:
+                    time.sleep(0.04)
+
+    def _sender(s):
+        while True:
+            s.ev.wait(5)
+            s.ev.clear()
+            s.flush()
+
+    def _poller(s):
+        t_setup = 0.0
+        while True:
+            try:
+                if time.time() - t_setup > 3600:
+                    t_setup = time.time()
+                    s.setup()
+                r = s.api("getUpdates", {"offset": s.off, "timeout": 25, "allowed_updates": ["message", "callback_query"]}, 35)
+                if not r.get("ok"):
+                    s.err = redact(str(r.get("description", "")))[:120]
+                    time.sleep(10)
+                    continue
+                s.ok = True
+                for u in r.get("result", []):
+                    s.off = u["update_id"] + 1
+                    try:
+                        s.handle(u)
+                    except Exception as e:
+                        s.err = "رسالة: %s" % redact(str(e))[:100]
+            except Exception as e:
+                s.err = redact(str(e))[:120]
+                time.sleep(10)
+
+    def setup(s):
+        try:
+            me = s.api("getMe", {}, 15)
+            s.me = me.get("result") or {}
+            s.api("setMyCommands", {"commands": [{"command": "start", "description": "القائمة الرئيسية"},
+                                                  {"command": "app", "description": "فتح التطبيق"},
+                                                  {"command": "auto_on", "description": "تشغيل التداول التلقائي"},
+                                                  {"command": "auto_off", "description": "إيقاف التداول التلقائي"},
+                                                  {"command": "report", "description": "تقرير اليوم"},
+                                                  {"command": "link", "description": "ربط حساب بوكت"}]}, 15)
+        except Exception as e:
+            s.err = redact(str(e))[:120]
+        s.menu_url = None
+        s.set_menu(APP_URL[0])
+
+    def set_menu(s, url):
+        """زر «📱 التطبيق» جنب مربع الكتابة — يفتح الواجهة الكاملة داخل تيليجرام."""
+        if url == s.menu_url:
+            return
+        s.menu_url = url
+        mb = {"type": "web_app", "text": "📱 التطبيق", "web_app": {"url": url}} if url else {"type": "commands"}
+        s.call("setChatMenuButton", {"menu_button": mb})
+
+    # ---------- الاستقبال ----------
+    def handle(s, u):
+        if u.get("callback_query"):
+            return s._cb(u["callback_query"])
+        m = u.get("message") or {}
+        chat = m.get("chat") or {}
+        if chat.get("type") != "private" or chat.get("id") is None:
+            return
+        uid, fr = str(chat["id"]), m.get("from") or {}
+        txt = (m.get("text") or "").strip()
+        acc = get_acc(uid)
+        if acc is None or (acc.role == "pending" and txt.startswith("/start")):
+            acc = s.register(uid, fr)
+        if acc.role == "blocked":
+            return
+        if acc.role == "pending":
+            return s.send(uid, "⏳ <b>طلبك وصل للمسؤول</b>\nأول ما يوافق يوصلك إشعار، وتقدر تستخدم البوت بحساب خاص فيك.")
+        looks_auth = '"session"' in txt or txt.startswith('42["auth"')
+        if txt and not txt.startswith("/") and (acc.ui.get("await") == "ssid" or looks_auth):
+            acc.ui.pop("await", None)
+            s.call("deleteMessage", {"chat_id": uid, "message_id": m.get("message_id")})   # خصوصية: نحذف التوكن من المحادثة
+            s.send(uid, "🔐 حذفت رسالتك عشان التوكن ما يبقى بالمحادثة.\n⏳ أدخل المنصة وأتأكد… (لين 45 ثانية)")
+            if s.sync:
+                s._link(acc, txt)
+            else:
+                threading.Thread(target=s._link, args=(acc, txt), daemon=True).start()
+            return
+        cmd = txt.split()[0].split("@")[0].lower() if txt.startswith("/") else ""
+        if cmd in ("/auto_on", "/on"):
+            s._auto(acc, True)
+        elif cmd in ("/auto_off", "/off"):
+            s._auto(acc, False)
+        elif cmd in ("/report", "/today"):
+            return s.send(uid, day_report_html(acc), [[B("🏠 القائمة", "home")]])
+        elif cmd == "/link":
+            return s.show(acc, *s.scr_link(acc))
+        elif cmd == "/app":
+            if APP_URL[0]:
+                return s.send(uid, "📱 <b>التطبيق</b> — الواجهة الكاملة داخل تيليجرام:", [[BW("✨ افتح التطبيق", APP_URL[0])]])
+            return s.send(uid, "التطبيق يجهز… (يحتاج إنترنت على الجهاز اللي شغّال عليه البوت). استخدم القائمة هنا بالأثناء.", [[B("🏠 القائمة", "home")]])
+        s.show(acc, *s.scr_home(acc))
+
+    def register(s, uid, fr):
+        name = ((fr.get("first_name") or "") + " " + (fr.get("last_name") or "")).strip()
+        if fr.get("username"):
+            name = (name + " @" + fr["username"]).strip()
+        acc = get_acc(uid)
+        if acc is None:
+            role = "admin" if uid in TG_ADMINS else "pending"
+            acc = user_add(uid, name or uid, role)
+            if role == "pending":
+                notify_admins("🆕 <b>طلب دخول جديد</b>\n👤 %s\n🆔 <code>%s</code>\n\nتوافق يصير له حساب خاص فيه؟" % (html_esc(acc.name), uid),
+                              [[B("✅ موافقة", "ap:" + uid), B("❌ رفض", "rj:" + uid)]])
+        elif uid in TG_ADMINS and acc.role != "admin":
+            user_set_role(acc, "admin")
+        if name and acc.name in (uid, "المسؤول"):
+            acc.name = name[:60]
+            user_save(acc)
+        return acc
+
+    def _link(s, acc, txt):
+        r = link_account(acc, txt)
+        s.send(acc.uid, ("✅ " if r["ok"] else "❌ ") + html_esc(r["msg"]), [[B("🏠 القائمة", "home")]] if r["ok"] else
+               [[B("🔗 أحاول مرة ثانية", "link"), B("🏠 القائمة", "home")]])
+
+    def _auto(s, acc, on):
+        if on and not acc.authed() and not SIM:
+            return s.send(acc.uid, "🔗 اربط حساب بوكت (الديمو) أول، وبعدين شغّل التلقائي.", [[B("🔗 ربط الحساب", "link")]])
+        acc.set("AUTO", on)
+        s.send(acc.uid, "🤖 <b>التداول التلقائي شغّال</b>\nالبوت يختار السوق والاتجاه والمدة ولحظة الدخول بنفسه، ويكمل حتى لو طلعت من تيليجرام."
+               if on else "⏸ <b>وقّفت التداول التلقائي.</b>", [[B("🏠 القائمة", "home")]])
+
+    def _cb(s, q):
+        uid = str((q.get("from") or {}).get("id", ""))
+        data = str(q.get("data") or "")
+        mid = (q.get("message") or {}).get("message_id")
+        acc = get_acc(uid)
+        toast = ""
+        if acc is None or not acc.can_trade():
+            s.call("answerCallbackQuery", {"callback_query_id": q.get("id"), "text": "حسابك لسا ما انقبل ⏳", "show_alert": True})
+            return
+        p = data.split(":")
+        k = p[0]
+        scr = None
+        if k == "home":
+            scr = s.scr_home(acc)
+        elif k == "auto":
+            on = not acc.get("AUTO")
+            if on and not acc.authed() and not SIM:
+                toast = "اربط حساب بوكت أول 🔗"
+                scr = s.scr_link(acc)
+            else:
+                acc.set("AUTO", on)
+                toast = "🤖 التلقائي شغّال" if on else "⏸ التلقائي واقف"
+                scr = s.scr_home(acc)
+        elif k == "mk":
+            scr = s.scr_markets(acc)
+        elif k == "an" and len(p) > 1:
+            scr = s.scr_analysis(acc, p[1])
+        elif k == "bt" and len(p) > 3:
+            scr = s.scr_confirm(acc, p[1], p[2], p[3])
+        elif k == "go" and len(p) > 3:
+            sym, sig, h = p[1], "BUY" if p[2] == "B" else "SELL", int(p[3]) if p[3].isdigit() else 60
+            if not acc.authed():
+                toast = "حسابك مو متصل بالمنصة"
+            elif h not in HORIZONS or sym not in LAST:
+                toast = "طلب غلط"
+            else:
+                o = place(acc, sym, sig, h, None, "manual", "")
+                toast = "📤 أُرسلت" if o["status"] != "rejected" else "❌ " + o.get("msg", "")
+            scr = s.scr_trades(acc)
+        elif k == "tr":
+            scr = s.scr_trades(acc)
+        elif k == "jr":
+            scr = s.scr_journal(acc)
+        elif k == "ln":
+            scr = s.scr_learn(acc)
+        elif k == "set":
+            scr = s.scr_settings(acc)
+        elif k == "cfg" and len(p) > 2:
+            ok, msg = cfg_step(acc, p[1], p[2])
+            toast = msg if not ok else "✓"
+            scr = s.scr_settings(acc)
+        elif k == "link":
+            acc.ui["await"] = "ssid"
+            scr = s.scr_link(acc)
+        elif k == "rep":
+            scr = (day_report_html(acc), [[B("⬅️ رجوع", "home")]])
+        elif k == "users" and acc.role == "admin":
+            scr = s.scr_users(acc)
+        elif k in ("ap", "rj", "bl", "ub") and acc.role == "admin" and len(p) > 1:
+            t = get_acc(p[1])
+            if t is None:
+                toast = "ما لقيته"
+            elif t.uid == acc.uid:
+                toast = "ما تقدر تغيّر نفسك"
+            elif k == "ap":
+                user_set_role(t, "user")
+                toast = "✅ تمت الموافقة"
+                s.send(t.uid, "🎉 <b>تمت الموافقة على حسابك!</b>\nالحين اربط حساب بوكت الديمو حقك وابدأ.", [[B("🔗 ربط الحساب", "link")], [B("🏠 القائمة", "home")]])
+            elif k == "rj":
+                user_delete(t)
+                toast = "❌ رفضته"
+            elif k == "bl":
+                user_set_role(t, "blocked")
+                toast = "⛔ أوقفته"
+            elif k == "ub":
+                user_set_role(t, "user")
+                toast = "♻️ رجّعته"
+            scr = s.scr_users(acc)
+        else:
+            scr = s.scr_home(acc)
+        s.call("answerCallbackQuery", {"callback_query_id": q.get("id"), "text": toast[:190]})
+        if scr:
+            s.show(acc, scr[0], scr[1], mid)
+
+    # ---------- الشاشات ----------
+    def _app_row(s):
+        return [[BW("📱 افتح التطبيق (الواجهة الكاملة)", APP_URL[0])]] if APP_URL[0] else []
+
+    def scr_home(s, acc):
+        st = today_stats(acc.uid)
+        f = acc.feed
+        conn = ("🧪 محاكاة" if SIM else "🟢 متصل بالديمو" if acc.authed() else "🔴 " + acc.conn)
+        bal = (" · 💰 <b>$%s</b>" % format(f.balance, ",.2f")) if f is not None and f.balance is not None else ""
+        auto = acc.get("AUTO")
+        L = ["✨ <b>ZINTCHI POCKET %s</b>" % VERSION, "أهلًا <b>%s</b> %s" % (html_esc(acc.name), "👑" if acc.role == "admin" else ""),
+             "━━━━━━━━━━━━━━", "🔌 %s%s" % (conn, bal),
+             "🤖 التلقائي: %s" % ("<b>شغّال</b> — يكمل لحاله حتى لو طلعت" if auto else "واقف ⏸"),
+             "📊 اليوم: %d صفقة · ✅%d ❌%d · <b>%s</b>%s" % (st["n"], st["w"], st["l"], money(st["pnl"]),
+                                                          (" · فوز %s%%" % st["rate"]) if st["rate"] is not None else "")]
+        if auto and acc.risk["why"]:
+            L.append("⏸ %s" % html_esc(acc.risk["why"]))
+        for pd in list(acc.pending.values())[:1]:
+            L.append("⏱ ينتظر لحظة الدخول: %s %s" % (sig_ar(pd["dir"]), dur_ar(pd["h"])))
+        hv = hero_view()
+        if hv:
+            L += ["", "🎯 <b>%s</b> %s" % (html_esc(hv["name"]), "· " + sig_ar(hv["dir"]) + " · " + dur_ar(hv["h"]) + " · %.0f%%" % hv["conf"]),
+                  "💬 %s" % html_esc(hv["summary"])]
+        elif FEED_REF[0] is None:
+            L += ["", "⏳ ينتظر أسعار من المنصة (أول ما يتصل أي حساب)."]
+        if acc.need_ssid and not SIM:
+            L += ["", "🔗 <b>حسابك مو مربوط</b> — اضغط «ربط الحساب»."]
+        kb = [[B("⏸ إيقاف التلقائي" if auto else "🤖 تشغيل التداول التلقائي", "auto")],
+              [B("📡 الأسواق والتحليل", "mk"), B("📒 صفقاتي", "tr")],
+              [B("📓 دفتر الصح والغلط", "jr"), B("🧠 العقل", "ln")],
+              [B("⚙️ الإعدادات", "set"), B("🔗 ربط الحساب", "link")]]
+        if hv:
+            kb.insert(1, [B("🎯 تحليل أقوى فرصة", "an:" + hv["sym"])])
+        if acc.role == "admin":
+            np_ = len([a for a in accounts() if a.role == "pending"])
+            kb.append([B("👥 المستخدمين" + (" (%d جديد)" % np_ if np_ else ""), "users"), B("📊 التقرير", "rep")])
+        else:
+            kb.append([B("📊 تقرير اليوم", "rep")])
+        kb += s._app_row()
+        kb.append([B("🔄 تحديث", "home")])
+        return "\n".join(L), kb
+
+    def scr_markets(s, acc):
+        f = FEED_REF[0]
+        rows, L = [], ["📡 <b>الأسواق</b> — اضغط أي سوق تشوف التحليل والاستنتاج كامل", ""]
+        for sym in (f.watch if f else []):
+            Lx = LAST.get(sym)
+            if not Lx:
+                rows.append([B("⏳ %s — يجمع بيانات" % f.name_of(sym), "an:" + sym)])
+                continue
+            b = Lx["pred"][Lx["best"]] if Lx.get("best") is not None else None
+            if b:
+                t = "%s %s · %s · %.0f%%" % ("🟢▲" if b["dir"] == "BUY" else "🔴▼", f.name_of(sym), dur_short(Lx["best"]), 100 * b["conf"])
+            else:
+                t = "⚪ %s · ما فيه فرصة قوية" % f.name_of(sym)
+            rows.append([B(t, "an:" + sym)])
+        if not rows:
+            L.append("⏳ ينتظر الاتصال بالمنصة…")
+        rows.append([B("🔄 تحديث", "mk"), B("⬅️ رجوع", "home")])
+        return "\n".join(L), rows
+
+    def scr_analysis(s, acc, sym):
+        f = FEED_REF[0]
+        L = LAST.get(sym)
+        if not L or f is None:
+            return "⏳ لسا يجمع بيانات هالسوق…", [[B("🔄", "an:" + sym), B("⬅️ الأسواق", "mk")]]
+        h = L.get("best") or max(L["pred"], key=lambda k: L["pred"][k]["conf"])
+        c = conclude(L, h)
+        an = L["an"]
+        out = ["🧠 <b>%s</b> · %s · العائد %s" % (html_esc(f.name_of(sym)), fmt_px(an.get("price")),
+                                                ("%d%%" % round(100 * f.payout(sym))) if f.payout(sym) else "—"),
+               "━━━━━━━━━━━━━━", "<b>%s</b>" % html_esc(c["head"]), "💬 %s" % html_esc(c["summary"]), ""]
+        if c["bull"]:
+            out.append("🟢 <b>قضية الشراء</b>")
+            out += ["  • " + html_esc(x) for x in c["bull"][:3]]
+        if c["bear"]:
+            out.append("🔴 <b>قضية البيع</b>")
+            out += ["  • " + html_esc(x) for x in c["bear"][:3]]
+        if c["invalid"]:
+            out.append("⛔ " + html_esc(c["invalid"]))
+        out.append("🤝 النموذجين: %d%% و %d%% · الثقة %.0f%%" % (c["models"][0], c["models"][1], c["conf"]))
+        if an.get("cverdict"):
+            out.append("🕯 " + html_esc(an["cverdict"]))
+        jd = (L.get("judge") or {}).get("text") or []
+        if jd:
+            out.append("⚖️ " + html_esc(" · ".join(jd[:2])))
+        d = c["dir"]
+        kb = [[B("▲ شراء %s" % dur_short(h), "bt:%s:B:%d" % (sym, h)), B("▼ بيع %s" % dur_short(h), "bt:%s:S:%d" % (sym, h))],
+              [B("🔄 تحديث", "an:" + sym), B("⬅️ الأسواق", "mk")]]
+        if d not in ("BUY", "SELL"):
+            kb = kb[1:]
+        return "\n".join(out), kb
+
+    def scr_confirm(s, acc, sym, sd, h):
+        f = FEED_REF[0]
+        nm = f.name_of(sym) if f else sym
+        h = int(h) if str(h).isdigit() else 60
+        return ("⚠️ <b>تأكيد صفقة يدوية</b>\n%s <b>%s</b>\n⏱ %s · 💵 %s$ (ديمو)" % (sig_ar("BUY" if sd == "B" else "SELL"), html_esc(nm), dur_ar(h),
+                                                                              fmt_num(acc.get("AMOUNT"))),
+                [[B("✅ أكّد", "go:%s:%s:%d" % (sym, sd, h)), B("✖️ إلغاء", "an:" + sym)]])
+
+    def scr_trades(s, acc):
+        rows = today_rows(acc.uid)[:10]
+        st = today_stats(acc.uid)
+        L = ["📒 <b>صفقاتي اليوم</b> — %d صفقة · صافي <b>%s</b>" % (st["n"], money(st["pnl"])), ""]
+        for r in rows:
+            res = {"win": "🏆 +%.2f$" % (r[11] or 0), "loss": "❌ %.2f$" % (r[11] or 0), "tie": "🤝 تعادل"}.get(r[10])
+            if res is None:
+                res = "⚠️ رفض" if r[9] in ("rejected", "noreply") else "⏳ مفتوحة"
+            L.append("%s %s %s · %s · %s %s" % (hms(r[1])[:5], "▲" if r[4] == "BUY" else "▼", html_esc(r[3]), dur_short(r[6]), res,
+                                               "🤖" if r[8] == "auto" else "👆"))
+        if not rows:
+            L.append("ما فيه صفقات اليوم.")
+        return "\n".join(L), [[B("🔄 تحديث", "tr"), B("⬅️ رجوع", "home")]]
+
+    def scr_journal(s, acc):
+        j = journal_summary(8, acc.uid)
+        L = ["📓 <b>دفتر الصح والغلط</b>"]
+        for k in ("signal", "trade"):
+            x = j[k]
+            L.append("%s: %s · ✅%d ❌%d" % (x["name"], ("%s%%" % x["rate"]) if x["rate"] is not None else "—", x["w"], x["l"]))
+        if j["credit"]:
+            L.append("🏅 نجحوا أكثر: " + "، ".join(html_esc(x["name"].split(" ", 1)[-1]) for x in j["credit"][:3]))
+        if j["blame"]:
+            L.append("⚠️ خذلوه أكثر: " + "، ".join(html_esc(x["name"].split(" ", 1)[-1]) for x in j["blame"][:3]))
+        L.append("")
+        for r in j["rows"][:6]:
+            L.append("%s %s %s %s — %s" % (r["t"][6:11], "▲" if r["dir"] == "BUY" else "▼", html_esc(r["asset"]), dur_short(r["h"]),
+                                          html_esc(r["lesson"][:90]) if r["result"] else "⏳"))
+        return "\n".join(L), [[B("🔄 تحديث", "jr"), B("⬅️ رجوع", "home")]]
+
+    def scr_learn(s, acc):
+        sm = BRAIN.summary()
+        L = ["🧠 <b>العقل</b> — تعلّم من %s موقف" % format(sm["samples"], ","), ""]
+        for h in sm["horizons"]:
+            L.append("%s: %s · %s" % (dur_short(h["h"]), ("دقة %.1f%%" % h["acc"]) if h["acc"] is not None else "يتعلّم",
+                                      "✅ جاهزة" if h["ready"] else "⛔ موقوفة" if h.get("blocked") else "⏳ باقي %s" % h.get("need", "")))
+        top = [b for b in sm["bots"] if b["acc"] is not None][:5]
+        if top:
+            L += ["", "🏅 <b>أصدق المحللين</b>"] + ["  %s — %.1f%%" % (html_esc(b["name"]), b["acc"]) for b in top]
+        return "\n".join(L), [[B("🔄 تحديث", "ln"), B("⬅️ رجوع", "home")]]
+
+    def scr_settings(s, acc):
+        L = ["⚙️ <b>إعداداتك</b> (خاصة بحسابك)", "اضغط ➖ أو ➕ للتغيير", ""]
+        kb = []
+        for k in ("AMOUNT", "MAX_PER_HOUR", "DAILY_STOP_LOSS", "DAILY_TAKE_PROFIT", "MIN_CONF", "LOSS_STREAK_PAUSE"):
+            v = acc.get(k)
+            val = ("%.0f%%" % (100 * v)) if k == "MIN_CONF" else fmt_num(v)
+            kb.append([B("➖", "cfg:%s:-" % k), B("%s: %s" % (SETTINGS[k][3], val), "set"), B("➕", "cfg:%s:+" % k)])
+        for k in ("ENTRY_SMART", "TG_SIGNALS"):
+            kb.append([B(("✅ " if acc.get(k) else "⬜ ") + SETTINGS[k][3], "cfg:%s:t" % k)])
+        kb.append([B("⬅️ رجوع", "home")])
+        return "\n".join(L), kb
+
+    def scr_link(s, acc):
+        acc.ui["await"] = "ssid"
+        st = "✅ مربوط ومتصل" if acc.authed() else ("🟡 " + acc.conn if acc.ssid else "⚪ مو مربوط")
+        t = ("🔗 <b>ربط حساب Pocket Option (ديمو)</b>\nالحالة: %s\n\n"
+             "1️⃣ افتح pocketoption.com بالكمبيوتر وسجّل دخول، وخلّ الحساب على <b>Demo</b>.\n"
+             "2️⃣ اضغط <code>F12</code> ← Network ← WS ← حدّث الصفحة <code>F5</code> ← اضغط socket.io ← Messages.\n"
+             "3️⃣ اكتب <code>auth</code> بالفلتر ← كليك يمين على الرسالة ← Copy message.\n"
+             "4️⃣ <b>الصقها هنا كرسالة</b> وأنا أتأكد منها.\n\n"
+             "🔐 أحذف رسالتك فورًا بعد ما أقرأها. ولا تسوي تسجيل خروج من الموقع بعد الربط.") % st
+        return t, [[B("⬅️ رجوع", "home")]]
+
+    def scr_users(s, acc):
+        L = ["👥 <b>المستخدمين</b>", ""]
+        kb = []
+        for a in sorted(accounts(), key=lambda a: ({"pending": 0, "admin": 1, "user": 2, "blocked": 3}.get(a.role, 4), a.created))[:20]:
+            st = today_stats(a.uid)
+            L.append("%s <b>%s</b> · %s · %s · اليوم %s" % (ROLES_AR.get(a.role, a.role).split(" ")[0], html_esc(a.name),
+                                                         "🟢" if a.authed() else "⚪", "🤖" if a.get("AUTO") else "⏸", money(st["pnl"])))
+            if a.uid == acc.uid or not a.is_tg:
+                continue
+            if a.role == "pending":
+                kb.append([B("✅ " + a.name[:20], "ap:" + a.uid), B("❌ رفض", "rj:" + a.uid)])
+            elif a.role == "user":
+                kb.append([B("⛔ إيقاف " + a.name[:20], "bl:" + a.uid)])
+            elif a.role == "blocked":
+                kb.append([B("♻️ رجّع " + a.name[:20], "ub:" + a.uid), B("🗑 حذف", "rj:" + a.uid)])
+        kb.append([B("🔄 تحديث", "users"), B("⬅️ رجوع", "home")])
+        return "\n".join(L), kb
+
+
+def fmt_num(v):
+    try:
+        return ("%d" % v) if float(v) == int(v) else ("%.2f" % v)
+    except (TypeError, ValueError, OverflowError):
+        return str(v)
+
+
+AMOUNT_STEPS = (1, 2, 3, 5, 10, 15, 20, 25, 50, 75, 100, 150, 200, 300, 500, 1000, 2000, 5000)
+CFG_STEP = {"MAX_PER_HOUR": 1, "DAILY_STOP_LOSS": 10, "DAILY_TAKE_PROFIT": 10, "MIN_CONF": 0.01, "LOSS_STREAK_PAUSE": 1,
+            "MAX_OPEN": 1, "PAUSE_MIN": 5, "MIN_PAYOUT": 0.01}
+
+
+def cfg_step(acc, k, op):
+    """زر ➖/➕/تبديل من تيليجرام."""
+    if k not in USER_KEYS:
+        return False, "ممنوع"
+    v = acc.get(k)
+    if op == "t":
+        return acc.set(k, not v)
+    sg = 1 if op == "+" else -1
+    if k == "AMOUNT":
+        nxt = [x for x in AMOUNT_STEPS if (x > v if sg > 0 else x < v)]
+        if not nxt:
+            return False, "وصلت الحد"
+        nv = nxt[0] if sg > 0 else nxt[-1]
+    elif k in CFG_STEP:
+        nv = round(v + sg * CFG_STEP[k], 2)
+        if SETTINGS[k][0] is int:
+            nv = int(nv)
+    else:
+        return False, "ممنوع"
+    return acc.set(k, nv)
+
+
+# ============ الصفقات والمخاطر (لكل حساب) ============
+LAST = {}          # سوق -> آخر تحليل وتوقع (مشترك)
+TRADE_LK = threading.RLock()   # الصفقات تتعدّل من الحلقة ومن الصفحة وتيليجرام بنفس الوقت
 
 
 def day_key(ts=None):
     return time.strftime("%Y-%m-%d", time.localtime(ts or time.time()))
 
 
-def today_rows():
+def today_rows(uid=None):
     d0 = time.mktime(time.strptime(day_key(), "%Y-%m-%d"))
-    return db_rows("SELECT id,t,sym,asset,sig,amount,dur,conf,kind,status,result,profit,open,close,msg,why FROM trades WHERE t>=? ORDER BY t DESC", (d0,))
+    q = "SELECT id,t,sym,asset,sig,amount,dur,conf,kind,status,result,profit,open,close,msg,why,uid FROM trades WHERE t>=?"
+    if uid is None:
+        return db_rows(q + " ORDER BY t DESC", (d0,))
+    return db_rows(q + " AND uid=? ORDER BY t DESC", (d0, str(uid)))
 
 
-def today_stats():
+def today_stats(uid=None):
     w = l = tie = 0
     pnl = 0.0
-    for r in today_rows():
+    for r in today_rows(uid):
         if r[10] == "win":
             w += 1
         elif r[10] == "loss":
@@ -2617,81 +3529,86 @@ def today_stats():
     return {"n": n + tie, "w": w, "l": l, "tie": tie, "pnl": round(pnl, 2), "rate": round(100.0 * w / n, 1) if n else None}
 
 
-def risk_block(now):
-    """سبب يمنع الدخول التلقائي الحين (أو None)."""
-    st = today_stats()
-    if st["pnl"] <= -DAILY_STOP_LOSS:
-        return "وصل حد الخسارة اليومي (%.0f$) — يرجع بكرة" % DAILY_STOP_LOSS
-    if st["pnl"] >= DAILY_TAKE_PROFIT:
-        return "وصل هدف الربح اليومي (%.0f$) 🎯" % DAILY_TAKE_PROFIT
-    if time.time() < RISK["paused_until"]:
-        return "يرتاح بعد %d خسائر ورا بعض — يرجع %s" % (LOSS_STREAK_PAUSE, hms(RISK["paused_until"]))
-    if len([t for t in HOUR if time.time() - t < 3600]) >= MAX_PER_HOUR:
-        return "وصل حد الصفقات بالساعة (%d)" % MAX_PER_HOUR
-    if len(OPEN) + len(PENDING) >= MAX_OPEN:
-        return "فيه صفقة مفتوحة — ينتظرها تخلص" if OPEN else "ينتظر لحظة الدخول المناسبة ⏱"
+def risk_block(acc, now):
+    """سبب يمنع الدخول التلقائي الحين لهالحساب (أو None)."""
+    st = today_stats(acc.uid)
+    if st["pnl"] <= -acc.get("DAILY_STOP_LOSS"):
+        return "وصل حد الخسارة اليومي (%.0f$) — يرجع بكرة" % acc.get("DAILY_STOP_LOSS")
+    if st["pnl"] >= acc.get("DAILY_TAKE_PROFIT"):
+        return "وصل هدف الربح اليومي (%.0f$) 🎯" % acc.get("DAILY_TAKE_PROFIT")
+    if time.time() < acc.risk["paused_until"]:
+        return "يرتاح بعد %d خسائر ورا بعض — يرجع %s" % (acc.get("LOSS_STREAK_PAUSE"), hms(acc.risk["paused_until"]))
+    if len([t for t in acc.hour if time.time() - t < 3600]) >= acc.get("MAX_PER_HOUR"):
+        return "وصل حد الصفقات بالساعة (%d)" % acc.get("MAX_PER_HOUR")
+    if len(acc.open) + len(acc.pending) >= acc.get("MAX_OPEN"):
+        return "فيه صفقة مفتوحة — ينتظرها تخلص" if acc.open else "ينتظر لحظة الدخول المناسبة ⏱"
     return None
 
 
-def place(feed, sym, sig, dur, conf=None, kind="auto", why=""):
+def place(acc, sym, sig, dur, conf=None, kind="auto", why=""):
     with TRADE_LK:
-        return _place(feed, sym, sig, dur, conf, kind, why)
+        return _place(acc, sym, sig, dur, conf, kind, why)
 
 
-def _place(feed, sym, sig, dur, conf=None, kind="auto", why=""):
+def _place(acc, sym, sig, dur, conf=None, kind="auto", why=""):
+    feed = acc.feed
     if feed is None:
-        return {"status": "rejected", "msg": "مو متصل"}
-    o = feed.buy(sym, sig, AMOUNT, dur, why)
-    o["kind"], o["conf"] = kind, conf
-    db_exec("INSERT OR REPLACE INTO trades (id,t,sym,asset,sig,amount,dur,conf,kind,status,result,profit,open,close,msg,why) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        return {"status": "rejected", "msg": "حسابك مو متصل بالمنصة"}
+    o = feed.buy(sym, sig, acc.get("AMOUNT"), dur, why)
+    o["kind"], o["conf"], o["uid"] = kind, conf, acc.uid
+    db_exec("INSERT OR REPLACE INTO trades (id,t,sym,asset,sig,amount,dur,conf,kind,status,result,profit,open,close,msg,why,uid) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (o["id"], time.time(), sym, o["asset"], sig, o["amount"], int(dur), conf, kind, o["status"], None, None,
-             o.get("open_price"), None, o.get("msg", ""), why))
+             o.get("open_price"), None, o.get("msg", ""), why, acc.uid))
     if o["status"] != "rejected":
-        OPEN[o["id"]] = o
+        acc.open[o["id"]] = o
         try:
-            journal_add("trade", sym, o["asset"], LAST.get(sym), dur, sig, conf, o["id"])
+            journal_add("trade", sym, o["asset"], LAST.get(sym), dur, sig, conf, o["id"], acc.uid)
         except sqlite3.Error:
             pass
         if kind == "auto":
-            HOUR.append(time.time())
+            acc.hour.append(time.time())
     else:
-        notify("⚠️ المنصة ما قبلت الصفقة (%s %s): %s" % (o["asset"], sig_ar(sig), o["msg"]))
+        notify_user(acc, "⚠️ المنصة ما قبلت الصفقة (%s %s): %s" % (o["asset"], sig_ar(sig), html_esc(o["msg"])))
     return o
 
 
 def opened_msg(o):
     return ("%s <b>%s</b>\n⏱ المدة: <b>%s</b>\n💵 المبلغ: %.2f$ (ديمو)%s%s\n%s") % (
-        sig_ar(o["sig"]), o["asset"], dur_ar(o["dur"]), o["amount"],
+        sig_ar(o["sig"]), html_esc(o["asset"]), dur_ar(o["dur"]), o["amount"],
         "\n🎯 الثقة: %.0f%%" % (100 * o["conf"]) if o.get("conf") else "",
-        "\n💡 " + o["why"] if o.get("why") else "", "🤖 دخلها البوت بنفسه" if o.get("kind") == "auto" else "👆 صفقة يدوية")
+        "\n💡 " + html_esc(o["why"]) if o.get("why") else "", "🤖 دخلها البوت بنفسه" if o.get("kind") == "auto" else "👆 صفقة يدوية")
 
 
-def settle(now, feed):
-    """يتابع كل صفقة: قبول المنصة ← النتيجة الحقيقية من المنصة بعد ما تنتهي."""
+def settle_all(now):
+    """يوزّع ردود المنصة على أصحابها، ويتابع صفقات كل حساب لين تطلع نتيجتها."""
     with TRADE_LK:
-        _settle(now, feed)
+        evs = []
+        while ORDER_EVENTS:
+            evs.append(ORDER_EVENTS.popleft())
+        for acc in accounts():
+            _settle(acc, now, [o for o in evs if o.get("uid") == acc.uid or (o.get("uid") is None and o["id"] in acc.open)])
 
 
-def _settle(now, feed):
-    while ORDER_EVENTS:
-        o = ORDER_EVENTS.popleft()
+def _settle(acc, now, evs):
+    for o in evs:
         if o["status"] == "accepted" and not o.get("told"):
             o["told"] = True
             db_exec("UPDATE trades SET status='accepted', open=? WHERE id=?", (o.get("open_price"), o["id"]))
-            notify("✅ <b>تم %s</b>\n%s" % ("الشراء" if o["sig"] == "BUY" else "البيع", opened_msg(o)))
+            notify_user(acc, "✅ <b>تم %s</b>\n%s" % ("الشراء" if o["sig"] == "BUY" else "البيع", opened_msg(o)))
         elif o["status"] == "rejected":
-            OPEN.pop(o["id"], None)
+            acc.open.pop(o["id"], None)
             db_exec("UPDATE trades SET status='rejected', msg=? WHERE id=?", (o.get("msg", ""), o["id"]))
-            notify("⚠️ المنصة رفضت الصفقة (%s): %s" % (o["asset"], o.get("msg", "")))
-    for oid, o in list(OPEN.items()):
+            notify_user(acc, "⚠️ المنصة رفضت الصفقة (%s): %s" % (html_esc(o["asset"]), html_esc(o.get("msg", ""))))
+    dfeed = FEED_REF[0] or acc.feed
+    for oid, o in list(acc.open.items()):
         if o["status"] == "rejected":
-            OPEN.pop(oid, None)
+            acc.open.pop(oid, None)
             continue
         if o["status"] == "sent" and time.time() - o.get("sent_at", time.time()) > 20:
             o["status"] = "rejected"
             o["msg"] = "المنصة ما ردّت على الطلب"
-            OPEN.pop(oid, None)
+            acc.open.pop(oid, None)
             db_exec("UPDATE trades SET status='noreply', msg=? WHERE id=?", (o["msg"], oid))
             continue
         if not o.get("closed") and srv() < o["exp"] + 8:
@@ -2704,7 +3621,7 @@ def _settle(now, feed):
         elif o.get("profit") is not None:
             res = "win" if o["profit"] > 0 else "loss" if o["profit"] < 0 else "tie"
         if res is None:   # المنصة ما أرسلت النتيجة: نحسبها من أسعارنا
-            ser = feed.ser(o["sym"]) if feed else None
+            ser = dfeed.ser(o["sym"]) if dfeed else None
             p0 = op_ or (ser.price_at(o["t"]) if ser else None)
             p1 = ser.price_at(o["exp"]) if ser else None
             if p0 is None or p1 is None:
@@ -2714,15 +3631,13 @@ def _settle(now, feed):
             else:
                 cp = p1
                 res = "tie" if p1 == p0 else "win" if (p1 > p0) == (o["sig"] == "BUY") else "loss"
-        pay = (feed.payout(o["sym"]) if feed else None) or PAYOUT_REF[0]
+        pay = ((acc.feed or dfeed).payout(o["sym"]) if (acc.feed or dfeed) else None) or PAYOUT_REF[0]
         profit = o.get("profit")
         if profit is None or (res == "win" and profit <= 0):
             profit = round(o["amount"] * pay, 2) if res == "win" else (-o["amount"] if res == "loss" else 0.0)
-        if res == "loss" and profit > 0:
+        if res == "loss" and profit >= 0:
             profit = -o["amount"]
-        if res == "loss" and profit == 0:
-            profit = -o["amount"]
-        OPEN.pop(oid, None)
+        acc.open.pop(oid, None)
         db_exec("UPDATE trades SET status='closed', result=?, profit=?, open=?, close=? WHERE id=?", (res, profit, op_, cp, oid))
         try:
             les = journal_close(oid, res, op_, cp) if res in ("win", "loss", "tie") else ""
@@ -2731,49 +3646,52 @@ def _settle(now, feed):
         if res in ("win", "loss"):
             BRAIN.trade_result(o["dur"] if o["dur"] in HORIZONS else min(HORIZONS, key=lambda h: abs(h - o["dur"])), res == "win")
             if o.get("kind") == "auto":
-                RISK["streak"] = 0 if res == "win" else RISK["streak"] + 1
-                if RISK["streak"] >= LOSS_STREAK_PAUSE:
-                    RISK["paused_until"] = time.time() + PAUSE_MIN * 60
-                    RISK["streak"] = 0
-                    notify("😮‍💨 %d خسائر ورا بعض — البوت يرتاح %d دقايق ويرجع." % (LOSS_STREAK_PAUSE, PAUSE_MIN))
-        st = today_stats()
+                acc.risk["streak"] = 0 if res == "win" else acc.risk["streak"] + 1
+                if acc.risk["streak"] >= acc.get("LOSS_STREAK_PAUSE"):
+                    acc.risk["paused_until"] = time.time() + acc.get("PAUSE_MIN") * 60
+                    acc.risk["streak"] = 0
+                    notify_user(acc, "😮‍💨 %d خسائر ورا بعض — البوت يرتاح %d دقايق ويرجع." % (acc.get("LOSS_STREAK_PAUSE"), acc.get("PAUSE_MIN")))
+        st = today_stats(acc.uid)
         icon = {"win": "🏆 <b>ربح</b>", "loss": "❌ <b>خسارة</b>", "tie": "🤝 <b>تعادل</b> (رجع المبلغ)"}.get(res, "❔ النتيجة غير معروفة")
-        notify("%s %+.2f$\n%s %s · %s\nالدخول %s ← الخروج %s\n📓 %s\n\n📊 اليوم: %d ربح · %d خسارة · صافي %+.2f$" % (
-            icon, profit, sig_ar(o["sig"]), o["asset"], dur_ar(o["dur"]), op_ if op_ else "—", cp if cp else "—",
-            html_esc(les or "—"), st["w"], st["l"], st["pnl"]))
+        notify_user(acc, "%s %+.2f$\n%s %s · %s\nالدخول %s ← الخروج %s\n📓 %s\n\n📊 اليوم: %d ربح · %d خسارة · صافي %+.2f$" % (
+            icon, profit, sig_ar(o["sig"]), html_esc(o["asset"]), dur_ar(o["dur"]), op_ if op_ else "—", cp if cp else "—",
+            html_esc(les or "—"), st["w"], st["l"], st["pnl"]), [[B("📒 صفقاتي", "tr"), B("🏠 القائمة", "home")]])
 
 
-def auto_step(now, feed):
-    """التداول التلقائي: يلقى أفضل فرصة (سوق + اتجاه + مدة)، ياخذ رأي الحكم، ويختار لحظة الدخول، ويدخل بنفسه."""
-    if not AUTO or feed is None or not feed.authed or feed.real_seen:
-        PENDING.clear()
+def auto_step(acc, now):
+    """التداول التلقائي لحساب: يلقى أفضل فرصة (سوق + اتجاه + مدة)، ياخذ رأي الحكم، ويختار لحظة الدخول، ويدخل بنفسه."""
+    feed = acc.feed
+    if not acc.get("AUTO") or not acc.can_trade() or feed is None or not feed.authed or feed.real_seen:
+        acc.pending.clear()
         return None
-    o = pending_step(now, feed)
+    o = pending_step(acc, now)
     if o is not None:
         return o
-    why = risk_block(now)
+    why = risk_block(acc, now)
     if why:
-        RISK["why"] = why
+        acc.risk["why"] = why
         return None
-    RISK["why"] = ""
+    acc.risk["why"] = ""
+    dfeed = FEED_REF[0] or feed
     cands = []
     for sym, L in list(LAST.items()):
-        if sym not in feed.watch or now - L["t"] > 7 or L.get("best") is None:
+        if now - L["t"] > 7 or L.get("best") is None:
             continue
-        if any(o["sym"] == sym for o in OPEN.values()):
+        if any(o["sym"] == sym for o in acc.open.values()):
             continue
-        if L.get("traded_t") == L["t"]:
+        if acc.ui.get("traded_" + sym) == L["t"]:
             continue
-        pay = feed.payout(sym) or 0
-        if pay < MIN_PAYOUT:
+        pay = feed.payout(sym) or dfeed.payout(sym) or 0
+        if pay < acc.get("MIN_PAYOUT"):
             continue
         b = L["pred"][L["best"]]
-        prev = L.get("prev_dir")
-        if prev != b["dir"]:
+        if b["conf"] < acc.get("MIN_CONF"):
+            continue
+        if L.get("prev_dir") != b["dir"]:
             continue   # تأكيد: نفس الاتجاه بقراءتين ورا بعض (5 ثواني) — يدخل بأفضل لحظة مو أول إشارة
         if not (L.get("judge") or {}).get("ok", True):
             continue   # الحكم قال ننتظر
-        if not feed.fresh(sym, 4):
+        if not dfeed.fresh(sym, 4):
             continue
         cands.append((b["ev"], sym, L))
     if not cands:
@@ -2782,30 +3700,31 @@ def auto_step(now, feed):
     _, sym, L = cands[0]
     h = L["best"]
     b = L["pred"][h]
-    L["traded_t"] = L["t"]
-    mode = TIMER.best_mode(h) if ENTRY_SMART else "now"
+    acc.ui["traded_" + sym] = L["t"]
+    mode = TIMER.best_mode(h) if acc.get("ENTRY_SMART") else "now"
     if mode == "now":
-        return place(feed, sym, b["dir"], h, b["conf"], "auto", reason_text(L, b["dir"]))
-    PENDING[sym] = {"dir": b["dir"], "h": h, "conf": b["conf"], "t0": now, "p0": L["an"]["price"],
-                    "vol": L["an"].get("vol5") or 1e-9, "mode": mode, "why": reason_text(L, b["dir"])}
+        return place(acc, sym, b["dir"], h, b["conf"], "auto", reason_text(L, b["dir"]))
+    acc.pending[sym] = {"dir": b["dir"], "h": h, "conf": b["conf"], "t0": now, "p0": L["an"]["price"],
+                        "vol": L["an"].get("vol5") or 1e-9, "mode": mode, "why": reason_text(L, b["dir"])}
     return None
 
 
-def pending_step(now, feed):
+def pending_step(acc, now):
     """الدخول المنتظر: لما تجي لحظته (ارتداد السعر أو بداية شمعة) يتأكد إن الإشارة لسا قائمة ويدخل."""
-    for sym, pd in list(PENDING.items()):
-        t, p = feed.ser(sym).last()
+    dfeed = FEED_REF[0] or acc.feed
+    for sym, pd in list(acc.pending.items()):
+        t, p = dfeed.ser(sym).last()
         if p is None:
             continue
         if not EntryTimer.trigger(pd["mode"], pd["dir"], pd["p0"], pd["vol"], pd["t0"], now, p):
             continue
-        PENDING.pop(sym, None)
+        acc.pending.pop(sym, None)
         L = LAST.get(sym) or {}
         cur = (L.get("pred") or {}).get(pd["h"])
         if cur is None or cur["dir"] != pd["dir"] or now - L.get("t", 0) > 8:
             continue   # الإشارة تغيّرت وهو ينتظر = ما يدخل
         why = pd["why"] + " · ⏱ دخول: " + EntryTimer.MODE_AR[pd["mode"]]
-        return place(feed, sym, pd["dir"], pd["h"], pd["conf"], "auto", why)
+        return place(acc, sym, pd["dir"], pd["h"], pd["conf"], "auto", why)
     return None
 
 
@@ -2826,49 +3745,64 @@ def reason_text(L, d):
     return " · ".join(out)
 
 
-SIG_T = [0.0]
-SIGNALS = {}   # إشارات أرسلناها لتيليجرام (لما التلقائي واقف) ← نرسل نتيجتها بعد المدة
+SIG_PICK = {"t": 0.0, "pick": None}
 
 
-def signal_step(now, feed):
-    """لما التلقائي واقف: يرسل لتيليجرام أفضل فرصة (السوق، شراء/بيع، المدة)، وبعد ما تخلص المدة يرسل هل صدقت."""
-    for key, sg in list(SIGNALS.items()):
+def signal_pick(now):
+    """أقوى فرصة (تتحسب مرة وحدة للكل) — للي التلقائي عندهم واقف، رسالة وحدة بالدقيقة كحد أقصى."""
+    if now - SIG_PICK["t"] < 60:
+        return SIG_PICK["pick"] if SIG_PICK["pick"] and SIG_PICK["pick"]["t"] == SIG_PICK["t"] else None
+    pk = opp_pick(now)
+    if pk is None:
+        return None
+    sym, L, h = pk
+    if L.get("prev_dir") != L["pred"][h]["dir"] or now - L.get("alert_t", 0) < 180:
+        return None
+    f = FEED_REF[0]
+    SIG_PICK["t"] = L["alert_t"] = now
+    b = L["pred"][h]
+    c = conclude(L, h)
+    SIG_PICK["pick"] = {"t": now, "sym": sym, "name": f.name_of(sym) if f else sym, "dir": b["dir"], "h": h, "p0": L["an"]["price"],
+                        "html": "🔔 <b>فرصة</b>: %s <b>%s</b>\n⏱ المدة: <b>%s</b> · 🎯 الثقة: %.0f%%\n💬 %s%s%s\n\n🕯 %s" % (
+                            sig_ar(b["dir"]), html_esc(f.name_of(sym) if f else sym), dur_ar(h), 100 * b["conf"], html_esc(c["summary"]),
+                            ("\n🟢 " + html_esc(c["bull"][0])) if c["bull"] else "", ("\n🔴 " + html_esc(c["bear"][0])) if c["bear"] else "",
+                            html_esc(L["an"].get("cverdict", "")))}
+    return SIG_PICK["pick"]
+
+
+def signal_step(acc, now, pick):
+    """لما التلقائي واقف: يرسل لصاحب الحساب أفضل فرصة، وبعد ما تخلص المدة يرسل هل صدقت."""
+    f = FEED_REF[0]
+    for key, sg in list(acc.signals.items()):
         if now < sg["t"] + sg["h"] + 2:
             continue
-        SIGNALS.pop(key, None)
-        p1 = feed.ser(sg["sym"]).price_at(sg["t"] + sg["h"])
+        acc.signals.pop(key, None)
+        p1 = f.ser(sg["sym"]).price_at(sg["t"] + sg["h"]) if f else None
         if p1 is None:
             continue
         res = "tie" if p1 == sg["p0"] else "win" if (p1 > sg["p0"]) == (sg["dir"] == "BUY") else "loss"
-        notify("%s نتيجة الإشارة: %s %s · %s\nالدخول %s ← النهاية %s" % (
-            {"win": "✅ <b>صدقت</b>", "loss": "❌ <b>ما صدقت</b>", "tie": "🤝 تعادل"}[res], sig_ar(sg["dir"]), sg["name"],
+        notify_user(acc, "%s نتيجة الإشارة: %s %s · %s\nالدخول %s ← النهاية %s" % (
+            {"win": "✅ <b>صدقت</b>", "loss": "❌ <b>ما صدقت</b>", "tie": "🤝 تعادل"}[res], sig_ar(sg["dir"]), html_esc(sg["name"]),
             dur_ar(sg["h"]), sg["p0"], p1))
-    if AUTO or now - SIG_T[0] < 60:
+    if pick is None or acc.get("AUTO") or not acc.is_tg or not acc.get("TG_SIGNALS") or TGBOT is None:
         return
-    cands = []
-    for sym, L in list(LAST.items()):
-        if L.get("best") is None or now - L["t"] > 6 or sym in SIGNALS:
-            continue
-        b = L["pred"][L["best"]]
-        if L.get("prev_dir") == b["dir"] and now - L.get("alert_t", 0) >= 180 and (L.get("judge") or {}).get("ok", True):
-            cands.append((b["ev"], sym, L, b))
-    if not cands:
+    if now - acc.sig_t < 60 or pick["sym"] in acc.signals:
         return
-    _, sym, L, b = max(cands, key=lambda z: z[0])   # أقوى فرصة بس (رسالة وحدة بالدقيقة كحد أقصى)
-    SIG_T[0] = L["alert_t"] = now
-    SIGNALS[sym] = {"sym": sym, "name": feed.name_of(sym), "dir": b["dir"], "h": L["best"], "t": now, "p0": L["an"]["price"]}
-    notify("🔔 <b>فرصة</b>: %s <b>%s</b>\n⏱ المدة: <b>%s</b>\n🎯 الثقة: %.0f%%\n💡 %s\n\n🕯 %s" % (
-        sig_ar(b["dir"]), feed.name_of(sym), dur_ar(L["best"]), 100 * b["conf"], reason_text(L, b["dir"]),
-        html_esc(L["an"].get("cverdict", ""))))
+    acc.sig_t = now
+    acc.signals[pick["sym"]] = dict(pick)
+    sd = "B" if pick["dir"] == "BUY" else "S"
+    notify_user(acc, pick["html"], [[B("%s ادخلها" % ("▲" if sd == "B" else "▼"), "bt:%s:%s:%d" % (pick["sym"], sd, pick["h"])),
+                                     B("🧠 التحليل كامل", "an:" + pick["sym"])]])
 
 
-def day_report_html():
-    st = today_stats()
+def day_report_html(acc=None):
+    st = today_stats(acc.uid if acc else None)
     s_ = BRAIN.summary()
     best = [h for h in s_["horizons"] if h["acc"] is not None]
-    lines = ["📊 <b>تقرير اليوم</b> %s" % day_key(), "الصفقات: %d · ربح %d · خسارة %d · تعادل %d" % (st["n"], st["w"], st["l"], st["tie"]),
+    lines = ["📊 <b>تقرير اليوم</b> %s%s" % (day_key(), (" — " + html_esc(acc.name)) if acc else ""),
+             "الصفقات: %d · ربح %d · خسارة %d · تعادل %d" % (st["n"], st["w"], st["l"], st["tie"]),
              "نسبة الفوز: %s · الصافي: %+.2f$" % ("%.1f%%" % st["rate"] if st["rate"] is not None else "—", st["pnl"]), "",
-             "🧠 التعلّم: %d موقف" % s_["samples"]]
+             "🧠 التعلّم: %s موقف" % format(s_["samples"], ",")]
     for h in best:
         lines.append("  %s: دقة %.1f%% من %d %s" % (dur_short(h["h"]), h["acc"], h["n"], "✅" if h["ready"] else "⏳"))
     return "\n".join(lines)
@@ -3053,15 +3987,22 @@ def warm_from_po(sym, ser):
 # كل إشارة وكل صفقة تنحفظ بأسبابها (المحللين، الأنماط، الحكم، قراءة الشموع)، وبعد ما تخلص المدة
 # ينحفظ: صح ولا غلط، والدرس (مين خذله ومين كان صح). وتقدر تحمّله كملف CSV.
 JOPEN = {}   # إشارات تنتظر نتيجتها
+_JMIG = [None]
 
 
 def _journal_table():
     db_exec("""CREATE TABLE IF NOT EXISTS journal (id TEXT PRIMARY KEY, t REAL, sym TEXT, asset TEXT, h INTEGER, dir TEXT,
                conf REAL, kind TEXT, p0 REAL, p1 REAL, result TEXT, agree REAL, pev REAL, story TEXT, judge TEXT,
                pro TEXT, con TEXT, pats TEXT, lesson TEXT)""")
+    if _JMIG[0] is not db():      # مرة وحدة لكل قاعدة بيانات: عمود صاحب الصفقة (للنسخ القديمة)
+        _JMIG[0] = db()
+        try:
+            db_exec("ALTER TABLE journal ADD COLUMN uid TEXT")
+        except sqlite3.OperationalError:
+            pass
 
 
-def journal_add(kind, sym, asset, L, h, d, conf, jid=None):
+def journal_add(kind, sym, asset, L, h, d, conf, jid=None, uid=""):
     _journal_table()
     jid = jid or secrets.token_hex(5)
     an = (L or {}).get("an") or {}
@@ -3071,11 +4012,11 @@ def journal_add(kind, sym, asset, L, h, d, conf, jid=None):
     pro = [b for b, v in sorted(votes.items(), key=lambda z: -z[1] * sg) if v * sg > 0.2]
     con = [b for b, v in sorted(votes.items(), key=lambda z: z[1] * sg) if v * sg < -0.2]
     pats = ["%s %s" % (pat_name(k), dur_short(tf)) for k, tf, dd in an.get("patterns") or [] if dd == sg][:4]
-    db_exec("INSERT OR REPLACE INTO journal (id,t,sym,asset,h,dir,conf,kind,p0,agree,pev,story,judge,pro,con,pats) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+    db_exec("INSERT OR REPLACE INTO journal (id,t,sym,asset,h,dir,conf,kind,p0,agree,pev,story,judge,pro,con,pats,uid) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (jid, time.time(), sym, asset, int(h), d, conf, kind, an.get("price"), jd.get("agree"), jd.get("p_ev"),
              json.dumps(an.get("story") or [], ensure_ascii=False), json.dumps(jd.get("text") or [], ensure_ascii=False),
-             json.dumps(pro), json.dumps(con), json.dumps(pats, ensure_ascii=False)))
+             json.dumps(pro), json.dumps(con), json.dumps(pats, ensure_ascii=False), str(uid or "")))
     if kind == "signal":
         JOPEN[jid] = {"sym": sym, "t": srv(), "h": int(h), "dir": d, "p0": an.get("price")}
     return jid
@@ -3118,12 +4059,14 @@ def journal_step(feed, now):
         journal_close(jid, res, j["p0"], p1)
 
 
-def journal_summary(limit=40):
+def journal_summary(limit=40, uid=None):
+    """الإشارات مشتركة للكل، والصفقات: لو uid محدد ← صفقات هالحساب بس."""
     _journal_table()
     out = {}
-    for kind, ar in (("signal", "الإشارات"), ("trade", "الصفقات")):
-        w = db_rows("SELECT COUNT(*) FROM journal WHERE kind=? AND result='win'", (kind,))[0][0]
-        l_ = db_rows("SELECT COUNT(*) FROM journal WHERE kind=? AND result='loss'", (kind,))[0][0]
+    own, oa = ("", ()) if uid is None else (" AND (kind='signal' OR uid=?)", (str(uid),))
+    for kind, ar in (("signal", "الإشارات"), ("trade", "صفقاتك" if uid is not None else "الصفقات")):
+        w = db_rows("SELECT COUNT(*) FROM journal WHERE kind=? AND result='win'" + own, (kind,) + oa)[0][0]
+        l_ = db_rows("SELECT COUNT(*) FROM journal WHERE kind=? AND result='loss'" + own, (kind,) + oa)[0][0]
         out[kind] = {"name": ar, "w": w, "l": l_, "rate": round(100.0 * w / (w + l_), 1) if w + l_ else None}
     blame, credit, badpat = {}, {}, {}
     for res, pro, con, pats in db_rows("SELECT result, pro, con, pats FROM journal WHERE result IN ('win','loss') ORDER BY t DESC LIMIT 400"):
@@ -3135,7 +4078,8 @@ def journal_summary(limit=40):
     top = lambda d: [{"name": BOT_AR.get(k, k), "n": v} for k, v in sorted(d.items(), key=lambda z: -z[1])[:5]]
     out["blame"], out["credit"] = top(blame), top(credit)
     out["badpat"] = [{"name": k, "n": v} for k, v in sorted(badpat.items(), key=lambda z: -z[1])[:5]]
-    rows = db_rows("SELECT id,t,asset,h,dir,conf,kind,result,lesson,story,judge FROM journal ORDER BY t DESC LIMIT ?", (limit,))
+    rows = db_rows("SELECT id,t,asset,h,dir,conf,kind,result,lesson,story,judge FROM journal WHERE 1=1" + own + " ORDER BY t DESC LIMIT ?",
+                   oa + (limit,))
     out["rows"] = [{"t": time.strftime("%m-%d %H:%M:%S", time.localtime(r[1])), "asset": r[2], "h": r[3], "dir": r[4],
                     "conf": round(100 * r[5], 1) if r[5] else None, "kind": r[6], "result": r[7], "lesson": r[8] or "",
                     "story": json.loads(r[9] or "[]"), "judge": json.loads(r[10] or "[]")} for r in rows]
@@ -3192,98 +4136,79 @@ LEARNER = Learner(BRAIN, "live")
 WARMED = set()
 
 
-def make_feed():
-    return SimFeed() if SIM else POFeed()
+def analyze_step(feed, now):
+    """كل 5 ثواني لكل سوق: تحليل ← توقع ← حكم (مشترك للكل)، ويتعلّم بنفس الوقت."""
+    for sym in list(feed.watch):
+        if not feed.fresh(sym, 20):
+            continue
+        if now - LEARNER.last_s.get(sym, 0) < Learner.STEP:
+            continue
+        LEARNER.last_s[sym] = now
+        an = LEARNER.sample(sym, feed.ser(sym), now)
+        if an is None:
+            continue
+        pred, best = BRAIN.predict(an, feed.payout(sym) or PAYOUT_REF[0])
+        prev = LAST.get(sym)
+        prev_dir = prev["pred"][prev["best"]]["dir"] if prev and prev.get("best") is not None else None
+        judge = deliberate(BRAIN, an, pred[best]["dir"], best) if best is not None else None
+        LAST[sym] = {"t": now, "an": an, "pred": pred, "best": best, "prev_dir": prev_dir, "judge": judge,
+                     "alert_t": (prev or {}).get("alert_t", 0)}
+        if best is not None and prev_dir == pred[best]["dir"] and judge and judge["ok"]:
+            TIMER.observe(sym, pred[best]["dir"], best, an["price"], an.get("vol5"), now)   # يتعلم أفضل توقيت دخول
+            if not any(j["sym"] == sym for j in JOPEN.values()):
+                journal_add("signal", sym, feed.name_of(sym), LAST[sym], best, pred[best]["dir"], pred[best]["conf"])
+    TIMER.update(feed.ser, now)
+    LEARNER.resolve(feed.ser, now)
+    while HIST_ARRIVED:
+        sym = HIST_ARRIVED.popleft()
+        if sym not in WARMED and feed.ser(sym).span() > 300:
+            WARMED.add(sym)
+            threading.Thread(target=warm_from_po, args=(sym, feed.ser(sym)), daemon=True).start()
+    journal_step(feed, now)
 
 
 def loop():
-    feed, delay, t_save, t_probe = None, 5, time.time(), 0.0
+    t_save, t_probe = time.time(), 0.0
     while True:
         try:
-            if not SIM and not PO_SSID:
-                STATE.update(conn="ينتظر الربط", need_ssid=True, error="")
-                time.sleep(1)
-                continue
-            STATE["need_ssid"] = False
-            if PO_RECONNECT[0] and feed is not None:
-                feed.close()
-                feed = None
-            if feed is None:
-                PO_RECONNECT[0] = False
-                STATE["conn"] = "يتصل بالديمو…"
-                try:
-                    feed = make_feed()
-                except ValueError as e:
-                    STATE.update(conn="التوكن غلط", error=str(e), need_ssid=True)
-                    time.sleep(3)
-                    continue
-                FEED_REF[0] = feed
-                if not feed.authed:
-                    STATE.update(conn="ما دخل", error=feed.err)
-                    wait = 300 if feed.unauth else delay
-                    delay = min(delay * 2, 120)
-                    for _ in range(int(wait)):
-                        if PO_RECONNECT[0]:
-                            break
-                        time.sleep(1)
-                    feed = None
-                    continue
-                delay = 5
-            if not feed.alive():
-                STATE.update(conn="انقطع — يعيد الاتصال", error=feed.err)
-                feed.close()
-                feed = None
-                time.sleep(delay)
-                delay = min(delay * 2, 120)
-                continue
+            feed = data_feed()
+            FEED_REF[0] = feed
             now = srv()
-            STATE.update(conn="متصل", error=feed.err if not feed.authed else "")
-            pays = [feed.payout(a) for a in feed.watch if feed.payout(a)]
-            if pays:
-                PAYOUT_REF[0] = mean(pays)
-            has = [a for a in feed.watch if feed.fresh(a, 30)]
-            if isinstance(feed, POFeed) and not has and time.time() - feed.t_auth > 25:
-                feed.write_probe("دخل الحساب لكن ما وصلت أسعار خلال 25 ثانية")
-                if time.time() - t_probe > 30:
-                    t_probe = time.time()
-                    feed.resubscribe()   # بدون إعادة دخول (إعادة الدخول المتكرر تقفل الجلسة)
-            for sym in feed.watch:   # عينة تعلّم + توقع كل 5 ثواني لكل سوق
-                if not feed.fresh(sym, 20):
-                    continue
-                if now - LEARNER.last_s.get(sym, 0) < Learner.STEP:
-                    continue
-                LEARNER.last_s[sym] = now
-                an = LEARNER.sample(sym, feed.ser(sym), now)
-                if an is None:
-                    continue
-                pred, best = BRAIN.predict(an, feed.payout(sym) or PAYOUT_REF[0])
-                prev = LAST.get(sym)
-                prev_dir = prev["pred"][prev["best"]]["dir"] if prev and prev.get("best") is not None else None
-                judge = deliberate(BRAIN, an, pred[best]["dir"], best) if best is not None else None
-                LAST[sym] = {"t": now, "an": an, "pred": pred, "best": best, "prev_dir": prev_dir, "judge": judge}
-                if best is not None and prev_dir == pred[best]["dir"] and judge and judge["ok"]:
-                    TIMER.observe(sym, pred[best]["dir"], best, an["price"], an.get("vol5"), now)   # يتعلم أفضل توقيت دخول
-                    if not any(j["sym"] == sym for j in JOPEN.values()):
-                        journal_add("signal", sym, feed.name_of(sym), LAST[sym], best, pred[best]["dir"], pred[best]["conf"])
-            TIMER.update(feed.ser, now)
-            LEARNER.resolve(feed.ser, now)
-            while HIST_ARRIVED:
-                sym = HIST_ARRIVED.popleft()
-                if sym not in WARMED:
-                    WARMED.add(sym)
-                    threading.Thread(target=warm_from_po, args=(sym, feed.ser(sym)), daemon=True).start()
-            settle(now, feed)
-            journal_step(feed, now)
-            auto_step(now, feed)
-            if NOTIFY is not None and TG_SIGNALS:
-                signal_step(now, feed)
+            if feed is None:
+                linked = [a for a in accounts() if a.ssid and a.can_trade()]
+                STATE.update(conn="يتصل بالمنصة…" if linked else "ينتظر ربط حساب", need_ssid=not linked)
+                for k in list(LAST):
+                    if now - LAST[k]["t"] > 60:
+                        LAST.pop(k, None)
+            else:
+                STATE.update(conn="متصل", need_ssid=False, error="")
+                pays = [feed.payout(a) for a in feed.watch if feed.payout(a)]
+                if pays:
+                    PAYOUT_REF[0] = mean(pays)
+                has = [a for a in feed.watch if feed.fresh(a, 30)]
+                if isinstance(feed, POFeed) and not has and time.time() - feed.t_auth > 25:
+                    feed.write_probe("دخل الحساب لكن ما وصلت أسعار خلال 25 ثانية")
+                    if time.time() - t_probe > 30:
+                        t_probe = time.time()
+                        feed.resubscribe()   # بدون إعادة دخول (إعادة الدخول المتكرر تقفل الجلسة)
+                for k in list(LAST):
+                    if k not in feed.watch:
+                        LAST.pop(k, None)
+                analyze_step(feed, now)
+            settle_all(now)
+            pick = signal_pick(now) if feed is not None else None
+            for acc in accounts():
+                if acc.can_trade():
+                    auto_step(acc, now)
+                    signal_step(acc, now, pick)
             if time.time() - t_save > 60:
                 t_save = time.time()
                 brain_save()
-                try:
-                    archive_flush(feed)
-                except sqlite3.Error as e:
-                    STATE["error"] = "الأرشيف: %s" % e
+                if feed is not None:
+                    try:
+                        archive_flush(feed)
+                    except sqlite3.Error as e:
+                        STATE["error"] = "الأرشيف: %s" % e
             if isinstance(feed, POFeed) and DEEP_HOURS and not DEEP["running"] and feed.watch and time.time() - DEEP["t"] > 3 * 3600 \
                     and time.time() - feed.t_auth > 60:
                 threading.Thread(target=deep_history, args=(feed,), daemon=True).start()
@@ -3296,34 +4221,135 @@ def loop():
             time.sleep(1)
 
 
-# ============ الصفحة (صفحة وحدة بسيطة) ============
+# ============ الرابط العام للتطبيق (cloudflared) ============
+# تيليجرام يفتح التطبيق من رابط https عام. البوت شغّال على جهازك، فنستخدم cloudflared (من Cloudflare، مجاني وبدون حساب)
+# يعطي رابط مؤقت يوصّل للبوت. الرابط يتغيّر لما يعيد التشغيل، والبوت يحدّث زر «📱 التطبيق» بتيليجرام لحاله.
+TUN = {"state": "مطفي", "err": "", "proc": None}
+CF_RE = re.compile(r"https://(?!api\.)[a-z0-9-]+\.trycloudflare\.com")
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+
+
+def set_app_url(u):
+    if u != APP_URL[0]:
+        APP_URL[0] = u
+        if TGBOT is not None:
+            TGBOT.set_menu(u)
+
+
+def cf_asset():
+    mach = platform.machine().lower()
+    arm = mach in ("arm64", "aarch64")
+    if os.name == "nt":
+        return "cloudflared-windows-%s.exe" % ("amd64" if "64" in mach or not mach else "386")
+    if sys.platform == "darwin":
+        return "cloudflared-darwin-%s.tgz" % ("arm64" if arm else "amd64")
+    return "cloudflared-linux-%s" % ("arm64" if arm else "arm" if mach.startswith("arm") else "amd64" if "64" in mach else "386")
+
+
+def cf_path(download=True):
+    name = "cloudflared.exe" if os.name == "nt" else "cloudflared"
+    local = os.path.join(BASE_DIR, name)
+    if os.path.exists(local):
+        return local
+    w = shutil.which("cloudflared")
+    if w:
+        return w
+    if not download:
+        return None
+    asset = cf_asset()
+    TUN["state"] = "يحمّل cloudflared (مرة وحدة)…"
+    url = "https://github.com/cloudflare/cloudflared/releases/latest/download/" + asset
+    tmp = local + ".part"
+    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "zintchi"}), timeout=120) as r, open(tmp, "wb") as f:
+        shutil.copyfileobj(r, f)
+    if asset.endswith(".tgz"):
+        with tarfile.open(tmp) as t:
+            m = next(m for m in t.getmembers() if os.path.basename(m.name) == "cloudflared" and m.isfile())
+            with t.extractfile(m) as src, open(local, "wb") as dst:
+                shutil.copyfileobj(src, dst)
+        os.remove(tmp)
+    else:
+        os.replace(tmp, local)
+    os.chmod(local, 0o755)
+    return local
+
+
+def tunnel_loop(port):
+    delay = 5
+    while True:
+        try:
+            if PUBLIC_URL:
+                TUN["state"] = "رابط خاص"
+                set_app_url(PUBLIC_URL.rstrip("/") + "/app")
+                time.sleep(3)
+                continue
+            if not TUNNEL or not TG_TOKEN:
+                TUN["state"] = "مطفي" if not TUNNEL else "يحتاج توكن تيليجرام"
+                set_app_url("")
+                time.sleep(3)
+                continue
+            exe = cf_path()
+            TUN["state"] = "يفتح الرابط…"
+            kw = {"creationflags": 0x08000000} if os.name == "nt" else {}   # بدون نافذة سوداء بويندوز
+            p = subprocess.Popen([exe, "tunnel", "--no-autoupdate", "--url", "http://127.0.0.1:%d" % port],
+                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                 text=True, encoding="utf-8", errors="replace", **kw)
+            TUN["proc"] = p
+            stop = threading.Event()
+
+            def watch():
+                while not stop.wait(2):
+                    if not TUNNEL or PUBLIC_URL or not TG_TOKEN:
+                        p.terminate()
+                        return
+            threading.Thread(target=watch, daemon=True).start()
+            for line in p.stdout:
+                m = CF_RE.search(line)
+                if m:
+                    TUN.update(state="شغّال ✓", err="")
+                    set_app_url(m.group(0) + "/app")
+                    delay = 5
+            stop.set()
+            p.wait()
+            set_app_url("")
+            TUN["state"] = "انقطع — يعيد"
+        except Exception as e:
+            TUN.update(state="تعذّر", err=redact(str(e))[:160])
+            set_app_url("")
+        time.sleep(delay)
+        delay = min(delay * 2, 300)
+
+
+# ============ الصفحة والتطبيق (نفس الواجهة: المتصفح + داخل تيليجرام) ============
 API_TOKEN = secrets.token_hex(8)
 
 
-def market_view(feed):
+def market_view(feed, acc=None):
     out = []
     for sym in (feed.watch if feed else []):
         L = LAST.get(sym)
         ser = feed.ser(sym)
         t, p = ser.last()
         m = {"sym": sym, "name": feed.name_of(sym), "pay": feed.payout(sym), "price": p,
-             "age": round(srv() - t, 1) if t else None, "open": any(o["sym"] == sym for o in OPEN.values())}
+             "age": round(srv() - t, 1) if t else None, "open": bool(acc and any(o["sym"] == sym for o in acc.open.values()))}
         if L:
             an = L["an"]
-            hz = []
-            for h in HORIZONS:
-                v = L["pred"][h]
-                hz.append({"h": h, "dir": v["dir"], "conf": round(100 * v["conf"], 1), "ok": v["ok"], "ev": round(v["ev"], 3)})
-            m["hz"] = hz
+            m["hz"] = [{"h": h, "dir": L["pred"][h]["dir"], "conf": round(100 * L["pred"][h]["conf"], 1), "ok": L["pred"][h]["ok"],
+                        "ev": round(L["pred"][h]["ev"], 3)} for h in HORIZONS]
             if L["best"] is not None:
                 b = L["pred"][L["best"]]
-                m["best"] = {"h": L["best"], "dir": b["dir"], "conf": round(100 * b["conf"], 1), "why": reason_text(L, b["dir"])}
+                m["best"] = {"h": L["best"], "dir": b["dir"], "conf": round(100 * b["conf"], 1), "why": reason_text(L, b["dir"]),
+                             "ok": (L.get("judge") or {}).get("ok", True)}
             m["bots"] = [{"id": k, "name": BOT_AR[k], "v": round(an["votes"][k], 2), "note": an["notes"][k]} for k in BOT_IDS if k in an["votes"]]
             m["patterns"] = ["%s (%s)" % (pat_name(k), dur_short(tf)) for k, tf, _ in an["patterns"]][:4]
             m["story"] = an.get("story", [])
             m["cverdict"] = an.get("cverdict", "")
             m["judge"] = (L.get("judge") or {}).get("text", [])
-            pd = PENDING.get(sym)
+            try:
+                m["c"] = conclude(L, L["best"] or max(L["pred"], key=lambda k: L["pred"][k]["conf"]))
+            except Exception:
+                m["c"] = None
+            pd = acc.pending.get(sym) if acc else None
             if pd:
                 m["pending"] = "⏱ ينتظر لحظة الدخول (%s) — %s %s" % (EntryTimer.MODE_AR[pd["mode"]], "شراء" if pd["dir"] == "BUY" else "بيع", dur_ar(pd["h"]))
         cs = ser.candles(15, 40, closed=False)
@@ -3332,53 +4358,63 @@ def market_view(feed):
     return out
 
 
-def api_state():
+def api_state(acc=None, full=True, local=True):
     feed = FEED_REF[0]
-    rows = today_rows()[:40]
+    if acc is None:
+        acc = next(iter(sorted(accounts(), key=lambda a: (a.role != "admin", a.created))), None)
+    uid = acc.uid if acc else None
+    rows = today_rows(uid)[:40]
     trades = [{"id": r[0], "t": hms(r[1]), "asset": r[3], "sig": r[4], "amount": r[5], "dur": r[6], "conf": r[7], "kind": r[8],
                "status": r[9], "result": r[10], "profit": r[11], "msg": r[14], "why": r[15]} for r in rows]
-    return {"v": VERSION, "sim": SIM, "conn": STATE["conn"], "error": STATE["error"], "need_ssid": STATE["need_ssid"],
-            "feed": feed.info() if feed else None, "auto": AUTO, "risk": RISK["why"], "today": today_stats(),
-            "markets": market_view(feed) if feed else [], "brain": BRAIN.summary(), "trades": trades,
-            "open": len(OPEN), "pre": PRE, "tg": {"on": bool(TG_TOKEN and TG_CHAT), "err": NOTIFY.err if NOTIFY else ""},
-            "settings": {k: globals()[k] for k in SETTINGS}, "horizons": list(HORIZONS),
-            "timer": TIMER.summary(), "archive": archive_stats(), "deep": DEEP, "bt": BT,
-            "journal": journal_summary(), "tg_seen": TG_SEEN}
+    out = {"v": VERSION, "sim": SIM, "conn": STATE["conn"], "error": STATE["error"], "local": local, "full": full,
+           "me": acc.view() if acc else None, "today": today_stats(uid), "markets": market_view(feed, acc) if feed else [],
+           "hero": hero_view(), "brain": BRAIN.summary(), "trades": trades, "horizons": list(HORIZONS), "timer": TIMER.summary(),
+           "journal": journal_summary(40, uid), "app_url": APP_URL[0], "data": feed.info() if feed else None,
+           "limits": {k: SETTINGS[k][1:3] for k in USER_KEYS}, "labels": {k: SETTINGS[k][3] for k in SETTINGS}}
+    if full:
+        out.update(users=[dict(a.view(), today=today_stats(a.uid), created=hms(a.created)) for a in
+                          sorted(accounts(), key=lambda a: ({"pending": 0, "admin": 1, "user": 2, "blocked": 3}.get(a.role, 4), a.created))],
+                   gsettings={k: globals()[k] for k in SETTINGS if k not in USER_KEYS},
+                   pre=PRE, archive=archive_stats(), deep=DEEP, bt=BT,
+                   tg={"on": bool(TG_TOKEN), "ok": bool(TGBOT and TGBOT.ok), "err": TGBOT.err if TGBOT else "",
+                       "bot": (TGBOT.me.get("username") if TGBOT else "") or "", "admins": TG_ADMINS},
+                   tunnel={"on": TUNNEL, "state": TUN["state"], "err": TUN["err"], "public": PUBLIC_URL})
+    return out
 
 
-def handle_set(d):
+def handle_set(d, acc, full=True, local=True):
+    """أوامر الصفحة/التطبيق. acc = الحساب اللي يتحكم فيه. full = صلاحيات المسؤول. local = من نفس الجهاز."""
+    if acc is None:
+        return {"ok": False, "msg": "ما فيه حساب"}
     if "po" in d:
-        ss = str((d["po"] or {}).get("ssid", "")).strip()
-        try:
-            po_auth(ss)
-        except ValueError as e:
-            return {"ok": False, "msg": str(e)}
-        globals()["PO_SSID"] = ss
-        PO_PREF.clear()
-        save_settings()
-        g0 = FEED_GEN
-        PO_RECONNECT[0] = True
-        t_end = time.time() + 45
-        while time.time() < t_end:   # ننتظر النتيجة الحقيقية من المنصة
-            f = FEED_REF[0]
-            if isinstance(f, POFeed) and f.gen > g0 and (f.authed or f.unauth or (f.err and f.ws is None)):
-                if f.authed:
-                    return {"ok": True, "msg": "تم الدخول للديمو ✓" + (" — الرصيد $%s" % format(f.balance, ",.2f") if f.balance is not None else "")}
-                return {"ok": False, "msg": f.err or "المنصة رفضت التوكن"}
-            time.sleep(0.3)
-        return {"ok": False, "msg": "حفظته — يحاول يدخل الحين (شوف الحالة فوق)"}
+        return link_account(acc, (d["po"] or {}).get("ssid", ""))
+    if "unlink" in d:
+        acc.ssid, acc.need_ssid = "", True
+        acc.cfg["AUTO"] = False
+        acc.reconnect = True
+        user_save(acc)
+        return {"ok": True, "msg": "فصلت الحساب"}
     if "set" in d:
-        msgs = []
+        changed_watch = False
         for k, v in (d["set"] or {}).items():
-            ok, m = apply_setting(k, v)
+            if k in USER_KEYS:
+                if k == "AUTO" and v and str(v).lower() not in ("0", "false") and not acc.authed() and not SIM:
+                    return {"ok": False, "msg": "اربط حساب بوكت أول"}
+                ok, m = acc.set(k, v)
+            elif full and k in SETTINGS:
+                ok, m = apply_setting(k, v)
+                changed_watch |= k in ("WATCH_N", "MIN_PAYOUT")
+            else:
+                ok, m = False, "هذا الإعداد للمسؤول بس"
             if not ok:
                 return {"ok": False, "msg": m}
-            msgs.append(m)
         save_settings()
-        if "WATCH_N" in d["set"] and FEED_REF[0] is not None and hasattr(FEED_REF[0], "refresh_watch"):
-            FEED_REF[0].refresh_watch()
-        elif "WATCH_N" in d["set"] and FEED_REF[0] is not None:
-            FEED_REF[0].watch = FEED_REF[0].pick_watch()
+        if changed_watch:
+            for f in set([a.feed for a in accounts() if a.feed is not None] + ([FEED_REF[0]] if FEED_REF[0] else [])):
+                if hasattr(f, "refresh_watch"):
+                    f.refresh_watch()
+                else:
+                    f.watch = f.pick_watch()
         return {"ok": True, "msg": "تم ✓"}
     if "trade" in d:
         t = d["trade"] or {}
@@ -3386,36 +4422,83 @@ def handle_set(d):
         feed = FEED_REF[0]
         if sig not in ("BUY", "SELL") or feed is None or sym not in feed.watch:
             return {"ok": False, "msg": "طلب غلط"}
+        if not acc.authed():
+            return {"ok": False, "msg": "حسابك مو متصل بالمنصة"}
         L = LAST.get(sym)
-        dur = int(t.get("dur") or 0)
+        try:
+            dur = int(t.get("dur") or 0)
+        except (TypeError, ValueError):
+            dur = 0
         if dur not in HORIZONS:
             dur = L["best"] if L and L.get("best") else 60
-        o = place(feed, sym, sig, dur, None, "manual", "")
+        o = place(acc, sym, sig, dur, None, "manual", "")
         return {"ok": o["status"] != "rejected", "msg": o.get("msg") or "أُرسلت (%s)" % dur_ar(dur)}
+    if "user" in d:
+        if not full:
+            return {"ok": False, "msg": "للمسؤول بس"}
+        u = d["user"] or {}
+        t = get_acc(u.get("uid"))
+        act = u.get("act")
+        if t is None:
+            return {"ok": False, "msg": "ما لقيت الحساب"}
+        if t.uid == acc.uid and act in ("block", "delete", "user"):
+            return {"ok": False, "msg": "ما تقدر تسويها على حسابك"}
+        if act == "approve":
+            user_set_role(t, "user")
+            notify_user(t, "🎉 <b>تمت الموافقة على حسابك!</b>\nاربط حساب بوكت الديمو حقك وابدأ.", [[B("🔗 ربط الحساب", "link")]], force=True)
+        elif act in ("block", "user", "admin"):
+            user_set_role(t, {"block": "blocked"}.get(act, act))
+        elif act == "delete":
+            user_delete(t)
+        elif act == "rename" and local:
+            t.name = str(u.get("name") or t.name).strip()[:60] or t.name
+            user_save(t)
+        else:
+            return {"ok": False, "msg": "أمر غير معروف"}
+        return {"ok": True, "msg": "تم ✓"}
+    if "add" in d:
+        if not local:
+            return {"ok": False, "msg": "من الجهاز بس"}
+        nm = str((d["add"] or {}).get("name") or "").strip()[:60] or "حساب جديد"
+        a = user_add("local-" + secrets.token_hex(3), nm, "user")
+        return {"ok": True, "msg": "انضاف ✓", "uid": a.uid}
     if "tg" in d:
+        if not local:
+            return {"ok": False, "msg": "من الجهاز بس"}
         t = d["tg"] or {}
-        tok, chat = str(t.get("token") or TG_TOKEN).strip(), str(t.get("chat") or "").strip()
+        tok = str(t.get("token") or TG_TOKEN).strip()
         if not re.fullmatch(r"\d{5,}:[A-Za-z0-9_-]{20,}", tok):
             return {"ok": False, "msg": "توكن البوت غلط (من @BotFather، شكله 123456:ABC...)"}
-        try:
-            with urllib.request.urlopen("https://api.telegram.org/bot%s/getMe" % tok, timeout=12) as r:
-                me = json.loads(r.read().decode()).get("result") or {}
-        except urllib.error.HTTPError:
-            return {"ok": False, "msg": "تيليجرام رفض التوكن"}
-        except Exception:
-            me = {}
+        adm = [x.strip() for x in re.split(r"[,\s]+", str(t.get("admins") if t.get("admins") is not None else ",".join(TG_ADMINS))) if x.strip()]
+        if any(not x.lstrip("-").isdigit() for x in adm):
+            return {"ok": False, "msg": "Chat ID لازم أرقام"}
+        restart = tok != TG_TOKEN
         globals()["TG_TOKEN"] = tok
-        if chat:
-            if not chat.lstrip("-").isdigit():
-                return {"ok": False, "msg": "Chat ID لازم أرقام"}
-            globals()["TG_CHAT"] = chat
-            TG_SEEN.clear()
+        TG_ADMINS[:] = adm
+        for a in adm:
+            ac = get_acc(a) or user_add(a, "المسؤول", "admin")
+            if ac.role != "admin":
+                user_set_role(ac, "admin")
         save_settings()
-        if TG_CHAT:
-            notify("✅ <b>تم ربط تيليجرام</b> — /status للحالة")
-            return {"ok": True, "msg": "تم الربط ✓"}
-        return {"ok": True, "msg": "حفظت التوكن%s — الحين افتح البوت بتيليجرام واكتب /start، وبيطلع لك هنا تختاره" %
-                (" (@%s)" % me["username"] if me.get("username") else "")}
+        if restart or TGBOT is None:
+            start_tg()
+        return {"ok": True, "msg": "تم ✓ — افتح البوت بتيليجرام واكتب /start"}
+    if "app" in d:
+        if not local:
+            return {"ok": False, "msg": "من الجهاز بس"}
+        a = d["app"] or {}
+        global TUNNEL, PUBLIC_URL
+        if "tunnel" in a:
+            TUNNEL = bool(a["tunnel"])
+        if "public_url" in a:
+            pu = str(a["public_url"] or "").strip()
+            if pu and not re.fullmatch(r"https://[\w.-]+(:\d+)?(/[\w./-]*)?", pu):
+                return {"ok": False, "msg": "الرابط لازم يبدأ بـ https://"}
+            PUBLIC_URL = pu
+        save_settings()
+        return {"ok": True, "msg": "تم ✓"}
+    if not full:
+        return {"ok": False, "msg": "للمسؤول بس"}
     if "learn_po" in d:
         if PRE["running"]:
             return {"ok": False, "msg": "التعلّم شغّال من قبل"}
@@ -3437,7 +4520,7 @@ def handle_set(d):
     if "deep" in d:
         f = FEED_REF[0]
         if not isinstance(f, POFeed) or not f.authed:
-            return {"ok": False, "msg": "لازم تكون متصل ببوكت"}
+            return {"ok": False, "msg": "لازم يكون فيه حساب متصل ببوكت"}
         if DEEP["running"]:
             return {"ok": False, "msg": "يجيب التاريخ من قبل"}
         threading.Thread(target=deep_history, args=(f, max(1, min(48, int(d["deep"] or DEEP_HOURS or 6)))), daemon=True).start()
@@ -3454,213 +4537,374 @@ def handle_set(d):
 
 
 class Handler(BaseHTTPRequestHandler):
+    """الصفحة المحلية (كل شي — بس من نفس الجهاز) + التطبيق داخل تيليجرام (/app — كل واحد حسابه، بتوقيع تيليجرام)."""
+    server_version = "Zintchi"
+
     def log_message(s, *a):
         pass
 
-    def _send(s, code, body, ctype="application/json; charset=utf-8"):
+    def _send(s, code, body, ctype="application/json; charset=utf-8", extra=None):
         b = body if isinstance(body, bytes) else body.encode("utf-8")
         s.send_response(code)
         s.send_header("Content-Type", ctype)
         s.send_header("Content-Length", str(len(b)))
         s.send_header("Cache-Control", "no-store")
+        s.send_header("X-Content-Type-Options", "nosniff")
+        s.send_header("Referrer-Policy", "no-referrer")
+        for k, v in (extra or {}).items():
+            s.send_header(k, v)
         s.end_headers()
         s.wfile.write(b)
 
-    def _host_ok(s):
-        """حماية: الصفحة تفتح بس من جهازك (يمنع موقع خبيث يوصل لها بحيلة DNS rebinding)."""
-        h = (s.headers.get("Host") or "").rsplit(":", 1)[0].strip("[]").lower()
-        return h in ("localhost", "127.0.0.1", "::1")
+    def _remote(s):
+        """طلب جاي من برا (عن طريق الرابط العام) أو باسم موقع غريب (حماية DNS rebinding) ← يوصل للتطبيق بس."""
+        h = s.headers
+        if any(h.get(k) for k in ("Cf-Ray", "Cf-Connecting-Ip", "X-Forwarded-For", "X-Real-Ip", "Forwarded", "True-Client-Ip")):
+            return True
+        host = (h.get("Host") or "").strip().lower()
+        host = host[1:host.index("]")] if host.startswith("[") and "]" in host else host.rsplit(":", 1)[0]
+        return host not in ("localhost", "127.0.0.1", "::1")
+
+    def _tg_acc(s):
+        uid = init_data_user(s.headers.get("X-Init-Data") or "")
+        acc = get_acc(uid) if uid else None
+        return uid, acc
+
+    def _page(s, app):
+        tgjs = '<script src="https://telegram.org/js/telegram-web-app.js"></script>' if app else ""
+        csp = ("default-src 'self'; script-src 'self' 'unsafe-inline' https://telegram.org; style-src 'self' 'unsafe-inline'; "
+               "img-src 'self' data:; connect-src 'self'; frame-ancestors https://web.telegram.org https://*.telegram.org 'self'")
+        return s._send(200, PAGE.replace("__TOKEN__", "" if app else API_TOKEN).replace("__TGJS__", tgjs),
+                       "text/html; charset=utf-8", {"Content-Security-Policy": csp})
 
     def do_GET(s):
-        if not s._host_ok():
-            return s._send(403, '{"err":"host"}')
         path = s.path.split("?")[0]
+        remote = s._remote()
+        if path == "/app":
+            return s._page(True)
+        if path == "/tapi":
+            uid, acc = s._tg_acc()
+            if uid is None:
+                return s._send(403, '{"err":"sig","msg":"افتح التطبيق من داخل بوت تيليجرام"}')
+            if acc is None or not acc.can_trade():
+                return s._send(403, json.dumps({"err": "pending", "msg": "حسابك ينتظر موافقة المسؤول ⏳" if acc is not None and acc.role == "pending"
+                                                else "حسابك موقوف" if acc is not None else "اكتب /start للبوت أول"}, ensure_ascii=False))
+            return s._send(200, json.dumps(api_state(acc, acc.role == "admin", False), ensure_ascii=False, default=str))
+        if remote:
+            return s._send(403, '{"err":"host"}')
         if path == "/":
-            return s._send(200, PAGE.replace("__TOKEN__", API_TOKEN), "text/html; charset=utf-8")
+            return s._page(False)
         if path == "/api":
-            if s.headers.get("X-Token") != API_TOKEN:
+            if not hmac.compare_digest(s.headers.get("X-Token") or "", API_TOKEN):
                 return s._send(403, '{"err":"token"}')
-            return s._send(200, json.dumps(api_state(), ensure_ascii=False, default=str))
+            q = urllib.parse.parse_qs(urllib.parse.urlsplit(s.path).query)
+            return s._send(200, json.dumps(api_state(get_acc((q.get("u") or [""])[0]), True, True), ensure_ascii=False, default=str))
         if path == "/journal.csv":
             q = urllib.parse.parse_qs(urllib.parse.urlsplit(s.path).query)
-            if (q.get("k") or [""])[0] != API_TOKEN:
+            if not hmac.compare_digest((q.get("k") or [""])[0], API_TOKEN):
                 return s._send(403, '{"err":"token"}')
-            s.send_response(200)
-            b = journal_csv().encode("utf-8")
-            s.send_header("Content-Type", "text/csv; charset=utf-8")
-            s.send_header("Content-Disposition", 'attachment; filename="zintchi_journal.csv"')
-            s.send_header("Content-Length", str(len(b)))
-            s.end_headers()
-            s.wfile.write(b)
-            return
+            return s._send(200, journal_csv().encode("utf-8"), "text/csv; charset=utf-8",
+                           {"Content-Disposition": 'attachment; filename="zintchi_journal.csv"'})
         if path == "/logo.png" and os.path.exists("logo.png"):
             with open("logo.png", "rb") as f:
                 return s._send(200, f.read(), "image/png")
         s._send(404, '{"err":"404"}')
 
     def do_POST(s):
-        if not s._host_ok() or s.path != "/set" or s.headers.get("X-Token") != API_TOKEN:
-            return s._send(403, '{"ok":false,"msg":"ممنوع"}')
+        path = s.path.split("?")[0]
         n = int(s.headers.get("Content-Length") or 0)
         if n > 16384:
             return s._send(413, '{"ok":false,"msg":"كبير"}')
+        if path == "/tset":
+            uid, acc = s._tg_acc()
+            if acc is None or not acc.can_trade():
+                return s._send(403, '{"ok":false,"msg":"ممنوع"}')
+            full, local = acc.role == "admin", False
+        elif path == "/set" and not s._remote() and hmac.compare_digest(s.headers.get("X-Token") or "", API_TOKEN):
+            acc, full, local = None, True, True
+        else:
+            return s._send(403, '{"ok":false,"msg":"ممنوع"}')
         try:
             d = json.loads(s.rfile.read(n).decode("utf-8") or "{}")
-            r = handle_set(d)
+            if not isinstance(d, dict):
+                raise ValueError("صيغة")
+            if local:
+                acc = get_acc(d.pop("u", None)) or next(iter(sorted(accounts(), key=lambda a: (a.role != "admin", a.created))), None)
+            r = handle_set(d, acc, full, local)
         except Exception as e:
-            r = {"ok": False, "msg": "خطأ: %s" % e}
+            r = {"ok": False, "msg": "خطأ: %s" % redact(str(e))[:120]}
         s._send(200, json.dumps(r, ensure_ascii=False))
 
 
 PAGE = r"""<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>Zintchi Pocket</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#7c5cff">
+<title>Zintchi Pocket</title>__TGJS__
 <style>
-:root{--bg:#0b0c10;--card:#14161c;--line:#252833;--tx:#e8e9ee;--mut:#8a8f9c;--up:#19c37d;--dn:#ef4444;--acc:#6d8cff;--warn:#f5a524}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.6 system-ui,"Segoe UI",Tahoma,sans-serif}
-.w{max-width:1100px;margin:auto;padding:14px}
-.top{display:flex;align-items:center;gap:12px;margin-bottom:12px}.top b{font-size:20px;letter-spacing:1px}.top small{color:var(--acc);margin-inline-start:6px}
-.pill{margin-inline-start:auto;padding:5px 12px;border-radius:99px;background:#1b1e27;border:1px solid var(--line);font-size:13px}
-.pill.ok{color:var(--up);border-color:#19c37d55}.pill.bad{color:var(--dn);border-color:#ef444455}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:12px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px;margin-bottom:12px}
-h2{font-size:15px;margin:0 0 10px;display:flex;justify-content:space-between;align-items:center;gap:8px}
-.mut{color:var(--mut);font-size:13px}.up{color:var(--up)}.dn{color:var(--dn)}.warn{color:var(--warn)}
-.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;text-align:center}.stats div{background:#0f1117;border-radius:12px;padding:8px}
-.stats b{display:block;font-size:20px}
-.auto{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
-.sw{position:relative;width:64px;height:34px;flex:none}.sw input{display:none}.sw i{position:absolute;inset:0;background:#2a2e3a;border-radius:99px;cursor:pointer;transition:.2s}
-.sw i:after{content:"";position:absolute;top:4px;right:4px;width:26px;height:26px;border-radius:50%;background:#fff;transition:.2s}
-.sw input:checked+i{background:var(--up)}.sw input:checked+i:after{right:34px}
-input,textarea,select{background:#0f1117;color:var(--tx);border:1px solid var(--line);border-radius:10px;padding:8px;font:inherit}
-textarea{width:100%;min-height:70px;direction:ltr}
-button{font:inherit;border:0;border-radius:10px;padding:9px 14px;cursor:pointer;background:#232736;color:var(--tx)}
-button.main{background:var(--acc);color:#fff}button.b{background:var(--up);color:#062}button.s{background:var(--dn);color:#fff}
-button:disabled{opacity:.5}
-.mk{border:1px solid var(--line);border-radius:14px;padding:12px;background:#10121a}
-.mk .hd{display:flex;justify-content:space-between;align-items:center}.mk .nm{font-weight:700}
-.sig{margin:8px 0;padding:10px;border-radius:12px;text-align:center;font-size:18px;font-weight:700;background:#191c26}
-.sig.BUY{background:#19c37d22;color:var(--up)}.sig.SELL{background:#ef444422;color:var(--dn)}
-.hz{display:flex;gap:4px;margin:6px 0}.hz span{flex:1;text-align:center;font-size:11px;padding:3px 0;border-radius:6px;background:#191c26}
-.hz span.ok.BUY{color:var(--up)}.hz span.ok.SELL{color:var(--dn)}.hz span.no{color:#555}
+:root{--bg:#f5f3ff;--card:#ffffff;--tx:#1d1b38;--mut:#7a7898;--line:#ece9fb;--vi:#7c5cff;--pk:#ff4fa3;--or:#ff9f43;--te:#12c2a5;--up:#10b981;--dn:#f43f5e;--sh:0 10px 30px -12px rgba(76,52,190,.28);--r:22px}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.6 system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif}
+body{min-height:100vh;padding-bottom:calc(86px + env(safe-area-inset-bottom))}
+.blob{position:fixed;inset:-20vh -20vw auto auto;width:70vw;height:70vw;max-width:620px;max-height:620px;background:radial-gradient(circle,#c9b8ff 0,#ffd1ea 40%,transparent 70%);filter:blur(20px);opacity:.55;z-index:-1;pointer-events:none}
+.blob.b2{inset:auto auto -25vh -25vw;background:radial-gradient(circle,#b9f3e6 0,#ffe3c4 45%,transparent 70%)}
+.w{max-width:1080px;margin:auto;padding:14px 16px}
+.top{display:flex;align-items:center;gap:10px;margin:4px 0 14px}
+.logo{width:42px;height:42px;border-radius:14px;background:linear-gradient(135deg,var(--vi),var(--pk));display:grid;place-items:center;color:#fff;font-weight:900;font-size:20px;box-shadow:var(--sh)}
+.brand b{display:block;font-size:17px;letter-spacing:.5px}.brand small{color:var(--mut);font-size:12px}
+.pill{margin-inline-start:auto;padding:6px 12px;border-radius:99px;background:#fff;font-size:12.5px;font-weight:600;box-shadow:var(--sh);white-space:nowrap}
+.pill.ok{color:var(--up)}.pill.bad{color:var(--dn)}
+select,input,textarea{font:inherit;color:var(--tx);background:#fff;border:1.5px solid var(--line);border-radius:14px;padding:9px 12px;outline:none;max-width:100%}
+select:focus,input:focus,textarea:focus{border-color:var(--vi)}
+textarea{width:100%;min-height:74px;direction:ltr}
+button{font:inherit;font-weight:700;border:0;border-radius:14px;padding:10px 16px;cursor:pointer;background:#efeafe;color:var(--vi);transition:transform .12s}
+button:active{transform:scale(.96)}button:disabled{opacity:.45}
+.btn-main{background:linear-gradient(135deg,var(--vi),var(--pk));color:#fff;box-shadow:0 8px 20px -8px #7c5cffaa}
+.btn-buy{background:linear-gradient(135deg,#16d19b,#0ea371);color:#fff}.btn-sell{background:linear-gradient(135deg,#ff6b8b,#e11d48);color:#fff}
+.card{background:var(--card);border-radius:var(--r);padding:16px;margin-bottom:14px;box-shadow:var(--sh)}
+h2{font-size:16px;margin:0 0 10px;display:flex;align-items:center;gap:8px;justify-content:space-between;flex-wrap:wrap}
+h3{font-size:14px;margin:12px 0 6px}
+.mut{color:var(--mut);font-size:13px}.up{color:var(--up)}.dn{color:var(--dn)}.warn{color:var(--or)}
+.hero{border-radius:28px;padding:20px;color:#fff;background:linear-gradient(135deg,#7c5cff 0%,#b44dff 45%,#ff4fa3 100%);box-shadow:0 18px 40px -16px #7c5cffcc;margin-bottom:14px;position:relative;overflow:hidden}
+.hero:after{content:"";position:absolute;inset:auto -60px -80px auto;width:220px;height:220px;border-radius:50%;background:#ffffff22}
+.hero .hi{opacity:.9;font-size:14px}.hero .bal{font-size:34px;font-weight:900;letter-spacing:.5px;margin:2px 0}
+.hero .row2{display:flex;align-items:center;gap:12px;margin-top:12px;flex-wrap:wrap;position:relative;z-index:1}
+.autobox{display:flex;align-items:center;gap:12px;background:#ffffff26;border-radius:18px;padding:10px 14px;flex:1;min-width:230px}
+.sw{position:relative;width:62px;height:34px;flex:none}.sw input{display:none}.sw i{position:absolute;inset:0;background:#ffffff55;border-radius:99px;cursor:pointer;transition:.25s}
+.sw i:after{content:"";position:absolute;top:4px;right:4px;width:26px;height:26px;border-radius:50%;background:#fff;transition:.25s;box-shadow:0 2px 6px #0003}
+.sw input:checked+i{background:#16d19b}.sw input:checked+i:after{right:32px}
+.card .sw i{background:#e3defa}
+.chips{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:14px}
+.chip{background:#fff;border-radius:18px;padding:10px 8px;text-align:center;box-shadow:var(--sh)}.chip b{display:block;font-size:19px}.chip span{font-size:12px;color:var(--mut)}
+.chip:nth-child(1) b{color:var(--vi)}.chip:nth-child(2) b{color:var(--te)}.chip:nth-child(3) b{color:var(--or)}
+.opp{position:relative}.badge{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:99px;font-weight:800;font-size:14px}
+.badge.BUY{background:#dcfaf0;color:#059669}.badge.SELL{background:#ffe1e8;color:#e11d48}.badge.NONE{background:#efeafe;color:var(--vi)}
+.ring{--p:50;width:74px;height:74px;border-radius:50%;background:conic-gradient(var(--vi) calc(var(--p)*1%),#efeafe 0);display:grid;place-items:center;flex:none}
+.ring b{width:58px;height:58px;border-radius:50%;background:#fff;display:grid;place-items:center;font-size:16px}
+.opph{display:flex;gap:14px;align-items:center}.opph .t{flex:1;min-width:0}.opph .t b{font-size:18px}
+.sum{background:linear-gradient(135deg,#f4f0ff,#fff1f8);border-radius:16px;padding:10px 12px;margin:12px 0;font-weight:600}
+.cases{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.case{border-radius:16px;padding:10px 12px;font-size:13.5px}.case ul{margin:4px 0 0;padding-inline-start:18px}
+.case.bull{background:#e9fbf4}.case.bear{background:#fff0f3}.case b{font-size:13px}
+.inv{margin-top:10px;font-size:13px;color:#b45309;background:#fff6e6;border-radius:12px;padding:8px 10px}
+.meter{display:flex;height:10px;border-radius:99px;overflow:hidden;margin:10px 0 2px;background:#eee}.meter i{display:block}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(310px,1fr));gap:14px}
+.mk .hd{display:flex;justify-content:space-between;align-items:center;gap:8px}.mk .nm{font-weight:800;font-size:15.5px}
+canvas{width:100%;height:96px;display:block;margin:8px 0}
+.sig{margin:6px 0;padding:10px;border-radius:16px;text-align:center;font-weight:800;background:#f4f2fd;color:var(--mut)}
+.sig.BUY{background:#dcfaf0;color:#059669}.sig.SELL{background:#ffe1e8;color:#e11d48}
+.hz{display:flex;gap:5px;margin:8px 0}.hz span{flex:1;text-align:center;font-size:11px;padding:4px 0;border-radius:10px;background:#f4f2fd;color:#b7b4cc;line-height:1.35}
+.hz span.ok.BUY{background:#dcfaf0;color:#059669}.hz span.ok.SELL{background:#ffe1e8;color:#e11d48}
 .btns{display:flex;gap:8px}.btns button{flex:1}
-canvas{width:100%;height:90px;display:block}
-table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:6px 4px;border-bottom:1px solid var(--line);text-align:start}
-.bar{height:6px;background:#222632;border-radius:9px;overflow:hidden}.bar i{display:block;height:100%;background:var(--acc)}
-.tabs{display:flex;gap:6px;margin-bottom:12px;flex-wrap:wrap}.tabs button.on{background:var(--acc);color:#fff}
-.hide{display:none}.toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:#1d2130;border:1px solid var(--line);padding:10px 16px;border-radius:12px;display:none;z-index:9}
-.steps{padding-inline-start:20px;margin:6px 0}.steps code,code{background:#0b0c10;padding:1px 6px;border-radius:6px;direction:ltr;display:inline-block}
-.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:6px 0}
-details{margin-top:6px;font-size:13px}summary{cursor:pointer;color:var(--acc)}details ul{margin:4px 0;padding-inline-start:18px}
-.pend{color:var(--warn);font-size:13px;text-align:center}
-</style></head><body><div class="w">
-<div class="top"><svg width="36" height="24" viewBox="0 0 200 132"><path fill="#6d8cff" fill-rule="evenodd" d="M100 2 192 32 192 88 100 118 8 88 8 32Z M100 16 178 41 178 79 100 104 22 79 22 41Z"/><path fill="#e8e9ee" d="M46 27H156L160 23V41L88 80H150L156 76V95H44L40 99V80L112 41H52L46 45Z"/></svg>
-<b>ZINTCHI<small>POCKET 3</small></b><span class="pill" id="st">…</span></div>
+details{margin-top:8px;font-size:13.5px}summary{cursor:pointer;color:var(--vi);font-weight:700}details ul{margin:4px 0;padding-inline-start:18px}
+.pend{color:var(--or);font-size:13px;text-align:center;font-weight:700}
+.list .it{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--line)}.list .it:last-child{border:0}
+.ic{width:38px;height:38px;border-radius:12px;display:grid;place-items:center;font-size:17px;flex:none}
+.ic.BUY{background:#dcfaf0}.ic.SELL{background:#ffe1e8}
+.list .m{flex:1;min-width:0}.list .m b{display:block;font-size:14px}.list .r{text-align:end;font-weight:800;font-size:14px}
+table{width:100%;border-collapse:collapse;font-size:13.5px}td,th{padding:7px 4px;border-bottom:1px solid var(--line);text-align:start}th{color:var(--mut);font-weight:600;font-size:12px}
+.tw{overflow-x:auto}
+.bar{height:8px;background:#f0edfb;border-radius:9px;overflow:hidden}.bar i{display:block;height:100%;background:linear-gradient(90deg,var(--vi),var(--pk))}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0}
+.set{display:flex;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid var(--line)}.set:last-child{border:0}.set span{flex:1}
+.step{display:flex;align-items:center;gap:6px}.step button{width:36px;height:36px;padding:0;border-radius:12px}.step input{width:86px;text-align:center}
+.steps{padding-inline-start:20px;margin:6px 0}code{background:#f4f2fd;padding:1px 7px;border-radius:8px;direction:ltr;display:inline-block;color:var(--vi)}
+.tabbar{position:fixed;inset:auto 0 0 0;background:#ffffffee;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);display:flex;justify-content:space-around;padding:8px 6px calc(8px + env(safe-area-inset-bottom));box-shadow:0 -8px 30px -14px #7c5cff55;z-index:5}
+.tabbar button{background:none;color:var(--mut);display:flex;flex-direction:column;align-items:center;gap:2px;padding:6px 8px;font-size:11.5px;font-weight:700;border-radius:14px;flex:1;max-width:120px}
+.tabbar button i{font-style:normal;font-size:21px;line-height:1}
+.tabbar button.on{color:var(--vi);background:#f1ecff}
+.hide{display:none!important}
+.toast{position:fixed;bottom:calc(96px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);background:#1d1b38;color:#fff;padding:11px 18px;border-radius:16px;display:none;z-index:9;font-weight:600;max-width:90vw;text-align:center}
+.gate{text-align:center;padding:40px 20px}.gate .e{font-size:54px}
+.tag{display:inline-block;font-size:11.5px;padding:2px 9px;border-radius:99px;background:#f1ecff;color:var(--vi);font-weight:700}
+.tag.g{background:#dcfaf0;color:#059669}.tag.r{background:#ffe1e8;color:#e11d48}.tag.o{background:#fff1e0;color:#c2410c}
+.user{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--line);flex-wrap:wrap}.user:last-child{border:0}
+.av{width:40px;height:40px;border-radius:14px;background:linear-gradient(135deg,var(--te),var(--vi));color:#fff;display:grid;place-items:center;font-weight:800}
+.user .m{flex:1;min-width:140px}.user .acts{display:flex;gap:6px}.user .acts button{padding:7px 10px;font-size:12.5px}
+@media(max-width:560px){.chips{grid-template-columns:repeat(2,1fr)}.cases{grid-template-columns:1fr}.hero .bal{font-size:28px}.brand small{display:none}}
+</style></head><body><div class="blob"></div><div class="blob b2"></div><div class="w">
+<div class="top"><div class="logo">Z</div><div class="brand"><b>ZINTCHI POCKET</b><small id="ver"></small></div>
+<select id="usel" class="hide" title="الحساب"></select><span class="pill" id="st">…</span></div>
 
-<div class="card hide" id="link"><h2>🔗 اربط حساب Pocket Option (ديمو)</h2>
-<ol class="steps"><li>افتح pocketoption.com بالكمبيوتر وسجّل دخول، وخلّ الحساب على <b>Demo</b>.</li>
-<li><code>F12</code> ← Network ← WS ← حدّث الصفحة <code>F5</code> ← اضغط <code>socket.io</code> ← Messages.</li>
-<li>اكتب <code>auth</code> بخانة الفلتر ← كليك يمين على الرسالة ← Copy message ← الصقها تحت.</li></ol>
-<div class="mut">يقبل الرسالة كاملة أو التوكن بس. بعد الربط لا تسوي تسجيل خروج من الموقع.</div>
-<textarea id="ssid" placeholder="الصق رسالة auth أو التوكن"></textarea>
-<div class="row"><button class="main" id="linkB">ربط الحساب</button><span id="linkM" class="mut"></span></div></div>
+<div id="gate" class="card gate hide"><div class="e">⏳</div><h2 style="justify-content:center" id="gateT"></h2><div class="mut" id="gateM"></div></div>
 
-<div class="card"><div class="auto">
-<label class="sw"><input type="checkbox" id="auto"><i></i></label>
-<div style="flex:1;min-width:200px"><b style="font-size:17px">التداول التلقائي</b><div class="mut" id="autoTx">البوت يختار السوق والاتجاه ومدة الصفقة، ويضغط شراء/بيع بنفسه (ديمو فقط).</div></div>
-<div class="row"><span class="mut">المبلغ $</span><input id="amt" type="number" min="1" step="1" style="width:90px"><button id="amtB">حفظ</button></div>
-</div><div class="stats" style="margin-top:12px">
-<div><span class="mut">الرصيد</span><b id="bal">—</b></div><div><span class="mut">صفقات اليوم</span><b id="tn">0</b></div>
-<div><span class="mut">نسبة الفوز</span><b id="tr">—</b></div><div><span class="mut">صافي اليوم</span><b id="tp">0</b></div></div></div>
+<div id="app">
+<!-- 🏠 الرئيسية -->
+<section id="p_home">
+ <div class="hero"><div class="hi" id="hHi">…</div><div class="bal" id="hBal">—</div><div class="hi" id="hConn"></div>
+  <div class="row2"><div class="autobox"><label class="sw"><input type="checkbox" id="auto"><i></i></label>
+   <div><b style="font-size:16px">التداول التلقائي</b><div style="font-size:12.5px;opacity:.92" id="autoTx">البوت يختار السوق والاتجاه والمدة ولحظة الدخول</div></div></div></div></div>
+ <div class="chips"><div class="chip"><span>صفقات اليوم</span><b id="cN">0</b></div><div class="chip"><span>نسبة الفوز</span><b id="cR">—</b></div>
+  <div class="chip"><span>مفتوحة</span><b id="cO">0</b></div><div class="chip"><span>صافي اليوم</span><b id="cP">0</b></div></div>
+ <div class="card hide" id="linkCard"><h2>🔗 اربط حساب Pocket Option (ديمو)</h2>
+  <ol class="steps"><li>افتح pocketoption.com بالكمبيوتر وسجّل دخول، وخلّ الحساب على <b>Demo</b>.</li>
+  <li><code>F12</code> ← Network ← WS ← حدّث <code>F5</code> ← اضغط <code>socket.io</code> ← Messages.</li>
+  <li>اكتب <code>auth</code> بالفلتر ← كليك يمين على الرسالة ← Copy message ← الصقها تحت.</li></ol>
+  <textarea id="ssid" placeholder="الصق رسالة auth أو التوكن"></textarea>
+  <div class="row"><button class="btn-main" id="linkB">ربط الحساب</button><span id="linkM" class="mut"></span></div>
+  <div class="mut">التوكن ينحفظ على الجهاز اللي شغّال عليه البوت بس. لا تسوي تسجيل خروج من الموقع بعد الربط.</div></div>
+ <div class="card opp" id="opp"></div>
+ <div class="card"><h2>🧠 العقل بسرعة <span class="mut" id="brS"></span></h2><div id="brQ"></div></div>
+</section>
 
-<div class="tabs"><button class="on" data-t="mk">📡 الأسواق</button><button data-t="tr">📒 صفقاتي</button><button data-t="bt">🤖 البوتات</button><button data-t="jr">📓 الدفتر</button><button data-t="ln">🧠 التعلّم</button><button data-t="se">⚙️ الإعدادات</button></div>
+<!-- 📡 الأسواق -->
+<section id="p_mk" class="hide"><div class="grid" id="mks"></div></section>
 
-<div id="t_mk"><div class="grid" id="mks"></div></div>
-<div id="t_tr" class="hide"><div class="card"><h2>صفقات اليوم</h2><table><thead><tr><th>الوقت</th><th>السوق</th><th>الاتجاه</th><th>المدة</th><th>النتيجة</th><th></th></tr></thead><tbody id="trs"></tbody></table></div></div>
-<div id="t_bt" class="hide"><div class="card"><h2>البوتات — كل بوت يتعلّم نسبة نجاحه لكل مدة <span class="mut">الوزن = قد إيش النظام يسمع له</span></h2><table><thead><tr><th>البوت</th><th>دقته (أوضح مدة)</th><th>الوزن</th><th>قراءات</th></tr></thead><tbody id="bts"></tbody></table></div>
-<div class="card"><h2>أقوى أنماط الشموع اللي تعلّمها</h2><table><thead><tr><th>النمط</th><th>الإطار</th><th>المدة</th><th>نجاحه</th><th>مرات</th></tr></thead><tbody id="pts"></tbody></table></div></div>
-<div id="t_jr" class="hide"><div class="card"><h2>📓 دفتر الصح والغلط <a id="jcsv" class="mut" href="#">⬇️ تحميل CSV</a></h2>
-<div class="mut">كل إشارة وكل صفقة تنحفظ بأسبابها، وبعد ما تخلص: صح ولا غلط، والدرس. والبوت يرجع لهالدفتر قبل كل قرار (المواقف المشابهة).</div>
-<div class="stats" id="jst" style="margin:10px 0"></div><div class="grid" id="jls"></div></div>
-<div class="card"><h2>آخر القرارات</h2><table><thead><tr><th>الوقت</th><th>السوق</th><th>القرار</th><th>النتيجة والدرس</th></tr></thead><tbody id="jrs"></tbody></table></div></div>
-<div id="t_ln" class="hide"><div class="card"><h2>التعلّم لكل مدة صفقة <span class="mut" id="lnS"></span></h2>
-<div class="mut">كل 5 ثواني يتوقع لكل سوق، وبعد ما تنتهي المدة يشوف هل صدق. المدة تصير «جاهزة» بعد ما يتأكد منها بعدد كافي من التقييمات. التلقائي يدخل بس بالمدد الجاهزة.</div>
-<table><thead><tr><th>المدة</th><th>الدقة</th><th>آخر 400</th><th>تقييمات</th><th>صفقات حقيقية</th><th>الحالة</th></tr></thead><tbody id="hzs"></tbody></table></div>
-<div class="card"><h2>🗄 أرشيف شارتات بوكت <span class="mut" id="dpM"></span></h2><div class="mut">كل سعر يشوفه البوت من بوكت ينحفظ هنا (شموع 5ث). مع الوقت يصير عندك أرشيف شارتات OTC حقيقي من بوكت نفسها يتعلم منه البوت.</div>
-<table><thead><tr><th>السوق</th><th>شموع</th><th>ساعات</th><th>من</th><th>إلى</th></tr></thead><tbody id="ars"></tbody></table>
-<div class="row"><button id="dp">جيب شارتات قديمة من بوكت</button><button id="lpo">تعلّم من الأرشيف</button><button class="main" id="btB">🧪 اختبار أمين</button></div><div id="btR" class="mut"></div></div>
-<div class="card"><h2>⏱ توقيت الدخول (يتعلّمه بنفسه)</h2><div class="mut">لكل إشارة يجرب على الورق: دخول فوري، انتظار ارتداد، بداية شمعة جديدة — ويستخدم الأفضل بعد 40 تجربة.</div>
-<table><thead><tr><th>المدة</th><th>فوري</th><th>ارتداد</th><th>شمعة</th><th>المستخدم</th></tr></thead><tbody id="tms"></tbody></table></div>
-<div class="card"><h2>تعلّم من التاريخ</h2><div class="mut">يحمّل أسعار آخر 60 أو 100 يوم ويعيشها لحظة بلحظة عشان البوتات تتعلّم. ياخذ وقت (يكمل بالخلفية).</div>
-<div class="row"><button id="l60">آخر 60 يوم</button><button id="l100">آخر 100 يوم</button><span id="preM" class="mut"></span></div></div></div>
-<div id="t_se" class="hide"><div class="card"><h2>✈️ ربط تيليجرام <span class="mut" id="tgS"></span></h2>
-<div class="row"><input id="tgT" placeholder="توكن البوت من @BotFather" style="flex:1;min-width:220px;direction:ltr"><input id="tgC" placeholder="Chat ID (اختياري)" style="width:150px;direction:ltr"><button class="main" id="tgB">ربط</button></div>
-<div id="tgSeen" class="row"></div></div><div class="card"><h2>الإعدادات</h2><div id="ses"></div><div class="row"><button class="main" id="seB">حفظ</button><button id="relink">ربط توكن جديد</button></div></div></div>
-<div class="mut" style="text-align:center;margin-top:10px">ديمو فقط · التداول فيه مخاطرة، والنتائج السابقة ما تضمن اللي جاي.</div>
-</div><div class="toast" id="toast"></div>
+<!-- 📒 صفقاتي -->
+<section id="p_tr" class="hide"><div class="card"><h2>📒 صفقات اليوم <span class="mut" id="trS"></span></h2><div class="list" id="trs"></div></div></section>
+
+<!-- 🧠 العقل -->
+<section id="p_br" class="hide">
+ <div class="card"><h2>🎯 الدقة لكل مدة <span class="mut" id="lnS"></span></h2>
+  <div class="mut">كل 5 ثواني يتوقع لكل سوق، وبعد ما تنتهي المدة يشوف هل صدق. التلقائي يدخل بس بالمدد الجاهزة.</div>
+  <div class="tw"><table><thead><tr><th>المدة</th><th>الدقة</th><th>آخر 400</th><th>تقييمات</th><th>صفقات</th><th>الحالة</th></tr></thead><tbody id="hzs"></tbody></table></div></div>
+ <div class="card"><h2>📓 دفتر الصح والغلط <a id="jcsv" class="mut hide" href="#">⬇️ CSV</a></h2>
+  <div class="chips" id="jst" style="grid-template-columns:1fr 1fr"></div><div class="grid" id="jls" style="grid-template-columns:repeat(auto-fill,minmax(220px,1fr))"></div>
+  <h3>آخر القرارات</h3><div class="list" id="jrs"></div></div>
+ <div class="card"><h2>🤖 المحللين — صدق كل واحد</h2><div class="tw"><table><thead><tr><th>المحلل</th><th>دقته</th><th style="width:28%">الوزن</th><th>قراءات</th></tr></thead><tbody id="bts"></tbody></table></div></div>
+ <div class="card"><h2>🕯 أقوى الأنماط اللي تعلّمها</h2><div class="tw"><table><thead><tr><th>النمط</th><th>الإطار</th><th>المدة</th><th>نجاحه</th><th>مرات</th></tr></thead><tbody id="pts"></tbody></table></div></div>
+ <div class="card"><h2>⏱ توقيت الدخول (يتعلّمه بنفسه)</h2><div class="tw"><table><thead><tr><th>المدة</th><th>فوري</th><th>ارتداد</th><th>شمعة</th><th>المستخدم</th></tr></thead><tbody id="tms"></tbody></table></div></div>
+ <div class="card full"><h2>🗄 أرشيف شارتات بوكت <span class="mut" id="dpM"></span></h2>
+  <div class="tw"><table><thead><tr><th>السوق</th><th>شموع</th><th>ساعات</th><th>من</th><th>إلى</th></tr></thead><tbody id="ars"></tbody></table></div>
+  <div class="row"><button id="dp">جيب شارتات قديمة</button><button id="lpo">تعلّم من الأرشيف</button><button class="btn-main" id="btB">🧪 اختبار أمين</button></div><div id="btR" class="mut"></div>
+  <div class="row"><button id="l60">تعلّم من آخر 60 يوم</button><button id="l100">آخر 100 يوم</button><span id="preM" class="mut"></span></div></div>
+</section>
+
+<!-- ⚙️ الإعدادات -->
+<section id="p_se" class="hide">
+ <div class="card"><h2>⚙️ إعداداتك <span class="mut">خاصة بحسابك</span></h2><div id="mys"></div><div class="row"><button class="btn-main" id="mysB">حفظ</button></div></div>
+ <div class="card"><h2>🔗 حساب بوكت <span class="mut" id="acS"></span></h2><div class="row"><button id="relink">ربط توكن جديد</button><button id="unlink">فصل الحساب</button></div></div>
+ <div class="card full"><h2>👥 المستخدمين <span class="mut">كل واحد له حسابه وصفقاته</span></h2><div id="users"></div>
+  <div class="row local"><input id="newU" placeholder="اسم حساب جديد على هذا الجهاز"><button id="addU">➕ إضافة</button></div></div>
+ <div class="card local"><h2>✈️ بوت تيليجرام <span class="mut" id="tgS"></span></h2>
+  <div class="row"><input id="tgT" placeholder="توكن البوت من @BotFather (اتركه فاضي = نفس الحالي)" style="flex:1;min-width:220px;direction:ltr"></div>
+  <div class="row"><input id="tgA" placeholder="Chat ID المسؤولين (مثال: 123456789)" style="flex:1;min-width:220px;direction:ltr"><button class="btn-main" id="tgB">حفظ</button></div>
+  <div class="mut">أي شخص يكتب <code>/start</code> للبوت يوصلك طلبه، وتوافق عليه بزر. بعدها يصير له حساب خاص فيه: يربط بوكت حقه، ويشغّل التلقائي، ويشوف صفقاته بس.</div></div>
+ <div class="card local"><h2>📱 التطبيق داخل تيليجرام <span class="mut" id="tuS"></span></h2>
+  <div class="set"><span>رابط عام تلقائي (cloudflared — مجاني)</span><label class="sw"><input type="checkbox" id="tun"><i></i></label></div>
+  <div class="row"><input id="pub" placeholder="أو رابط https خاص فيك (اختياري)" style="flex:1;min-width:220px;direction:ltr"><button id="pubB">حفظ</button></div>
+  <div class="mut" id="appU"></div></div>
+ <div class="card full"><h2>🛠 إعدادات عامة <span class="mut">للمسؤول — تنطبق على الكل</span></h2><div id="gs"></div><div class="row"><button class="btn-main" id="gsB">حفظ</button></div></div>
+ <div class="mut" style="text-align:center;margin:10px 0">ديمو فقط · التداول فيه مخاطرة، والنتائج السابقة ما تضمن اللي جاي.</div>
+</section>
+</div></div>
+
+<nav class="tabbar" id="tabs"><button class="on" data-t="home"><i>🏠</i>الرئيسية</button><button data-t="mk"><i>📡</i>الأسواق</button><button data-t="tr"><i>📒</i>صفقاتي</button><button data-t="br"><i>🧠</i>العقل</button><button data-t="se"><i>⚙️</i>الإعدادات</button></nav>
+<div class="toast" id="toast"></div>
 <script>
-const OPEN_D={};const TOKEN="__TOKEN__",$=i=>document.getElementById(i);let D=null,tab="mk",amtTouched=false,arm=null,armT=0;
-const LBL={AUTO:"التداول التلقائي",AMOUNT:"مبلغ الصفقة $",WATCH_N:"عدد الأسواق",MIN_PAYOUT:"أقل عائد (0.80 = 80%)",MIN_CONF:"أقل ثقة للدخول (0.57 = 57%)",MIN_EVAL:"تقييمات قبل اعتماد المدة",MAX_OPEN:"أقصى صفقات مفتوحة",MAX_PER_HOUR:"أقصى صفقات بالساعة",DAILY_STOP_LOSS:"حد الخسارة اليومي $",DAILY_TAKE_PROFIT:"هدف الربح اليومي $",LOSS_STREAK_PAUSE:"خسائر ورا بعض قبل الراحة",PAUSE_MIN:"دقايق الراحة",TG_SIGNALS:"رسائل تيليجرام",MIN_EXP:"دفتر الخبرة: أقل نجاح بالمواقف المشابهة (0.45)",MIN_AGREE:"الحكم: أقل اتفاق بين المحللين (0.58 = 58%)",ENTRY_SMART:"توقيت الدخول الذكي",DEEP_HOURS:"ساعات شارت قديم يجيبها من بوكت",ARCHIVE_DAYS:"أيام حفظ الأرشيف"};
-function toast(t){const e=$("toast");e.textContent=t;e.style.display="block";clearTimeout(e._t);e._t=setTimeout(()=>e.style.display="none",3000)}
-async function post(b){const r=await fetch("/set",{method:"POST",headers:{"Content-Type":"application/json","X-Token":TOKEN},body:JSON.stringify(b)});return r.json()}
-const dur=s=>s<60?s+"ث":(s/60)+"د",esc=t=>String(t??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
-document.querySelectorAll(".tabs button").forEach(b=>b.onclick=()=>{tab=b.dataset.t;document.querySelectorAll(".tabs button").forEach(x=>x.classList.toggle("on",x==b));["mk","tr","bt","jr","ln","se"].forEach(k=>$("t_"+k).classList.toggle("hide",k!=tab));if(tab=="se")drawSet()});
-function drawCandles(cv,cs){const r=devicePixelRatio||1,W=cv.clientWidth,H=cv.clientHeight;cv.width=W*r;cv.height=H*r;const g=cv.getContext("2d");g.scale(r,r);g.clearRect(0,0,W,H);if(!cs||cs.length<2)return;
- let hi=Math.max(...cs.map(c=>c[1])),lo=Math.min(...cs.map(c=>c[2]));if(hi==lo){hi+=1e-6;lo-=1e-6}const y=v=>4+(H-8)*(hi-v)/(hi-lo),w=W/cs.length;
- cs.forEach((c,i)=>{const up=c[3]>=c[0];g.strokeStyle=g.fillStyle=up?"#19c37d":"#ef4444";const x=i*w+w/2;g.beginPath();g.moveTo(x,y(c[1]));g.lineTo(x,y(c[2]));g.stroke();const t=y(Math.max(c[0],c[3])),b=y(Math.min(c[0],c[3]));g.fillRect(i*w+w*.18,t,w*.64,Math.max(1,b-t))})}
-function trade(sym,sig,btn){const k=sym+sig;if(arm!==k||Date.now()-armT>3000){arm=k;armT=Date.now();toast("اضغط مرة ثانية للتأكيد");return}arm=null;
- post({trade:{sym,sig}}).then(r=>{toast(r.ok?"📤 "+r.msg:"❌ "+r.msg);tick()})}
-function render(){const d=D,f=d.feed||{};const st=$("st");
- st.textContent=d.sim?"● محاكاة":(f.authed?"● متصل بالديمو":"● "+d.conn);st.className="pill "+(f.authed?"ok":"bad");
- $("link").classList.toggle("hide",!(d.need_ssid||(f&&f.unauth)));
- if(d.error&&!f.authed&&!$("linkM").textContent)$("linkM").textContent="⚠️ "+d.error;
- $("auto").checked=d.auto;$("autoTx").innerHTML=d.auto?(d.risk?'<span class="warn">⏸ '+esc(d.risk)+"</span>":'<span class="up">🤖 شغّال — يدور على أفضل فرصة ويدخلها بنفسه</span>'):"البوت يختار السوق والاتجاه ومدة الصفقة، ويضغط شراء/بيع بنفسه (ديمو فقط).";
- if(!amtTouched)$("amt").value=d.settings.AMOUNT;
- $("bal").textContent=f.balance!=null?"$"+Number(f.balance).toLocaleString("en",{maximumFractionDigits:2}):"—";
- const t=d.today;$("tn").textContent=t.n;$("tr").textContent=t.rate!=null?t.rate+"%":"—";$("tp").textContent=(t.pnl>=0?"+":"")+t.pnl+"$";$("tp").className=t.pnl>=0?"up":"dn";
- if(tab=="mk"){const box=$("mks");if(!d.markets.length)box.innerHTML='<div class="card mut">'+(f.authed?"ينتظر أسعار الأسواق…":"ينتظر الاتصال…")+"</div>";else{
+const TOKEN="__TOKEN__",$=i=>document.getElementById(i);
+const W=(window.Telegram&&Telegram.WebApp&&Telegram.WebApp.initData)?Telegram.WebApp:null;
+if(W){try{W.ready();W.expand();W.setHeaderColor&&W.setHeaderColor("#7c5cff");W.setBackgroundColor&&W.setBackgroundColor("#f5f3ff")}catch(_){}}
+let D=null,tab="home",U="",arm=null,armT=0;const OPEN_D={};
+try{U=localStorage.getItem("zp_u")||""}catch(_){}
+const esc=t=>String(t??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const dur=s=>s<60?s+"ث":(s/60)+"د",durL=s=>s<60?s+" ثانية":s==60?"دقيقة":s==120?"دقيقتين":(s/60)+" دقايق";
+const money=v=>(v>0?"+":"")+Number(v||0).toFixed(2)+"$";
+function toast(t){const e=$("toast");e.textContent=t;e.style.display="block";clearTimeout(e._t);e._t=setTimeout(()=>e.style.display="none",3200);try{W&&W.HapticFeedback&&W.HapticFeedback.impactOccurred("light")}catch(_){}}
+async function post(b){const h={"Content-Type":"application/json"};let url="/set";
+ if(W){url="/tset";h["X-Init-Data"]=W.initData}else{h["X-Token"]=TOKEN;b=Object.assign({u:U},b)}
+ try{const r=await fetch(url,{method:"POST",headers:h,body:JSON.stringify(b)});return await r.json()}catch(_){return{ok:false,msg:"تعذّر الاتصال بالبوت"}}}
+document.querySelectorAll("#tabs button").forEach(b=>b.onclick=()=>go(b.dataset.t));
+function go(t){tab=t;document.querySelectorAll("#tabs button").forEach(x=>x.classList.toggle("on",x.dataset.t==t));["home","mk","tr","br","se"].forEach(k=>$("p_"+k).classList.toggle("hide",k!=t));window.scrollTo(0,0);if(D){render();if(t=="se")drawSet()}}
+function drawCandles(cv,cs){if(!cv)return;const r=devicePixelRatio||1,Wd=cv.clientWidth,H=cv.clientHeight;cv.width=Wd*r;cv.height=H*r;const g=cv.getContext("2d");g.scale(r,r);g.clearRect(0,0,Wd,H);if(!cs||cs.length<2)return;
+ let hi=Math.max(...cs.map(c=>c[1])),lo=Math.min(...cs.map(c=>c[2]));if(hi==lo){hi+=1e-6;lo-=1e-6}const y=v=>5+(H-10)*(hi-v)/(hi-lo),w=Wd/cs.length;
+ cs.forEach((c,i)=>{const up=c[3]>=c[0];g.strokeStyle=g.fillStyle=up?"#10b981":"#f43f5e";const x=i*w+w/2;g.lineWidth=1.2;g.beginPath();g.moveTo(x,y(c[1]));g.lineTo(x,y(c[2]));g.stroke();const t=y(Math.max(c[0],c[3])),b=y(Math.min(c[0],c[3]));
+ const rw=w*.62,rx=i*w+w*.19;g.beginPath();if(g.roundRect)g.roundRect(rx,t,rw,Math.max(1.5,b-t),2);else g.rect(rx,t,rw,Math.max(1.5,b-t));g.fill()})}
+function trade(sym,sig,h){const k=sym+sig;if(arm!==k||Date.now()-armT>3000){arm=k;armT=Date.now();toast("اضغط مرة ثانية للتأكيد ("+(sig=="BUY"?"شراء":"بيع")+")");return}arm=null;
+ post({trade:{sym,sig,dur:h||0}}).then(r=>{toast(r.ok?"📤 "+r.msg:"❌ "+r.msg);tick()})}
+function caseHTML(c){if(!c)return"";const tot=(c.bull.length+c.bear.length)||1,bp=Math.round(50+50*(c.tilt||0));
+ return `<div class="sum">💬 ${esc(c.summary)}</div><div class="meter"><i style="width:${bp}%;background:linear-gradient(90deg,#16d19b,#10b981)"></i><i style="width:${100-bp}%;background:linear-gradient(90deg,#ff6b8b,#f43f5e)"></i></div>
+ <div class="mut" style="display:flex;justify-content:space-between;margin-bottom:8px"><span>🟢 وزن أدلة الشراء ${bp}%</span><span>🔴 البيع ${100-bp}%</span></div>
+ <div class="cases"><div class="case bull"><b>🟢 قضية الشراء</b><ul>${c.bull.map(x=>"<li>"+esc(x)+"</li>").join("")||'<li class="mut">ما فيه أدلة قوية</li>'}</ul></div>
+ <div class="case bear"><b>🔴 قضية البيع</b><ul>${c.bear.map(x=>"<li>"+esc(x)+"</li>").join("")||'<li class="mut">ما فيه أدلة قوية</li>'}</ul></div></div>
+ ${c.invalid?`<div class="inv">⛔ ${esc(c.invalid)}</div>`:""}
+ <div class="row"><span class="tag">🤝 النموذج الأول ${c.models[0]}%</span><span class="tag">النموذج الثاني ${c.models[1]}%</span><span class="tag ${c.conf>=57?"g":"o"}">الثقة ${c.conf}%</span></div>`}
+function render(){const d=D,me=d.me||{};
+ $("ver").textContent="v"+d.v+(d.sim?" · محاكاة":"");
+ const st=$("st");st.textContent=d.sim?"● محاكاة":me.authed?"● متصل بالديمو":"● "+(me.conn||d.conn);st.className="pill "+(me.authed||d.sim?"ok":"bad");
+ document.querySelectorAll(".full").forEach(e=>e.classList.toggle("hide",!d.full));document.querySelectorAll(".local").forEach(e=>e.classList.toggle("hide",!d.local));
+ if(d.local&&d.users){const s=$("usel");s.classList.remove("hide");const opts=d.users.filter(u=>u.role!="pending").map(u=>`<option value="${esc(u.uid)}" ${u.uid==me.uid?"selected":""}>${esc(u.name)}${u.auto?" 🤖":""}</option>`).join("");if(s._o!==opts){s.innerHTML=opts;s._o=opts}}
+ if(tab=="home"){
+  $("hHi").textContent="أهلًا "+(me.name||"")+" "+(me.role=="admin"?"👑":"");
+  $("hBal").textContent=me.balance!=null?"$"+Number(me.balance).toLocaleString("en",{maximumFractionDigits:2}):"—";
+  $("hConn").textContent=d.sim?"🧪 وضع المحاكاة":me.authed?"🟢 متصل بالديمو":me.need_ssid?"🔗 اربط حسابك عشان تبدأ":"🔴 "+(me.conn||"")+(me.err?" — "+me.err:"");
+  $("auto").checked=!!me.auto;$("autoTx").innerHTML=me.auto?(me.risk?"⏸ "+esc(me.risk):"🤖 شغّال — يكمل لحاله حتى لو قفلت التطبيق"):"البوت يختار السوق والاتجاه والمدة ولحظة الدخول";
+  const t=d.today;$("cN").textContent=t.n;$("cR").textContent=t.rate!=null?t.rate+"%":"—";$("cO").textContent=me.open||0;$("cP").textContent=money(t.pnl);$("cP").className=t.pnl>=0?"up":"dn";
+  $("linkCard").classList.toggle("hide",!me.need_ssid);
+  const h=d.hero;$("opp").innerHTML=h?`<h2>🎯 أقوى فرصة الحين <span class="mut">${esc(h.name)} · ${h.price??""}</span></h2>
+   <div class="opph"><div class="ring" style="--p:${Math.round(h.conf)}"><b>${Math.round(h.conf)}%</b></div><div class="t"><span class="badge ${h.ok?h.dir:"NONE"}">${h.ok?(h.dir=="BUY"?"▲ شراء":"▼ بيع"):"⏸ انتظار"} · ${durL(h.h)}</span><div style="margin-top:6px"><b>${esc(h.head)}</b></div>${h.cverdict?`<div class="mut">🕯 ${esc(h.cverdict)}</div>`:""}</div></div>
+   ${caseHTML(h)}${h.judge&&h.judge.length?`<details><summary>⚖️ تفكير الحكم</summary><ul>${h.judge.map(x=>"<li>"+esc(x)+"</li>").join("")}</ul></details>`:""}
+   <div class="btns" style="margin-top:10px"><button class="btn-buy" onclick="trade('${esc(h.sym)}','BUY',${h.h})">▲ شراء ${dur(h.h)}</button><button class="btn-sell" onclick="trade('${esc(h.sym)}','SELL',${h.h})">▼ بيع ${dur(h.h)}</button></div>`
+   :`<h2>🎯 أقوى فرصة</h2><div class="mut">${d.data?"يجمع بيانات ويحلّل… أول قراءة تطلع خلال ثواني.":"ينتظر أسعار المنصة (أول ما يتصل أي حساب)."}</div>`;
+  const b=d.brain,rd=b.horizons.filter(x=>x.ready);$("brS").textContent=b.samples.toLocaleString()+" موقف";
+  $("brQ").innerHTML=`<div class="row">${b.horizons.map(x=>`<span class="tag ${x.ready?"g":x.blocked?"r":""}">${dur(x.h)} ${x.acc!=null?x.acc+"%":"…"}</span>`).join("")}</div><div class="mut">${rd.length?"المدد الجاهزة للتداول: "+rd.map(x=>dur(x.h)).join("، "):"لسا يتعلّم — التلقائي ما يدخل لين تجهز مدة."}</div>`}
+ if(tab=="mk"){const box=$("mks");if(!d.markets.length)box.innerHTML='<div class="card mut">'+(d.data?"ينتظر أسعار الأسواق…":"ينتظر الاتصال…")+"</div>";else{
   box.innerHTML=d.markets.map((m,i)=>{const b=m.best,ready=(m.hz||[]).filter(h=>h.ok).length;
-   const sig=b?`<div class="sig ${b.dir}">${b.dir=="BUY"?"▲ شراء":"▼ بيع"} · ${dur(b.h)} · ${b.conf}%</div>`:`<div class="sig">${m.hz?(ready?"ما فيه فرصة قوية الحين":"يتعلّم… (المدد الجاهزة: "+ready+")"):"يجمع بيانات…"}</div>`;
-   const hz=(m.hz||[]).map(h=>`<span class="${h.ok?"ok":"no"} ${h.dir}" title="${h.ok?"جاهزة":"لسا تتعلم"}">${dur(h.h)}<br>${h.ok?(h.dir=="BUY"?"▲":"▼")+Math.round(h.conf):"·"}</span>`).join("");
-   return `<div class="mk"><div class="hd"><span class="nm">${esc(m.name)}</span><span class="mut">${m.pay?Math.round(m.pay*100)+"%":""} · ${m.price??"—"}</span></div>
+   const sig=b?`<div class="sig ${b.ok?b.dir:""}">${b.dir=="BUY"?"▲ شراء":"▼ بيع"} · ${durL(b.h)} · ${b.conf}%${b.ok?"":" · الحكم: ننتظر"}</div>`:`<div class="sig">${m.hz?(ready?"ما فيه فرصة قوية الحين":"يتعلّم… (جاهزة: "+ready+")"):"يجمع بيانات…"}</div>`;
+   const hz=(m.hz||[]).map(h=>`<span class="${h.ok?"ok":""} ${h.dir}">${dur(h.h)}<br>${h.ok?(h.dir=="BUY"?"▲":"▼")+Math.round(h.conf):"·"}</span>`).join("");
+   return `<div class="card mk"><div class="hd"><span class="nm">${esc(m.name)}</span><span class="tag">${m.pay?Math.round(m.pay*100)+"%":"—"}</span></div><div class="mut">${m.price??"—"}${m.open?' · <span class="warn">صفقة مفتوحة</span>':""}</div>
    <canvas id="cv${i}"></canvas>${sig}<div class="hz">${hz}</div>
-   <div class="mut" style="min-height:20px">${b?"💡 "+esc(b.why):esc((m.patterns||[]).join("، "))}</div>
-   ${m.pending?`<div class="pend">${esc(m.pending)}</div>`:""}
-   ${m.story&&m.story.length?`<details${OPEN_D[m.sym]?" open":""} data-s="${m.sym}"><summary>🧠 قراءة الشموع: ${esc(m.cverdict)}</summary><ul>${m.story.map(x=>"<li>"+esc(x)+"</li>").join("")}</ul>${m.judge&&m.judge.length?"<b>⚖️ الحكم</b><ul>"+m.judge.map(x=>"<li>"+esc(x)+"</li>").join("")+"</ul>":""}</details>`:""}
-   <div class="btns"><button class="b" onclick="trade('${m.sym}','BUY')">▲ شراء</button><button class="s" onclick="trade('${m.sym}','SELL')">▼ بيع</button></div></div>`}).join("");
-  d.markets.forEach((m,i)=>drawCandles($("cv"+i),m.candles));
-  box.querySelectorAll("details").forEach(e=>e.ontoggle=()=>{OPEN_D[e.dataset.s]=e.open})}}
- if(tab=="tr")$("trs").innerHTML=d.trades.map(r=>{const res=r.result=="win"?`<b class="up">ربح ${r.profit>0?"+":""}${r.profit}$</b>`:r.result=="loss"?`<b class="dn">خسارة ${r.profit}$</b>`:r.result=="tie"?"تعادل":r.status=="rejected"||r.status=="noreply"?`<span class="warn">رفض: ${esc(r.msg)}</span>`:'<span class="mut">مفتوحة…</span>';
-  return `<tr><td>${r.t}</td><td>${esc(r.asset)}</td><td class="${r.sig=="BUY"?"up":"dn"}">${r.sig=="BUY"?"▲ شراء":"▼ بيع"}</td><td>${dur(r.dur)}</td><td>${res}</td><td class="mut">${r.kind=="auto"?"🤖":"👆"}</td></tr>`}).join("")||'<tr><td colspan="6" class="mut">ما فيه صفقات اليوم</td></tr>';
- if(tab=="bt"){$("bts").innerHTML=d.brain.bots.map(b=>`<tr><td>${esc(b.name)}</td><td>${b.acc!=null?(b.acc>=50?'<span class="up">يصدق '+b.acc+"%</span>":'<span class="warn">عكسي: يغلط '+(100-b.acc).toFixed(1)+"% (النظام يعكس رأيه)</span>")+' <span class="mut">('+dur(b.best_h)+")</span>":'<span class="mut">يتعلّم…</span>'}</td><td style="width:30%"><div class="bar"><i style="width:${Math.min(100,b.weight*3)}%"></i></div></td><td class="mut">${b.n}</td></tr>`).join("");
-  $("pts").innerHTML=d.brain.patterns.map(p=>`<tr><td>${esc(p.k)}</td><td>${dur(p.tf)}</td><td>${dur(p.h)}</td><td class="${p.acc>=55?"up":p.acc<=45?"dn":""}">${p.acc}%</td><td class="mut">${p.n}</td></tr>`).join("")||'<tr><td colspan="5" class="mut">لسا يجمع (يحتاج 40 مرة لكل نمط)</td></tr>'}
- if(tab=="jr")drawJr();
- if(tab=="se"){$("tgS").textContent=d.tg.on?"✅ مربوط":"غير مربوط";$("tgSeen").innerHTML=Object.entries(d.tg_seen||{}).map(([c,n])=>`<button onclick="$('tgC').value='${esc(c)}';$('tgB').click()">اختر: ${esc(n||c)} (${esc(c)})</button>`).join("")}
- if(tab=="ln"){$("lnS").textContent="مواقف تعلّمها: "+d.brain.samples.toLocaleString()+(d.brain.pre_samples?" · من التاريخ: "+d.brain.pre_samples.toLocaleString():"")+" · ذاكرة: "+d.brain.mem;
-  $("hzs").innerHTML=d.brain.horizons.map(h=>`<tr><td><b>${dur(h.h)}</b></td><td>${h.acc!=null?h.acc+"%":"—"}${h.pre_acc!=null?'<div class="mut">تاريخ: '+h.pre_acc+"%</div>":""}</td><td>${h.recent!=null?h.recent+"%":"—"}</td><td>${h.n}</td><td>${h.trades[1]?h.trades[0]+"/"+h.trades[1]:"—"}</td><td>${h.blocked?'<span class="dn">موقوفة (خسرانة)</span>':h.ready?'<span class="up">✅ جاهزة</span>':'<span class="mut">⏳ باقي '+h.need+"</span>"}</td></tr>`).join("");
-  $("preM").textContent=d.pre.running?("⏳ "+d.pre.pct+"% — "+d.pre.msg):d.pre.msg;$("l60").disabled=$("l100").disabled=$("lpo").disabled=d.pre.running;
-  $("ars").innerHTML=(d.archive||[]).map(a=>`<tr><td>${esc(a.sym)}</td><td>${a.n.toLocaleString()} (${dur(a.per)})</td><td>${a.hours}</td><td class="mut">${a.from}</td><td class="mut">${a.to}</td></tr>`).join("")||'<tr><td colspan="5" class="mut">الأرشيف فاضي — يمتلي لحاله وهو شغّال</td></tr>';
+   ${m.c?`<div class="mut">💬 ${esc(m.c.summary)}</div>`:""}${m.pending?`<div class="pend">${esc(m.pending)}</div>`:""}
+   ${m.c?`<details${OPEN_D[m.sym]?" open":""} data-s="${esc(m.sym)}"><summary>🧠 الاستنتاج كامل وقراءة الشموع</summary>${caseHTML(m.c)}${m.story&&m.story.length?"<h3>🕯 قراءة الشموع</h3><ul>"+m.story.map(x=>"<li>"+esc(x)+"</li>").join("")+"</ul>":""}${m.judge&&m.judge.length?"<h3>⚖️ الحكم</h3><ul>"+m.judge.map(x=>"<li>"+esc(x)+"</li>").join("")+"</ul>":""}${m.bots?"<h3>🤖 المحللين</h3><ul>"+m.bots.filter(x=>Math.abs(x.v)>=.25).map(x=>`<li><span class="${x.v>0?"up":"dn"}">${x.v>0?"▲":"▼"}</span> ${esc(x.name)}: ${esc(x.note)}</li>`).join("")+"</ul>":""}</details>`:""}
+   <div class="btns" style="margin-top:10px"><button class="btn-buy" onclick="trade('${esc(m.sym)}','BUY',${b?b.h:0})">▲ شراء</button><button class="btn-sell" onclick="trade('${esc(m.sym)}','SELL',${b?b.h:0})">▼ بيع</button></div></div>`}).join("");
+  d.markets.forEach((m,i)=>drawCandles($("cv"+i),m.candles));box.querySelectorAll("details").forEach(e=>e.ontoggle=()=>{OPEN_D[e.dataset.s]=e.open})}}
+ if(tab=="tr"){$("trS").textContent=d.today.n+" صفقة · "+money(d.today.pnl);
+  $("trs").innerHTML=d.trades.map(r=>{const res=r.result=="win"?`<span class="up">+${r.profit}$</span>`:r.result=="loss"?`<span class="dn">${r.profit}$</span>`:r.result=="tie"?"تعادل":r.status=="rejected"||r.status=="noreply"?'<span class="warn">رفض</span>':'<span class="mut">⏳ مفتوحة</span>';
+   return `<div class="it"><div class="ic ${r.sig}">${r.sig=="BUY"?"▲":"▼"}</div><div class="m"><b>${esc(r.asset)} · ${durL(r.dur)}</b><span class="mut">${r.t} · ${r.kind=="auto"?"🤖 تلقائي":"👆 يدوي"} · ${r.amount}$${r.msg&&(r.status=="rejected"||r.status=="noreply")?" · "+esc(r.msg):""}</span>${r.why?`<div class="mut">💡 ${esc(r.why)}</div>`:""}</div><div class="r">${res}</div></div>`}).join("")||'<div class="mut">ما فيه صفقات اليوم</div>'}
+ if(tab=="br")drawBrain();
+ if(tab=="se")drawSeLive()}
+function drawBrain(){const d=D,b=d.brain;$("lnS").textContent="مواقف: "+b.samples.toLocaleString()+(b.pre_samples?" · من التاريخ: "+b.pre_samples.toLocaleString():"")+" · ذاكرة: "+b.mem;
+ $("hzs").innerHTML=b.horizons.map(h=>`<tr><td><b>${dur(h.h)}</b></td><td>${h.acc!=null?h.acc+"%":"—"}${h.pre_acc!=null?'<div class="mut">تاريخ: '+h.pre_acc+"%</div>":""}</td><td>${h.recent!=null?h.recent+"%":"—"}</td><td>${h.n}</td><td>${h.trades[1]?h.trades[0]+"/"+h.trades[1]:"—"}</td><td>${h.blocked?'<span class="tag r">موقوفة</span>':h.ready?'<span class="tag g">✅ جاهزة</span>':'<span class="tag">⏳ باقي '+h.need+"</span>"}</td></tr>`).join("");
+ const j=d.journal;if(j){const st=k=>{const x=j[k];return `<div class="chip"><span>${x.name}</span><b>${x.rate!=null?x.rate+"%":"—"}</b><span>✅${x.w} · ❌${x.l}</span></div>`};
+  $("jst").innerHTML=st("signal")+st("trade");if(d.local){$("jcsv").classList.remove("hide");$("jcsv").href="/journal.csv?k="+TOKEN}
+  const lst=(t,a)=>`<div class="case" style="background:#f7f5ff"><b>${t}</b><ul>${a.map(x=>"<li>"+esc(x.name)+` <span class="mut">(${x.n})</span></li>`).join("")||'<li class="mut">لسا</li>'}</ul></div>`;
+  $("jls").innerHTML=lst("🏅 نجحوا أكثر",j.credit)+lst("⚠️ خذلوه أكثر",j.blame)+lst("🕯 أنماط خذلته",j.badpat);
+  $("jrs").innerHTML=j.rows.map(r=>`<div class="it"><div class="ic ${r.dir}">${r.result=="win"?"✅":r.result=="loss"?"❌":r.result?"🤝":"⏳"}</div><div class="m"><b>${esc(r.asset)} · ${r.dir=="BUY"?"▲ شراء":"▼ بيع"} ${dur(r.h)}${r.conf?" · "+r.conf+"%":""}</b><span class="mut">${r.t} · ${r.kind=="trade"?"🤖 صفقة":"🔔 إشارة"}</span><div>${r.result?esc(r.lesson):'<span class="mut">ينتظر النتيجة</span>'}</div>${r.story.length||r.judge.length?`<details><summary>التفكير</summary><ul>${r.story.concat(r.judge).map(x=>"<li>"+esc(x)+"</li>").join("")}</ul></details>`:""}</div></div>`).join("")||'<div class="mut">الدفتر فاضي — يمتلي لحاله</div>'}
+ $("bts").innerHTML=b.bots.map(x=>`<tr><td>${esc(x.name)}</td><td>${x.acc!=null?(x.acc>=50?'<span class="up">'+x.acc+"%</span>":'<span class="warn">عكسي '+(100-x.acc).toFixed(1)+"%</span>")+' <span class="mut">('+dur(x.best_h)+")</span>":'<span class="mut">يتعلّم…</span>'}</td><td><div class="bar"><i style="width:${Math.min(100,x.weight*3)}%"></i></div></td><td class="mut">${x.n}</td></tr>`).join("");
+ $("pts").innerHTML=b.patterns.map(p=>`<tr><td>${esc(p.k)}</td><td>${dur(p.tf)}</td><td>${dur(p.h)}</td><td class="${p.acc>=55?"up":p.acc<=45?"dn":""}">${p.acc}%</td><td class="mut">${p.n}</td></tr>`).join("")||'<tr><td colspan="5" class="mut">لسا يجمع (40 مرة لكل نمط)</td></tr>';
+ const pc=v=>v&&v.n?`${v.rate}% <span class="mut">(${v.n})</span>`:'<span class="mut">—</span>';
+ $("tms").innerHTML=(d.timer||[]).map(r=>`<tr><td><b>${dur(r.h)}</b></td><td>${pc(r.now)}</td><td>${pc(r.pullback)}</td><td>${pc(r.candle)}</td><td>${esc(r.best)}</td></tr>`).join("");
+ if(d.full){$("ars").innerHTML=(d.archive||[]).map(a=>`<tr><td>${esc(a.sym)}</td><td>${a.n.toLocaleString()} (${dur(a.per)})</td><td>${a.hours}</td><td class="mut">${a.from}</td><td class="mut">${a.to}</td></tr>`).join("")||'<tr><td colspan="5" class="mut">الأرشيف فاضي — يمتلي لحاله</td></tr>';
   $("dpM").textContent=d.deep.running?"⏳ "+d.deep.msg:d.deep.msg;$("dp").disabled=d.deep.running;
-  const bt=d.bt||{};$("btB").disabled=!!bt.running;$("btR").innerHTML=bt.running?"⏳ يختبر…":bt.verdict?`<b>${esc(bt.verdict)}</b><br>صفقات افتراضية على بيانات ما شافها: ${bt.trades} · فوز ${bt.rate??"—"}% (أسوأ تقدير ${bt.lo95??"—"}%) · نقطة التعادل ${bt.breakeven}% · الربح لكل 1$: ${bt.pnl} <span class="mut">(${esc(bt.at||"")})</span>`:"";
-  const pc=v=>v&&v.n?`${v.rate}% <span class="mut">(${v.n})</span>`:'<span class="mut">—</span>';
-  $("tms").innerHTML=(d.timer||[]).map(r=>`<tr><td><b>${dur(r.h)}</b></td><td>${pc(r.now)}</td><td>${pc(r.pullback)}</td><td>${pc(r.candle)}</td><td>${esc(r.best)}</td></tr>`).join("")}}
-function drawJr(){const j=D.journal;if(!j)return;const st=k=>{const x=j[k];return `<div><span class="mut">${x.name}</span><b>${x.rate!=null?x.rate+"%":"—"}</b><span class="mut">✅${x.w} · ❌${x.l}</span></div>`};
- $("jst").innerHTML=st("signal")+st("trade");$("jcsv").href="/journal.csv?k="+TOKEN;
- const lst=(t,a)=>`<div class="mk"><b>${t}</b><ul style="margin:6px 0;padding-inline-start:18px">${a.map(x=>"<li>"+esc(x.name)+` <span class="mut">(${x.n})</span></li>`).join("")||'<li class="mut">لسا</li>'}</ul></div>`;
- $("jls").innerHTML=lst("🏅 المحللين اللي نجحوا أكثر",j.credit)+lst("⚠️ المحللين اللي خذلوه أكثر",j.blame)+lst("🕯 الأنماط اللي خذلته أكثر",j.badpat);
- $("jrs").innerHTML=j.rows.map(r=>`<tr><td class="mut">${r.t}<br>${r.kind=="trade"?"🤖 صفقة":"🔔 إشارة"}</td><td>${esc(r.asset)}</td><td class="${r.dir=="BUY"?"up":"dn"}">${r.dir=="BUY"?"▲ شراء":"▼ بيع"} ${dur(r.h)}${r.conf?'<br><span class="mut">'+r.conf+"%</span>":""}</td><td>${r.result?esc(r.lesson):'<span class="mut">⏳ ينتظر النتيجة</span>'}${r.story.length||r.judge.length?`<details><summary>التفكير</summary><ul>${r.story.concat(r.judge).map(x=>"<li>"+esc(x)+"</li>").join("")}</ul></details>`:""}</td></tr>`).join("")||'<tr><td colspan="4" class="mut">الدفتر فاضي — يمتلي لحاله لما يطلع إشارات</td></tr>'}
-function drawSet(){if(!D)return;$("ses").innerHTML=Object.entries(D.settings).map(([k,v])=>`<div class="row"><span style="flex:1">${LBL[k]||k}</span>`+(typeof v=="boolean"?`<input type="checkbox" data-k="${k}" ${v?"checked":""}>`:`<input data-k="${k}" value="${v}" style="width:110px">`)+"</div>").join("")}
-$("seB").onclick=async()=>{const s={};document.querySelectorAll("#ses [data-k]").forEach(e=>s[e.dataset.k]=e.type=="checkbox"?e.checked:e.value);const r=await post({set:s});toast(r.ok?"تم الحفظ ✓":"❌ "+r.msg);tick()};
-$("tgB").onclick=async()=>{const r=await post({tg:{token:$("tgT").value.trim(),chat:$("tgC").value.trim()}});toast((r.ok?"✅ ":"❌ ")+r.msg);if(r.ok)$("tgT").value="";tick()};
-$("relink").onclick=()=>{$("link").classList.remove("hide");$("ssid").focus()};
-$("auto").onchange=async e=>{const r=await post({set:{AUTO:e.target.checked}});toast(r.ok?(e.target.checked?"🤖 التلقائي شغّال":"⏸ التلقائي واقف"):"❌ "+r.msg);tick()};
-$("amt").oninput=()=>amtTouched=true;$("amtB").onclick=async()=>{const r=await post({set:{AMOUNT:$("amt").value}});amtTouched=false;toast(r.ok?"تم ✓":"❌ "+r.msg);tick()};
+  $("preM").textContent=d.pre.running?("⏳ "+d.pre.pct+"% — "+d.pre.msg):d.pre.msg;$("l60").disabled=$("l100").disabled=$("lpo").disabled=d.pre.running;
+  const bt=d.bt||{};$("btB").disabled=!!bt.running;$("btR").innerHTML=bt.running?"⏳ يختبر…":bt.verdict?`<b>${esc(bt.verdict)}</b><br>صفقات على بيانات ما شافها: ${bt.trades} · فوز ${bt.rate??"—"}% (أسوأ تقدير ${bt.lo95??"—"}%) · التعادل ${bt.breakeven}% · الربح لكل 1$: ${bt.pnl}`:""}}
+const STEP={AMOUNT:1,MAX_OPEN:1,MAX_PER_HOUR:1,DAILY_STOP_LOSS:10,DAILY_TAKE_PROFIT:10,LOSS_STREAK_PAUSE:1,PAUSE_MIN:5,MIN_PAYOUT:.01,MIN_CONF:.01};
+function setRow(k,v,lbl,grp){if(typeof v=="boolean")return `<div class="set"><span>${esc(lbl)}</span><label class="sw"><input type="checkbox" data-${grp}="${k}" ${v?"checked":""}><i></i></label></div>`;
+ const st=STEP[k];return `<div class="set"><span>${esc(lbl)}</span>`+(st?`<div class="step"><button type="button" onclick="bump(this,-${st})">−</button><input data-${grp}="${k}" value="${v}" inputmode="decimal"><button type="button" onclick="bump(this,${st})">+</button></div>`:`<input data-${grp}="${k}" value="${v}" style="width:100px;text-align:center" inputmode="decimal">`)+"</div>"}
+function bump(b,s){const i=b.parentNode.querySelector("input");i.value=+(+i.value+s).toFixed(2)}
+function drawSet(){const d=D,me=d.me||{};if(!me.settings)return;$("mys").innerHTML=Object.entries(me.settings).filter(([k])=>k!="AUTO").map(([k,v])=>setRow(k,v,d.labels[k]||k,"u")).join("");
+ if(d.full&&d.gsettings)$("gs").innerHTML=Object.entries(d.gsettings).map(([k,v])=>setRow(k,v,d.labels[k]||k,"g")).join("");
+ if(d.local&&d.tg){$("tgA").value=(d.tg.admins||[]).join(", ");$("tun").checked=!!(d.tunnel&&d.tunnel.on);$("pub").value=(d.tunnel&&d.tunnel.public)||""}drawSeLive()}
+function drawSeLive(){const d=D,me=d.me||{};$("acS").textContent=d.sim?"محاكاة":me.authed?"✅ متصل":me.linked?"🟡 "+me.conn:"⚪ مو مربوط";
+ if(d.full&&d.users)$("users").innerHTML=d.users.map(u=>{const a=[];if(u.uid!=me.uid){if(u.role=="pending")a.push(`<button class="btn-main" onclick="uact('${esc(u.uid)}','approve')">✅ موافقة</button>`,`<button onclick="uact('${esc(u.uid)}','delete')">❌ رفض</button>`);
+   else if(u.role=="user")a.push(`<button onclick="uact('${esc(u.uid)}','block')">⛔ إيقاف</button>`);else if(u.role=="blocked")a.push(`<button onclick="uact('${esc(u.uid)}','approve')">♻️ رجّع</button>`,`<button onclick="uact('${esc(u.uid)}','delete')">🗑</button>`)}
+   return `<div class="user"><div class="av">${esc((u.name||"?").trim().charAt(0))}</div><div class="m"><b>${esc(u.name)}</b> <span class="tag ${u.role=="admin"?"o":u.role=="user"?"g":u.role=="blocked"?"r":""}">${esc(u.role_ar)}</span><div class="mut">${u.tg?"✈️ تيليجرام":"💻 هذا الجهاز"} · ${u.authed?"🟢 متصل":u.linked?"🟡 "+esc(u.conn):"⚪ مو مربوط"} · ${u.auto?"🤖 تلقائي":"⏸"} · اليوم ${money(u.today.pnl)}</div></div><div class="acts">${a.join("")}</div></div>`}).join("");
+ if(d.local&&d.tg){$("tgS").textContent=d.tg.on?(d.tg.ok?"✅ شغّال"+(d.tg.bot?" @"+d.tg.bot:""):"⏳ "+(d.tg.err||"يتصل…")):"غير مربوط";
+  $("tuS").textContent=d.tunnel?(d.tunnel.state+(d.tunnel.err?" — "+d.tunnel.err:"")):"";$("appU").innerHTML=d.app_url?'الرابط الحالي: <code>'+esc(d.app_url)+"</code><br>زر «📱 التطبيق» بتيليجرام يتحدّث لحاله.":"الرابط يطلع هنا لما يشتغل."}}
+async function uact(uid,act){if(act=="delete"&&!confirm("متأكد؟"))return;const r=await post({user:{uid,act}});toast(r.ok?"تم ✓":"❌ "+r.msg);tick()}
+function collect(g){const s={};document.querySelectorAll(`[data-${g}]`).forEach(e=>s[e.dataset[g]]=e.type=="checkbox"?e.checked:e.value);return s}
+$("mysB").onclick=async()=>{const r=await post({set:collect("u")});toast(r.ok?"تم الحفظ ✓":"❌ "+r.msg);await tick();drawSet()};
+$("gsB").onclick=async()=>{const r=await post({set:collect("g")});toast(r.ok?"تم الحفظ ✓":"❌ "+r.msg);await tick();drawSet()};
+$("auto").onchange=async e=>{const on=e.target.checked;const r=await post({set:{AUTO:on}});if(!r.ok)e.target.checked=!on;toast(r.ok?(on?"🤖 التلقائي شغّال — يكمل لحاله":"⏸ التلقائي واقف"):"❌ "+r.msg);tick()};
+$("relink").onclick=()=>{go("home");$("linkCard").classList.remove("hide");$("ssid").focus()};
+$("unlink").onclick=async()=>{if(!confirm("تفصل حساب بوكت؟"))return;const r=await post({unlink:1});toast(r.msg);tick()};
+$("linkB").onclick=async()=>{const v=$("ssid").value.trim();if(!v){$("linkM").textContent="الصق رسالة auth أو التوكن";return}
+ $("linkM").textContent="⏳ يدخل المنصة ويتأكد… (لين 45 ثانية)";$("linkB").disabled=true;const r=await post({po:{ssid:v}});
+ $("linkB").disabled=false;$("linkM").textContent=(r.ok?"✅ ":"❌ ")+r.msg;if(r.ok){$("ssid").value="";setTimeout(tick,800)}};
+$("addU").onclick=async()=>{const r=await post({add:{name:$("newU").value}});toast(r.ok?"انضاف ✓":"❌ "+r.msg);if(r.ok){$("newU").value="";U=r.uid;try{localStorage.setItem("zp_u",U)}catch(_){}}tick()};
+$("tgB").onclick=async()=>{const r=await post({tg:{token:$("tgT").value.trim(),admins:$("tgA").value}});toast((r.ok?"✅ ":"❌ ")+r.msg);if(r.ok)$("tgT").value="";tick()};
+$("tun").onchange=async e=>{const r=await post({app:{tunnel:e.target.checked}});toast(r.msg);tick()};
+$("pubB").onclick=async()=>{const r=await post({app:{public_url:$("pub").value.trim()}});toast(r.msg);tick()};
+$("usel").onchange=e=>{U=e.target.value;try{localStorage.setItem("zp_u",U)}catch(_){}tick().then(()=>{if(tab=="se")drawSet()})};
 $("dp").onclick=async()=>{const r=await post({deep:0});toast(r.msg);tick()};$("lpo").onclick=async()=>{const r=await post({learn_po:1});toast(r.msg);tick()};$("btB").onclick=async()=>{const r=await post({backtest:1});toast(r.msg);tick()};
 $("l60").onclick=async()=>{const r=await post({learn:60});toast(r.msg);tick()};$("l100").onclick=async()=>{const r=await post({learn:100});toast(r.msg);tick()};
-$("linkB").onclick=async()=>{const v=$("ssid").value.trim();if(!v){$("linkM").textContent="الصق رسالة auth أو التوكن";return}
- $("linkM").textContent="⏳ يدخل المنصة ويتأكد… (لين 30 ثانية)";$("linkB").disabled=true;let r;try{r=await post({po:{ssid:v}})}catch(_){r={ok:false,msg:"تعذّر الاتصال بالبوت"}}
- $("linkB").disabled=false;$("linkM").textContent=(r.ok?"✅ ":"❌ ")+r.msg;if(r.ok){$("ssid").value="";setTimeout(tick,1000)}};
-async function tick(){try{const r=await fetch("/api",{headers:{"X-Token":TOKEN}});D=await r.json();render()}catch(e){$("st").textContent="● البوت مو شغّال";$("st").className="pill bad"}}
-tick();setInterval(tick,2000);
+function gate(e,t,m){$("app").classList.add("hide");$("tabs").classList.add("hide");$("gate").classList.remove("hide");$("gate").querySelector(".e").textContent=e;$("gateT").textContent=t;$("gateM").textContent=m||""}
+async function tick(){try{let r;
+  if(W)r=await fetch("/tapi",{headers:{"X-Init-Data":W.initData}});
+  else if(!TOKEN){gate("✈️","افتح التطبيق من بوت تيليجرام","هذي الصفحة تشتغل داخل تيليجرام بس (زر 📱 التطبيق بالبوت).");return}
+  else r=await fetch("/api?u="+encodeURIComponent(U),{headers:{"X-Token":TOKEN}});
+  const j=await r.json();if(r.status==403){gate(j.err=="pending"?"⏳":"🔒",j.msg||"ممنوع","");return}
+  $("app").classList.remove("hide");$("tabs").classList.remove("hide");$("gate").classList.add("hide");
+  const first=!D;D=j;if(D.me&&!W)U=D.me.uid;render();if(first&&tab=="se")drawSet()}catch(e){$("st").textContent="● البوت مو شغّال";$("st").className="pill bad"}}
+tick();setInterval(tick,2500);
 </script></body></html>"""
 
 
@@ -3677,8 +4921,13 @@ def serve():
     raise SystemExit("كل المنافذ 8000-8003 مشغولة — سكّر النسخة القديمة من البوت")
 
 
+def start_tg():
+    global TGBOT
+    TGBOT = TGBot(TG_TOKEN) if TG_TOKEN else None
+    return TGBOT
+
+
 def main():
-    global NOTIFY
     if "--test" in sys.argv:
         run_tests()
         return
@@ -3705,25 +4954,32 @@ def main():
         print("يتعلّم من آخر %d يوم (أول مرة ياخذ وقت للتحميل)…" % days)
         pretrain(days)
         return
-    NOTIFY = Telegram()
+    users_load()
     port = serve()
     url = "http://localhost:%d" % port
     print("Zintchi Pocket %s — الصفحة: %s %s" % (VERSION, url, "(محاكاة)" if SIM else ""))
-    if not SIM and not PO_SSID:
-        print("افتح الصفحة واربط حساب الديمو.")
+    print("الحسابات: %d · تيليجرام: %s" % (len(ACCOUNTS), "شغّال" if TG_TOKEN else "غير مربوط (من الصفحة ← الإعدادات)"))
+    start_tg()
+    threading.Thread(target=tunnel_loop, args=(port,), daemon=True).start()
     threading.Thread(target=loop, daemon=True).start()
     if "--no-browser" not in sys.argv:
         try:
             webbrowser.open(url)
         except Exception:
             pass
-    notify("🚀 <b>Zintchi Pocket %s اشتغل</b>\nالتلقائي: %s · /status للحالة" % (VERSION, "شغّال 🤖" if AUTO else "واقف ⏸"))
+    notify_admins("🚀 <b>Zintchi Pocket %s اشتغل</b>\nاكتب /start للقائمة · التطبيق يجهز خلال ثواني (زر 📱 التطبيق)." % VERSION)
     try:
         while True:
             time.sleep(1)
     except KeyboardInterrupt:
         print("يحفظ التعلّم…")
         brain_save()
+        p = TUN.get("proc")
+        if p is not None:
+            try:
+                p.terminate()
+            except Exception:
+                pass
 
 
 # ============ الاختبارات ============
@@ -3831,8 +5087,141 @@ def _mk(cs):
     return [[i * 15] + list(c) for i, c in enumerate(cs)]
 
 
+def _test_multi(check, an12, br):
+    import http.client
+    global TGBOT, TG_TOKEN
+    # الاستنتاج: قضية الشراء/البيع + المستوى اللي يلغي الفكرة
+    pr12, _b = br.predict(an12, 0.9)
+    Lc = {"an": dict(an12, price=1.0, levels={"sup": 0.99, "res": 1.01, "atr": 0.001}), "pred": pr12, "best": 60, "judge": {"ok": True}}
+    c = conclude(Lc)
+    check(c["summary"] and c["dir"] in ("BUY", "SELL") and isinstance(c["bull"], list) and ("الدعم" in c["invalid"] or "المقاومة" in c["invalid"]),
+          "الاستنتاج: قضيتين + مستوى الإلغاء")
+    check(CF_RE.search("INF |  https://abc-def-12.trycloudflare.com  |").group(0) == "https://abc-def-12.trycloudflare.com"
+          and not CF_RE.search("https://api.trycloudflare.com/tunnel"), "يلقط رابط التطبيق العام")
+    ACCOUNTS.clear()
+    tok = "123456:" + "A" * 35
+    old_tok, old_adm = TG_TOKEN, TG_ADMINS[:]
+    TG_TOKEN = tok
+    TG_ADMINS[:] = ["111"]
+    calls = []
+    try:
+        db_exec("DELETE FROM users")
+        users_load(start=False)
+        check(get_acc("111") is not None and get_acc("111").role == "admin" and "local" not in ACCOUNTS, "المسؤول من الإعدادات")
+        bot = TGBot(tok, start=False)
+        bot.api = lambda m, p=None, timeout=35: (calls.append((m, p or {})), {"ok": True, "result": {}})[1]
+        TGBOT = bot
+
+        def upd(uid, text, mid=1):
+            return {"update_id": 1, "message": {"message_id": mid, "chat": {"id": int(uid), "type": "private"},
+                                                "from": {"id": int(uid), "first_name": "صديق"}, "text": text}}
+
+        def cbq(uid, data, mid=5):
+            return {"update_id": 2, "callback_query": {"id": "q", "from": {"id": int(uid)}, "data": data, "message": {"message_id": mid}}}
+        sent = lambda: [p for m, p in calls if m == "sendMessage"]
+        bot.handle(upd("222", "/start"))
+        a2 = get_acc("222")
+        check(a2 is not None and a2.role == "pending" and "صديق" in a2.name, "شخص جديد = ينتظر موافقة المسؤول")
+        check(any(p["chat_id"] == "111" and "ap:222" in json.dumps(p["reply_markup"]) for p in sent()), "المسؤول يوصله الطلب بزر موافقة")
+        calls.clear()
+        bot.handle(cbq("222", "auto"))
+        check(not a2.get("AUTO") and any(m == "answerCallbackQuery" for m, _ in calls), "قبل الموافقة ما يقدر يتحكم بشي")
+        bot.handle(cbq("111", "ap:222"))
+        check(a2.role == "user" and any(p["chat_id"] == "222" and "الموافقة" in p["text"] for p in sent()), "الموافقة وإشعار الصديق")
+        calls.clear()
+        bot.handle(upd("222", "/start"))
+        check(any(p["chat_id"] == "222" and "auto" in json.dumps(p["reply_markup"]) for p in sent()), "القائمة الرئيسية بالأزرار")
+        bot.handle(cbq("222", "auto"))
+        check(not a2.get("AUTO") and a2.ui.get("await") == "ssid", "التلقائي يطلب ربط الحساب أول")
+        calls.clear()
+        bot.handle(upd("222", "not a valid token !!", 9))
+        check(any(m == "deleteMessage" and p["message_id"] == 9 for m, p in calls) and any("❌" in p["text"] for p in sent()),
+              "يحذف رسالة التوكن (خصوصية) ويرد بالنتيجة")
+
+        class St(BaseFeed):
+            def __init__(s):
+                BaseFeed.__init__(s)
+                s.authed, s.balance = True, 777.0
+        a2.feed = St()
+        calls.clear()
+        bot.handle(cbq("222", "auto", 5))
+        check(a2.get("AUTO") is True and not get_acc("111").get("AUTO"), "كل حساب له تداول تلقائي خاص")
+        check(any(m == "editMessageText" and p["message_id"] == 5 and "777" in p["text"] for m, p in calls), "الشاشة تتحدّث بنفس الرسالة")
+        bot.handle(cbq("222", "cfg:AMOUNT:+"))
+        check(a2.get("AMOUNT") > AMOUNT and get_acc("111").get("AMOUNT") == AMOUNT, "مبلغ خاص لكل حساب")
+        check(not a2.set("MIN_CONF", MIN_CONF - 0.02)[0] and a2.set("MIN_CONF", MIN_CONF + 0.03)[0] and a2.get("MIN_CONF") > MIN_CONF,
+              "الحساب يشدّد الثقة بس، ما ينزلها")
+        calls.clear()
+        for d_ in ("home", "mk", "tr", "jr", "ln", "set", "rep", "users", "link", "an:EURUSD_otc", "bt:EURUSD_otc:B:60"):
+            bot.handle(cbq("111", d_))
+        check(len([1 for m, _ in calls if m == "editMessageText"]) == 11 and not bot.err, "كل شاشات البوت تشتغل")
+        bot.handle(cbq("222", "users"))
+        check("المستخدمين" not in json.dumps(calls[-1][1], ensure_ascii=False), "شاشة المستخدمين للمسؤول بس")
+
+        # التطبيق: توقيع تيليجرام
+        def mk_init(uid, t_, age=0, tamper=False):
+            d = {"auth_date": str(int(time.time()) - age), "query_id": "AAH1", "user": json.dumps({"id": int(uid), "first_name": "x"})}
+            dcs = "\n".join("%s=%s" % (k, d[k]) for k in sorted(d))
+            sec = hmac.new(b"WebAppData", t_.encode(), hashlib.sha256).digest()
+            d["hash"] = hmac.new(sec, dcs.encode(), hashlib.sha256).hexdigest()
+            if tamper:
+                d["user"] = json.dumps({"id": 111, "first_name": "x"})
+            return urllib.parse.urlencode(d)
+        check(init_data_user(mk_init("222", tok), tok) == "222", "التطبيق: يتعرّف على صاحب الحساب من توقيع تيليجرام")
+        check(init_data_user(mk_init("222", tok, tamper=True), tok) is None and init_data_user(mk_init("222", tok, age=90000), tok) is None
+              and init_data_user(mk_init("222", "999:" + "B" * 35), tok) is None and init_data_user("hash=x", tok) is None,
+              "التطبيق: يرفض المزوّر والقديم")
+        hs = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        hs.daemon_threads = True
+        threading.Thread(target=hs.serve_forever, daemon=True).start()
+
+        def req(path, hd, body=None):
+            cn = http.client.HTTPConnection("127.0.0.1", hs.server_address[1], timeout=10)
+            h_ = {"Host": "localhost"}
+            h_.update(hd)
+            cn.request("POST" if body is not None else "GET", path, body=json.dumps(body) if body is not None else None, headers=h_)
+            r = cn.getresponse()
+            b = r.read().decode("utf-8")
+            cn.close()
+            return r.status, b
+        try:
+            check(req("/api?u=222", {"X-Token": API_TOKEN})[0] == 200, "الصفحة المحلية")
+            check(req("/api", {"X-Token": API_TOKEN, "Cf-Connecting-Ip": "1.2.3.4"})[0] == 403 and
+                  req("/api", {"X-Token": API_TOKEN, "Host": "evil.example"})[0] == 403 and req("/", {"Cf-Ray": "x"})[0] == 403,
+                  "من برا (الرابط العام) ما يوصل للصفحة المحلية")
+            stt, body = req("/app", {"Cf-Ray": "x", "Host": "abc.trycloudflare.com"})
+            check(stt == 200 and "telegram-web-app.js" in body and API_TOKEN not in body, "التطبيق يفتح من الرابط العام بدون أسرار")
+            stt, body = req("/tapi", {"X-Init-Data": mk_init("222", tok), "Cf-Ray": "x"})
+            jj = json.loads(body)
+            check(stt == 200 and jj["me"]["uid"] == "222" and not jj["full"] and "users" not in jj, "التطبيق: كل واحد يشوف حسابه بس")
+            check(req("/tapi", {"X-Init-Data": mk_init("222", tok, tamper=True)})[0] == 403, "التطبيق: توقيع مزوّر = ممنوع")
+            stt, body = req("/tset", {"X-Init-Data": mk_init("222", tok), "Cf-Ray": "x"}, {"set": {"AMOUNT": 20}})
+            check(json.loads(body)["ok"] and a2.get("AMOUNT") == 20, "التطبيق يغيّر إعدادات صاحبه")
+            stt, body = req("/tset", {"X-Init-Data": mk_init("222", tok)}, {"set": {"WATCH_N": 3}})
+            stt2, body2 = req("/tset", {"X-Init-Data": mk_init("222", tok)}, {"user": {"uid": "111", "act": "block"}})
+            check(not json.loads(body)["ok"] and not json.loads(body2)["ok"] and get_acc("111").role == "admin", "المستخدم العادي ما يغيّر العام ولا الحسابات")
+            check(req("/set", {"X-Token": API_TOKEN, "Cf-Ray": "x"}, {"set": {"AMOUNT": 3}})[0] == 403, "أوامر الصفحة المحلية ممنوعة من برا")
+            stt, body = req("/tapi", {"X-Init-Data": mk_init("111", tok)})
+            check(stt == 200 and json.loads(body)["full"] and len(json.loads(body)["users"]) == 2, "المسؤول يشوف المستخدمين بالتطبيق")
+        finally:
+            hs.shutdown()
+        bot.handle(cbq("111", "bl:222"))
+        check(a2.role == "blocked" and not a2.get("AUTO"), "إيقاف مستخدم يوقف تداوله")
+        ACCOUNTS.clear()
+        users_load(start=False)
+        b2 = get_acc("222")
+        check(b2 is not None and b2.role == "blocked" and b2.cfg.get("AMOUNT") == 20, "الحسابات وإعداداتها تنحفظ")
+    finally:
+        for a in accounts():
+            a.dead = True
+        ACCOUNTS.clear()
+        TGBOT = None
+        TG_TOKEN = old_tok
+        TG_ADMINS[:] = old_adm
+
+
 def run_tests():
-    global DB_PATH, SETTINGS_FILE, AUTO, MIN_EVAL
+    global DB_PATH, SETTINGS_FILE, MIN_EVAL
     import tempfile
     tmp = tempfile.mkdtemp()
     DB_PATH, SETTINGS_FILE = os.path.join(tmp, "t.db"), os.path.join(tmp, "s.json")
@@ -3927,6 +5316,9 @@ def run_tests():
     try:
         f = POFeed(SSID, urls=[url], wait=5)
         FEED_REF[0] = f
+        acc5 = Account("t5", "اختبار", "admin")
+        acc5.feed = f
+        ACCOUNTS["t5"] = acc5
         check(f.authed and f.balance == 50000, "الدخول والرصيد")
         check(("origin", PO_ORIGIN) in got and any(k == "auth" and v["isDemo"] == 1 for k, v in got), "الدخول بالديمو")
         for _ in range(50):
@@ -3936,30 +5328,31 @@ def run_tests():
         check(f.watch[:2] == ["EURUSD_otc", "GBPUSD_otc"], "يختار الأسواق المفتوحة بعائد عالي")
         check("AUDCAD_otc" not in f.watch and "BTCUSD" not in f.watch, "يتجاهل المقفل والعائد الضعيف")
         check(f.ser("EURUSD_otc").span() > 2000, "التاريخ وصل وانبنت منه الشموع")
-        o = place(f, "EURUSD_otc", "BUY", 120, 0.6, "auto", "اختبار")
+        o = place(acc5, "EURUSD_otc", "BUY", 120, 0.6, "auto", "اختبار")
         time.sleep(0.4)
         orders = [v for k, v in got if k == "order"]
         check(orders and orders[-1]["time"] == 120 and orders[-1]["isDemo"] == 1 and orders[-1]["action"] == "call", "الشراء بالمدة اللي اختارها")
-        o2 = place(f, "EURUSD_otc", "SELL", 30)
+        o2 = place(acc5, "EURUSD_otc", "SELL", 30)
         time.sleep(0.4)
         check([v for k, v in got if k == "order"][-1]["action"] == "put", "البيع")
-        settle(srv(), f)
-        settle(srv(), f)
+        settle_all(srv())
+        settle_all(srv())
         r = db_rows("SELECT result, profit, status FROM trades WHERE id=?", (o["id"],))
         check(r and r[0][0] == "win" and abs(r[0][1] - 9.2) < 1e-9, "النتيجة من المنصة نفسها")
         r2 = db_rows("SELECT result FROM trades WHERE id=?", (o2["id"],))
         check(r2 and r2[0][0] == "loss", "خسارة البيع لما السعر طلع")
-        globals()["AMOUNT"] = 13
-        o3 = place(f, "EURUSD_otc", "BUY", 60)
+        check(db_rows("SELECT uid FROM trades WHERE id=?", (o["id"],))[0][0] == "t5" and today_stats("t5")["n"] == 2 and today_stats("zz")["n"] == 0,
+              "كل صفقة باسم صاحبها")
+        acc5.cfg["AMOUNT"] = 13
+        o3 = place(acc5, "EURUSD_otc", "BUY", 60)
         time.sleep(0.4)
-        settle(srv(), f)
-        globals()["AMOUNT"] = 10
+        settle_all(srv())
         check(db_rows("SELECT status FROM trades WHERE id=?", (o3["id"],))[0][0] == "rejected", "رفض المنصة ينسجل")
-        globals()["AMOUNT"] = 11
-        o4 = place(f, "EURUSD_otc", "BUY", 60)
+        acc5.cfg["AMOUNT"] = 11
+        o4 = place(acc5, "EURUSD_otc", "BUY", 60)
         time.sleep(0.4)
-        settle(srv(), f)
-        globals()["AMOUNT"] = 10
+        settle_all(srv())
+        acc5.cfg.pop("AMOUNT")
         r4 = db_rows("SELECT result, close FROM trades WHERE id=?", (o4["id"],))
         check(r4 and r4[0][0] == "loss" and abs(r4[0][1] - 1.079) < 1e-9, "النتيجة من updateClosedDeals (وما يخلطها بصفقة ثانية)")
         f.deep = {}
@@ -3997,7 +5390,22 @@ def run_tests():
         f4 = POFeed("rejall_token_123", urls=[url], wait=3)
         check(not f4.authed and f4.unauth and "رفضت" in f4.err, "توكن مرفوض: رسالة واضحة")
         f4.close()
+        PO_LOGINS.clear()
+        old_urls = PO_URLS[:]
+        PO_URLS[:] = [url]
+        try:   # ربط حساب ثاني (مثل صديقك) بتوكنه: يدخل باتصال خاص فيه
+            accL = Account("tl", "صديق", "user")
+            ACCOUNTS["tl"] = accL
+            rL = link_account(accL, '{"session":"friend_sess_777","uid":9,"platform":2}', wait=15)
+            check(rL["ok"] and accL.authed() and accL.feed is not f and accL.feed.balance == 50000, "ربط حساب ثاني باتصال خاص فيه")
+            rB = link_account(accL, "rejall_token_456", wait=15)
+            check(not rB["ok"] and "رفض" in rB["msg"], "ربط توكن مرفوض يرجع السبب")
+        finally:
+            accL.dead = True
+            PO_URLS[:] = old_urls
     finally:
+        ACCOUNTS.pop("t5", None)
+        ACCOUNTS.pop("tl", None)
         FEED_REF[0] = old_ref
         PO_PREF.clear()
         PO_LOGINS.clear()
@@ -4017,27 +5425,38 @@ def run_tests():
             return {"id": secrets.token_hex(4), "sym": sym, "asset": "EUR/USD OTC", "sig": sig, "amount": amount, "dur": dur,
                     "t": srv(), "exp": srv() + dur, "status": "accepted", "open_price": 1.08, "why": why}
     st = Stub()
+    a6, b6 = Account("t6", "أنا", "admin"), Account("t7", "صديقي", "user")
+    a6.feed, b6.feed = st, Stub()
+    ACCOUNTS["t6"], ACCOUNTS["t7"] = a6, b6
+    FEED_REF[0] = st
     an = {"votes": {b: 0.5 for b in BOT_IDS}, "notes": {b: "x" for b in BOT_IDS}, "patterns": [], "feats": {}}
     pred = {h: {"dir": "BUY", "conf": 0.6, "ev": 0.15, "ok": True} for h in HORIZONS}
-    OPEN.clear()
     LAST.clear()
     LAST["EURUSD_otc"] = {"t": srv(), "an": an, "pred": pred, "best": 180, "prev_dir": "BUY"}
-    AUTO = False
-    check(auto_step(srv(), st) is None and not st.sent, "التلقائي واقف = ما يدخل")
-    AUTO = True
-    o = auto_step(srv(), st)
-    check(st.sent == [("EURUSD_otc", "BUY", 180)] and o["kind"] == "auto", "التلقائي يدخل بنفسه بالمدة اللي اختارها")
+    a6.cfg["AUTO"] = False
+    check(auto_step(a6, srv()) is None and not st.sent, "التلقائي واقف = ما يدخل")
+    a6.cfg["AUTO"] = True
+    o = auto_step(a6, srv())
+    check(st.sent == [("EURUSD_otc", "BUY", 180)] and o["kind"] == "auto" and o["uid"] == "t6", "التلقائي يدخل بنفسه بالمدة اللي اختارها")
+    check(not b6.feed.sent and not b6.open, "التلقائي لحساب واحد ما يدخل بحساب غيره")
     LAST["EURUSD_otc"]["t"] = srv()
-    check(auto_step(srv(), st) is None and len(st.sent) == 1, "ما يفتح صفقتين بنفس الوقت")
-    OPEN.clear()
+    check(auto_step(a6, srv()) is None and len(st.sent) == 1, "ما يفتح صفقتين بنفس الوقت")
+    a6.open.clear()
     LAST["EURUSD_otc"].update(t=srv(), prev_dir="SELL")
-    check(auto_step(srv(), st) is None, "ينتظر تأكيد الاتجاه")
-    db_exec("INSERT INTO trades (id,t,sym,asset,sig,amount,dur,kind,status,result,profit) VALUES ('x',?,?,?,?,?,?,?,?,?,?)",
-            (time.time(), "EURUSD_otc", "E", "BUY", 100, 60, "auto", "closed", "loss", -DAILY_STOP_LOSS - 1))
+    check(auto_step(a6, srv()) is None, "ينتظر تأكيد الاتجاه")
+    db_exec("INSERT INTO trades (id,t,sym,asset,sig,amount,dur,kind,status,result,profit,uid) VALUES ('x',?,?,?,?,?,?,?,?,?,?,?)",
+            (time.time(), "EURUSD_otc", "E", "BUY", 100, 60, "auto", "closed", "loss", -DAILY_STOP_LOSS - 1, "t6"))
     LAST["EURUSD_otc"].update(t=srv(), prev_dir="BUY")
-    check(auto_step(srv(), st) is None and "الخسارة" in RISK["why"], "يوقف عند حد الخسارة اليومي")
-    AUTO = False
-    OPEN.clear()
+    check(auto_step(a6, srv()) is None and "الخسارة" in a6.risk["why"], "يوقف عند حد الخسارة اليومي")
+    b6.cfg.update(AUTO=True, AMOUNT=7)
+    LAST["EURUSD_otc"].update(t=srv())
+    ob = auto_step(b6, srv())
+    check(ob and b6.feed.sent == [("EURUSD_otc", "BUY", 180)] and ob["amount"] == 7 and not b6.risk["why"],
+          "حساب صديقك يكمل بمخاطره ومبلغه الخاص")
+    a6.cfg["AUTO"] = b6.cfg["AUTO"] = False
+    ACCOUNTS.pop("t6", None)
+    ACCOUNTS.pop("t7", None)
+    FEED_REF[0] = None
     LAST.clear()
 
     # 8) محرك الشموع الجديد (candle_ai)
@@ -4165,11 +5584,14 @@ def run_tests():
     check(json.load(open(SETTINGS_FILE, encoding="utf-8"))["settings"]["AMOUNT"] == 10, "حفظ الإعدادات")
     simf = SimFeed()
     FEED_REF[0] = simf
-    s_ = api_state()
-    check(s_["markets"] and s_["brain"]["horizons"] and json.dumps(s_, default=str), "بيانات الصفحة")
-    check("__TOKEN__" in PAGE and "التداول التلقائي" in PAGE, "الصفحة")
+    s_ = api_state(Account("t8", "x", "user"), full=True)
+    check(s_["markets"] and s_["brain"]["horizons"] and s_["me"]["uid"] == "t8" and json.dumps(s_, default=str), "بيانات الصفحة")
+    check("__TOKEN__" in PAGE and "__TGJS__" in PAGE and "التداول التلقائي" in PAGE and "tabbar" in PAGE, "الصفحة")
     simf.close()
     FEED_REF[0] = None
+
+    # 13) أكثر من شخص + بوت تيليجرام + التطبيق داخل تيليجرام + الاستنتاج
+    _test_multi(check, an12, br)
     _DB[0] = None
     print("كل الاختبارات نجحت ✔ (%d فحص)" % ok[0])
 

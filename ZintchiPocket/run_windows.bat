@@ -6,7 +6,7 @@ where python >nul 2>nul || set PY=py
 :menu
 cls
 echo ==================================================
-echo            ZINTCHI POCKET 3  (Pocket Option - DEMO)
+echo            ZINTCHI POCKET 4  (Pocket Option - DEMO)
 echo ==================================================
 echo   1) Run the bot
 echo   2) Link Pocket Option demo account (paste auth or token)

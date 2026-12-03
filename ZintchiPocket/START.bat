@@ -1,9 +1,9 @@
 @echo off
 chcp 65001 >nul
-title Zintchi Pocket 3
+title Zintchi Pocket 4
 cd /d "%~dp0"
 echo ==================================================
-echo    ZINTCHI POCKET 3  -  Pocket Option (DEMO)
+echo    ZINTCHI POCKET 4  -  Pocket Option (DEMO)
 echo    Double-click this file to run everything.
 echo ==================================================
 set PY=
@@ -16,7 +16,7 @@ if not exist "pocket_bot.py" goto nofiles
 if not exist "candle_ai.py" goto nofiles
 echo.
 echo  The page opens in your browser: http://localhost:8000
-echo  From the page: link account, auto trading, learning, journal, Telegram.
+echo  From the page or Telegram: accounts, auto trading, learning, journal.
 echo  Keep this window open while the bot runs. Close it to stop.
 echo.
 %PY% pocket_bot.py
