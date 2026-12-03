@@ -46,7 +46,7 @@ try:
 except Exception:
     pass
 
-VERSION = "3.0"
+VERSION = "3.1"
 
 # ============ الإعدادات (تتغير من الصفحة، وتنحفظ في settings.json) ============
 PORT = 8000
@@ -72,6 +72,7 @@ MIN_AGREE = 0.58         # الحكم: أقل نسبة اتفاق (بين الم
 ENTRY_SMART = True       # توقيت الدخول الذكي: البوت يتعلم بنفسه أفضل لحظة دخول (فوري / ارتداد / بداية شمعة)
 DEEP_HOURS = 6           # كم ساعة تاريخ قديم يجيب من بوكت لكل سوق ويحفظه بالأرشيف (0 = لا)
 ARCHIVE_DAYS = 120       # كم يوم يحتفظ بأرشيف شموع بوكت
+MIN_EXP = 0.45           # دفتر الخبرة: لو المواقف المشابهة كان القرار فيها صح أقل من هذا ← ما يدخل
 
 SETTINGS = {   # الاسم: (النوع، أقل، أعلى، الوصف)
     "AUTO": (bool, None, None, "التداول التلقائي"),
@@ -91,6 +92,7 @@ SETTINGS = {   # الاسم: (النوع، أقل، أعلى، الوصف)
     "ENTRY_SMART": (bool, None, None, "توقيت الدخول الذكي"),
     "DEEP_HOURS": (int, 0, 48, "ساعات التاريخ العميق"),
     "ARCHIVE_DAYS": (int, 0, 3650, "أيام الأرشيف"),
+    "MIN_EXP": (float, 0.0, 0.6, "أقل نجاح بالمواقف المشابهة"),
 }
 
 SIM = "--sim" in sys.argv
@@ -1165,7 +1167,9 @@ BOTS = [
     ("candles", "🕯 الشموع اليابانية"), ("trend", "📈 الترند"), ("revert", "↩️ الارتداد"), ("momentum", "⚡ الزخم"),
     ("levels", "🧱 الدعم والمقاومة"), ("structure", "🏗 هيكل السوق"), ("squeeze", "🎯 الانضغاط والانفجار"),
     ("ticks", "🔬 تدفق التيكات"), ("streak", "🔁 سلاسل الشموع"), ("heikin", "🟩 هيكن آشي"),
-    ("osc", "🌀 المذبذبات"), ("pressure", "🕯 ضغط الشموع"), ("mtf", "🧭 توافق الأطر"), ("memory", "🧠 ذاكرة الأنماط"),
+    ("osc", "🌀 المذبذبات"), ("pressure", "🕯 ضغط الشموع"), ("mtf", "🧭 توافق الأطر"),
+    ("diverge", "📐 الدايفرجنس"), ("macd", "〽️ الماكد"), ("boll", "🎚 بولينجر"), ("adx", "💪 قوة الترند ADX"),
+    ("fib", "🔢 فيبوناتشي"), ("memory", "🧠 ذاكرة الأنماط"),
 ]
 BOT_AR = dict(BOTS)
 BOT_IDS = [b for b, _ in BOTS]
@@ -1358,6 +1362,171 @@ def bot_osc(c):
     return f, vote, "تشبع شراء" if vote < -0.3 else "تشبع بيع" if vote > 0.3 else "مذبذبات بالوسط"
 
 
+def rsi_series(x, n=14):
+    """RSI (طريقة وايلدر) لكل نقطة."""
+    out = [50.0] * len(x)
+    if len(x) < n + 1:
+        return out
+    g = l = 0.0
+    for i in range(1, n + 1):
+        d = x[i] - x[i - 1]
+        g += max(d, 0.0)
+        l += max(-d, 0.0)
+    g, l = g / n, l / n
+    out[n] = 100.0 - 100.0 / (1 + g / l) if l else 100.0
+    for i in range(n + 1, len(x)):
+        d = x[i] - x[i - 1]
+        g = (g * (n - 1) + max(d, 0.0)) / n
+        l = (l * (n - 1) + max(-d, 0.0)) / n
+        out[i] = 100.0 - 100.0 / (1 + g / l) if l else 100.0
+    return out
+
+
+def adx_of(cs, n=14):
+    """ADX مع +DI و −DI: قوة الترند واتجاهه."""
+    if len(cs) < 2 * n + 2:
+        return 0.0, 0.0, 0.0
+    tr, pdm, mdm = [], [], []
+    for a, b in zip(cs, cs[1:]):
+        up, dn = b[2] - a[2], a[3] - b[3]
+        pdm.append(up if up > dn and up > 0 else 0.0)
+        mdm.append(dn if dn > up and dn > 0 else 0.0)
+        tr.append(max(b[2] - b[3], abs(b[2] - a[4]), abs(b[3] - a[4])))
+
+    def wild(x):
+        sm = sum(x[:n])
+        out = [sm]
+        for v in x[n:]:
+            sm = sm - sm / n + v
+            out.append(sm)
+        return out
+    dx, pdi, mdi = [], 0.0, 0.0
+    for a_, p_, m_ in zip(wild(tr), wild(pdm), wild(mdm)):
+        pdi = 100.0 * p_ / a_ if a_ else 0.0
+        mdi = 100.0 * m_ / a_ if a_ else 0.0
+        dx.append(100.0 * abs(pdi - mdi) / (pdi + mdi) if pdi + mdi else 0.0)
+    return mean(dx[-n:]), pdi, mdi
+
+
+def bot_diverge(c):
+    """الدايفرجنس: السعر يسوي قاع أدنى والـRSI قاع أعلى = البيع ضعف (والعكس بالقمم). من أقوى إشارات الانعكاس."""
+    f, vote, notes = {}, 0.0, []
+    for tf, w in ((15, 0.6), (60, 1.0)):
+        cs = c.cs[tf][-50:]
+        f["dv%d" % tf] = 0.0
+        if len(cs) < 30:
+            continue
+        r = rsi_series([k[4] for k in cs])
+        hs, ls = swings(cs, 2)
+        v = 0.0
+        if len(ls) >= 2:
+            (i1, l1), (i2, l2) = ls[-2], ls[-1]
+            if len(cs) - 1 - i2 <= 6 and l2 < l1 and r[i2] > r[i1] + 3:
+                v = 1.0
+                notes.append("إيجابي %s" % dur_short(tf))
+        if len(hs) >= 2:
+            (i1, h1), (i2, h2) = hs[-2], hs[-1]
+            if len(cs) - 1 - i2 <= 6 and h2 > h1 and r[i2] < r[i1] - 3:
+                v = 0.0 if v else -1.0
+                if v:
+                    notes.append("سلبي %s" % dur_short(tf))
+        f["dv%d" % tf] = v
+        vote += v * w
+    vote = clamp(vote / 1.2)
+    return f, vote, ("دايفرجنس " + "، ".join(notes)) if notes else "ما فيه دايفرجنس"
+
+
+def bot_macd(c):
+    """الماكد: الهستوجرام (زخم الترند) والتقاطع."""
+    f, vote = {}, 0.0
+    for tf, w in ((15, 0.7), (60, 1.0)):
+        x = [k[4] for k in c.cs[tf][-80:]]
+        if len(x) < 35:
+            f["mh%d" % tf] = f["mx%d" % tf] = 0.0
+            continue
+        m = [a - b for a, b in zip(ema_series(x, 12), ema_series(x, 26))]
+        h = [a - b for a, b in zip(m, ema_series(m, 9))]
+        a = atr_of(c.cs[tf])
+        hv = tanh(h[-1] / a * 4)
+        cross = 1.0 if h[-2] <= 0 < h[-1] else -1.0 if h[-2] >= 0 > h[-1] else 0.0
+        f["mh%d" % tf], f["mx%d" % tf] = hv, cross
+        vote += (hv * 0.6 + cross * 0.5) * w
+    vote = clamp(vote / 1.5)
+    cr = f.get("mx60") or f.get("mx15")
+    note = ("تقاطع %s" % ("شرائي" if cr > 0 else "بيعي")) if cr else ("زخم صاعد" if vote > 0.25 else "زخم نازل" if vote < -0.25 else "الماكد محايد")
+    return f, vote, note
+
+
+def bot_boll(c):
+    """بولينجر: رجوع من برا الباند = انعكاس، والمشي على الباند = ترند قوي."""
+    cs = c.cs[15][-60:]
+    if len(cs) < 26:
+        return {"bb15": 0.0, "bbw": 0.0, "bbr": 0.0}, 0.0, "بيانات قليلة"
+    x = [k[4] for k in cs]
+
+    def band(i):
+        seg = x[i - 19:i + 1]
+        return mean(seg), std(seg)
+    m, sd = band(len(x) - 1)
+    mp, sdp = band(len(x) - 2)
+    if sd <= 0:
+        return {"bb15": 0.0, "bbw": 0.0, "bbr": 0.0}, 0.0, "السوق واقف"
+    pb = clamp((x[-1] - m) / (2 * sd), -1.5, 1.5)
+    rev = -1.0 if x[-2] > mp + 2 * sdp and x[-1] < m + 2 * sd else 1.0 if x[-2] < mp - 2 * sdp and x[-1] > m - 2 * sd else 0.0
+    up3 = all(x[-k] > band(len(x) - k)[0] + 1.6 * band(len(x) - k)[1] for k in (1, 2, 3))
+    dn3 = all(x[-k] < band(len(x) - k)[0] - 1.6 * band(len(x) - k)[1] for k in (1, 2, 3))
+    walk = 1.0 if up3 else -1.0 if dn3 else 0.0
+    widths = [band(i)[1] for i in range(19, len(x))]
+    bbw = sum(1 for v in widths if v <= sd) / float(len(widths)) * 2 - 1
+    f = {"bb15": pb, "bbw": bbw, "bbr": rev}
+    vote = clamp(rev * 0.8 + walk * 0.5 - (0.3 * pb if not walk else 0.0))
+    note = "رجع من برا الباند %s" % ("العلوي (بيع)" if rev < 0 else "السفلي (شراء)") if rev else \
+        "يمشي على الباند %s (ترند قوي)" % ("العلوي" if walk > 0 else "السفلي") if walk else \
+        "قريب من الباند العلوي" if pb > 0.8 else "قريب من الباند السفلي" if pb < -0.8 else "داخل الباندات"
+    return f, vote, note
+
+
+def bot_adx(c):
+    """قوة الترند (ADX): يقول هل فيه ترند يستاهل نمشي معه، ومين مسيطر (+DI أو −DI)."""
+    cs = c.cs[60][-60:] if len(c.cs[60]) >= 32 else c.cs[15][-80:]
+    adx, pdi, mdi = adx_of(cs)
+    d = (pdi - mdi) / (pdi + mdi) if pdi + mdi else 0.0
+    st = min(adx / 40.0, 1.0)
+    f = {"adx": st * 2 - 1, "dip": d * st}
+    vote = clamp(d * st * 1.3) if adx > 20 else 0.0
+    note = ("ترند قوي (ADX %d) لصالح %s" % (adx, "المشترين" if d > 0 else "البايعين")) if adx > 25 else \
+        "ترند ضعيف (ADX %d) — السوق متذبذب" % adx
+    return f, vote, note
+
+
+def bot_fib(c):
+    """فيبوناتشي: لو فيه موجة واضحة والسعر صحّح لمنطقة 38-65% ورجع يتحرك مع الموجة = فرصة استكمال."""
+    cs = c.cs[60][-60:] if len(c.cs[60]) >= 20 else c.cs[15][-80:]
+    hs, ls = swings(cs, 2)
+    if not hs or not ls:
+        return {"fib": 0.0}, 0.0, "ما فيه موجة واضحة"
+    (ih, h), (il, l) = hs[-1], ls[-1]
+    rng, a, p = h - l, atr_of(cs), c.p
+    v, note = 0.0, "ما فيه موجة واضحة"
+    if rng >= 2.5 * a:
+        last_up = cs[-1][4] > cs[-1][1]
+        if il < ih:                    # موجة صاعدة ← تصحيح نازل
+            r = (h - p) / rng
+            note = "تصحيح %d%% من موجة صاعدة" % round(100 * r)
+            if 0.382 <= r <= 0.65 and last_up:
+                v, note = 1.0, "ارتداد من منطقة فيبوناتشي (%d%%) بموجة صاعدة" % round(100 * r)
+            elif r > 0.786:
+                v = -0.4
+        else:                          # موجة نازلة ← تصحيح صاعد
+            r = (p - l) / rng
+            note = "تصحيح %d%% من موجة نازلة" % round(100 * r)
+            if 0.382 <= r <= 0.65 and not last_up:
+                v, note = -1.0, "ارتداد من منطقة فيبوناتشي (%d%%) بموجة نازلة" % round(100 * r)
+            elif r > 0.786:
+                v = 0.4
+    return {"fib": v}, v * 0.8, note
+
+
 def shape_vec(c):
     x = [k[4] for k in c.cs[5][-13:]]
     if len(x) < 13:
@@ -1367,7 +1536,8 @@ def shape_vec(c):
 
 BOT_FN = {"candles": bot_candles, "trend": bot_trend, "revert": bot_revert, "momentum": bot_momentum,
           "levels": bot_levels, "structure": bot_structure, "squeeze": bot_squeeze, "ticks": bot_ticks,
-          "streak": bot_streak, "heikin": bot_heikin, "osc": bot_osc, "pressure": bot_pressure, "mtf": bot_mtf}
+          "streak": bot_streak, "heikin": bot_heikin, "osc": bot_osc, "pressure": bot_pressure, "mtf": bot_mtf,
+          "diverge": bot_diverge, "macd": bot_macd, "boll": bot_boll, "adx": bot_adx, "fib": bot_fib}
 
 
 def efficiency(x):
@@ -1458,6 +1628,22 @@ def conf_bin(p):
     return i
 
 
+def regime_of(an):
+    """نوع السوق: T = ترند ماشي، R = متذبذب. كل محلل له دقة مختلفة بكل نوع."""
+    return "T" if an.get("er", 0.0) > 0.35 else "R"
+
+
+EXP_KEYS = [b for b, _ in BOTS if b != "memory"]
+
+
+def exp_vec(an, d):
+    """الموقف كأرقام من زاوية القرار: كل محلل قد إيش مع اتجاه القرار (+) أو ضده (−)."""
+    sg = 1.0 if d == "BUY" else -1.0
+    v = an["votes"]
+    return tuple([round(v.get(b, 0.0) * sg, 3) for b in EXP_KEYS] +
+                 [round(an.get("cscore", 0.0) * sg, 3), round(an.get("er", 0.5) * 2 - 1, 3)])
+
+
 class Brain:
     """العقل: نموذج لكل مدة صفقة + معايرة + نسبة نجاح كل بوت وكل نمط شموع + ذاكرة الأنماط."""
     DECAY = 0.9995
@@ -1469,6 +1655,9 @@ class Brain:
         s.ev = {h: {"n": 0, "w": 0, "pre_n": 0, "pre_w": 0} for h in HORIZONS}
         s.recent = {h: deque(maxlen=400) for h in HORIZONS}
         s.bot = {b: {h: [0.0, 0.0] for h in HORIZONS} for b in BOT_IDS}
+        s.bot_reg = {b: {h: {"T": [0.0, 0.0], "R": [0.0, 0.0]} for h in HORIZONS} for b in BOT_IDS}   # حسب نوع السوق
+        s.exp = {h: deque(maxlen=800) for h in HORIZONS}   # دفتر الخبرة: [موقف، صح/غلط] لكل قرار
+        s.exp_last = {}
         s.pat = {}                       # "نمط|إطار|مدة" -> [صح، عدد]
         s.mem = deque(maxlen=5000)       # [شكل الحركة، {مدة: ±1}]
         s.trades = {h: [0, 0] for h in HORIZONS}   # صفقات حقيقية [ربح، عدد]
@@ -1476,9 +1665,32 @@ class Brain:
         s.pre_samples = 0
 
     # ----- ميزات خاصة بكل مدة (تعتمد على اللي تعلّمه) -----
-    def bot_edge(s, b, h):
-        w, n = s.bot[b][h]
+    def bot_stats(s, b, h, reg=None):
+        """[صح، عدد] للمحلل بهالمدة — وبنوع السوق الحالي (ترند/تذبذب) لو عنده خبرة كافية فيه."""
+        if reg:
+            st = s.bot_reg.get(b, {}).get(h, {}).get(reg)
+            if st and st[1] >= 80:
+                return st
+        return s.bot.get(b, {}).get(h, [0.0, 0.0])
+
+    def bot_edge(s, b, h, reg=None):
+        w, n = s.bot_stats(b, h, reg)
         return (w - n / 2.0) / (n + 60.0) * 2.0   # ميزة البوت (−1..1) مع تحفّظ لو العينة صغيرة
+
+    # ----- دفتر الخبرة: يحفظ كل قرار صح ولا غلط، ويرجع له بالمواقف المشابهة -----
+    def exp_add(s, an, d, h, win):
+        with s.lk:
+            s.exp[h].append((exp_vec(an, d), 1 if win else 0))
+
+    def exp_check(s, an, d, h, k=20):
+        """بالمواقف اللي تشبه هذا الموقف (نفس آراء المحللين تقريبًا) — كم مرة كان القرار صح؟ يرجّع (نسبة، عدد)."""
+        with s.lk:
+            bank = list(s.exp.get(h, ()))
+        if len(bank) < 40:
+            return None, 0
+        v = exp_vec(an, d)
+        ds = sorted((sum((a - b) * (a - b) for a, b in zip(v, vec)), w) for vec, w in bank)[:k]
+        return sum(w for _, w in ds) / float(len(ds)), len(ds)
 
     def pat_edge(s, k, tf, h):
         w, n = s.pat.get("%s|%d|%d" % (k, tf, h), (0.0, 0.0))
@@ -1518,7 +1730,8 @@ class Brain:
     def x_for(s, an, h):
         s.enrich(an)
         x = dict(an["feats"])
-        x["council"] = clamp(sum(an["votes"][b] * s.bot_edge(b, h) for b in an["votes"]) * 3.0)
+        reg = regime_of(an)
+        x["council"] = clamp(sum(an["votes"][b] * s.bot_edge(b, h, reg) for b in an["votes"]) * 3.0)
         x["cl"] = clamp(sum(d * s.pat_edge(k, tf, h) for k, tf, d in an["patterns"]) * 2.0)
         x["mem"] = s.mem_votes(an).get(h, 0.0)
         return x
@@ -1577,10 +1790,13 @@ class Brain:
                     cb = s.cal[h][conf_bin(p)]
                     cb[0], cb[1] = cb[0] * dec + right, cb[1] * dec + 1
             s.models[h].update(xs[h], y, 0.5 if source == "pre" else 1.0)
+            reg = regime_of(an)
             for b, v in an["votes"].items():
-                if abs(v) >= 0.2:
+                if abs(v) >= 0.2 and b in s.bot:
                     st = s.bot[b][h]
                     st[0], st[1] = st[0] * dec + ((v > 0) == up), st[1] * dec + 1
+                    sr = s.bot_reg[b][h][reg]
+                    sr[0], sr[1] = sr[0] * dec + ((v > 0) == up), sr[1] * dec + 1
             for k, tf, d in an["patterns"]:
                 key = "%s|%d|%d" % (k, tf, h)
                 st = s.pat.setdefault(key, [0.0, 0.0])
@@ -1636,7 +1852,9 @@ class Brain:
                     "cal": {str(h): v for h, v in s.cal.items()}, "ev": {str(h): v for h, v in s.ev.items()},
                     "bot": {b: {str(h): v for h, v in d.items()} for b, d in s.bot.items()}, "pat": s.pat,
                     "mem": [[list(v), {str(h): o for h, o in out.items()}] for v, out in list(s.mem) if out],
-                    "trades": {str(h): v for h, v in s.trades.items()}, "samples": s.samples, "pre_samples": s.pre_samples}
+                    "trades": {str(h): v for h, v in s.trades.items()}, "samples": s.samples, "pre_samples": s.pre_samples,
+                    "bot_reg": {b: {str(h): v for h, v in d.items()} for b, d in s.bot_reg.items()},
+                    "exp": {str(h): [[list(v), w] for v, w in q] for h, q in s.exp.items()}}
 
     def load(s, d):
         if not d or d.get("v") != 2:
@@ -1658,21 +1876,43 @@ class Brain:
                         if int(k) in s.bot[b]:
                             s.bot[b][int(k)] = list(map(float, v))
             s.pat = {k: list(map(float, v)) for k, v in d.get("pat", {}).items()}
+            for b, dd in (d.get("bot_reg") or {}).items():
+                if b in s.bot_reg:
+                    for k, v in dd.items():
+                        if int(k) in s.bot_reg[b] and isinstance(v, dict):
+                            for rg in ("T", "R"):
+                                if rg in v:
+                                    s.bot_reg[b][int(k)][rg] = list(map(float, v[rg]))
+            for k, q in (d.get("exp") or {}).items():
+                if int(k) in s.exp:
+                    for v, w in q[-800:]:
+                        if len(v) == len(EXP_KEYS) + 2:
+                            s.exp[int(k)].append((tuple(v), int(w)))
             for vec, out in d.get("mem", [])[-5000:]:
                 s.mem.append([tuple(vec), {int(h): o for h, o in out.items()}])
             s.samples, s.pre_samples = int(d.get("samples", 0)), int(d.get("pre_samples", 0))
 
 
 def deliberate(brain, an, d, h):
-    """الحكم (المحلل الأخير): يجمع آراء المحللين بوزن «صدق كل واحد» اللي تعلّمه لهالمدة بالذات،
-    واللي طلع عكسي يقلب رأيه. يطلع نسبة الاتفاق، ومين مع ومين ضد، ونوع السوق — ويقرر: ندخل ولا ننتظر."""
+    """الحكم (المحلل الأخير) — يفكّر بأربع خطوات قبل ما يقرر:
+    1) الاتفاق: يوزن كل محلل بصدقه بهالمدة وبنوع السوق الحالي (ترند/تذبذب)، واللي طلع عكسي يقلب رأيه.
+    2) احتمال الأدلة: يجمع الأدلة بطريقة بايز (لوغاريتم نسبة الصح للغلط لكل محلل) ← احتمال إن الاتجاه صح.
+    3) الشموع: لو تعاكس بقوة، ما يدخل.
+    4) دفتر الخبرة: بالمواقف اللي تشبه هذا بالضبط، كم مرة كان القرار صح؟ لو غلط أكثر، ما يدخل."""
     sgn = 1 if d == "BUY" else -1
-    sup = opp = 0.0
+    reg = regime_of(an)
+    sup = opp = logit = 0.0
     pro, con = [], []
     with brain.lk:
         for b, v in an["votes"].items():
-            e = brain.bot_edge(b, h)
-            if abs(v) < 0.2 or abs(e) < 0.01:
+            if abs(v) < 0.2:
+                continue
+            w_, n_ = brain.bot_stats(b, h, reg)
+            if n_ >= 40:
+                acc = (w_ + 30.0) / (n_ + 60.0)
+                logit += (1 if v * sgn > 0 else -1) * min(1.0, abs(v)) * math.log(acc / (1 - acc))
+            e = brain.bot_edge(b, h, reg)
+            if abs(e) < 0.01:
                 continue
             eff = v if e >= 0 else -v
             w = abs(e) * abs(v)
@@ -1684,25 +1924,35 @@ def deliberate(brain, an, d, h):
                 con.append((w, b))
     tot = sup + opp
     agree = sup / tot if tot > 1e-9 else None
+    p_ev = sigmoid(logit) if logit else None
+    xr, xn = brain.exp_check(an, d, h)
     cs = an.get("cscore", 0.0) * sgn
-    er = an.get("er", 0.5)
-    regime = "ترند ماشي" if er > 0.45 else "سوق متذبذب" if er < 0.2 else "حركة عادية"
+    regime = "ترند ماشي" if reg == "T" else "سوق متذبذب"
     ok, why = True, ""
     if agree is not None and agree < MIN_AGREE:
         ok, why = False, "المحللين الموثوقين مختلفين (اتفاق %d%%)" % round(100 * agree)
+    elif p_ev is not None and p_ev < 0.47:
+        ok, why = False, "الأدلة مجتمعة ما ترجّح الاتجاه (%d%%)" % round(100 * p_ev)
     elif cs < -0.6:
         ok, why = False, "الشموع تعاكس الاتجاه بقوة"
+    elif xr is not None and xn >= 15 and xr < MIN_EXP:
+        ok, why = False, "بمواقف تشبه هذا بالضبط، القرار كان غلط %d%% من المرات" % round(100 * (1 - xr))
     pro.sort(reverse=True)
     con.sort(reverse=True)
-    txt = ["نوع السوق: %s." % regime]
+    txt = ["نوع السوق: %s — أوزان المحللين محسوبة على هالنوع." % regime]
     if agree is not None:
         txt.append("اتفاق المحللين الموثوقين: %d%%." % round(100 * agree))
+    if p_ev is not None:
+        txt.append("احتمال الأدلة مجتمعة إن %s صح: %d%%." % ("الشراء" if sgn > 0 else "البيع", round(100 * p_ev)))
     if pro:
         txt.append("مع %s: %s." % ("الشراء" if sgn > 0 else "البيع", "، ".join(BOT_AR[b].split(" ", 1)[1] for _, b in pro[:3])))
     if con:
         txt.append("ضد: %s." % "، ".join(BOT_AR[b].split(" ", 1)[1] for _, b in con[:2]))
+    if xr is not None:
+        txt.append("📓 دفتر الخبرة: بأقرب %d موقف مشابه، القرار كان صح %d%%." % (xn, round(100 * xr)))
     txt.append(("✅ القرار: ندخل." if ok else "⏸ القرار: ننتظر — " + why))
-    return {"ok": ok, "agree": agree, "why": why, "regime": regime, "text": txt}
+    return {"ok": ok, "agree": agree, "p_ev": p_ev, "exp": xr, "why": why, "regime": regime, "text": txt,
+            "pro": [b for _, b in pro[:4]], "con": [b for _, b in con[:4]]}
 
 
 class EntryTimer:
@@ -1827,7 +2077,13 @@ class Learner:
                 xs[h] = s.brain.x_for(an, h)
                 preds[h] = s.brain.models[h].predict(xs[h])
         s.brain.remember(an)
-        s.pending.append({"sym": sym, "t": t, "p0": an["price"], "an": an, "xs": xs, "preds": preds, "done": set()})
+        dec = None
+        if s.source != "pre":            # قرار «لو كنت بتدخل الحين» ← ينحفظ بدفتر الخبرة بعد ما تبان النتيجة
+            pr, best = s.brain.predict(an, payout or PAYOUT_REF[0])
+            if best is not None and t - s.brain.exp_last.get((sym, best), -1e18) >= best:
+                s.brain.exp_last[(sym, best)] = t
+                dec = (pr[best]["dir"], best)
+        s.pending.append({"sym": sym, "t": t, "p0": an["price"], "an": an, "xs": xs, "preds": preds, "done": set(), "dec": dec})
         return an
 
     def resolve(s, ser_of, now):
@@ -1848,6 +2104,9 @@ class Learner:
                 if ev:
                     s.last_eval[key] = smp["t"]
                 s.brain.learn(smp["an"], smp["xs"], smp["preds"], h, p1 > smp["p0"], evaluate=ev, source=s.source)
+                dec = smp.get("dec")
+                if dec and dec[1] == h:
+                    s.brain.exp_add(smp["an"], dec[0], h, (p1 > smp["p0"]) == (dec[0] == "BUY"))
             if len(smp["done"]) < len(HORIZONS) and now - smp["t"] < max(HORIZONS) + 120:
                 keep.append(smp)
             elif s.source == "pre":
@@ -2276,6 +2535,9 @@ class Telegram:
                     if not txt.startswith("/"):
                         continue
                     if not TG_CHAT:
+                        if txt.startswith("/start") and chat:   # نعرضها بالصفحة وأنت تختار (ما نربط تلقائيًا)
+                            fr = m.get("from") or {}
+                            TG_SEEN[chat] = (fr.get("first_name") or "") + (" @" + fr["username"] if fr.get("username") else "")
                         continue   # حماية: ما نربط أي محادثة تلقائيًا (أي شخص يكتب للبوت كان ياخذ التحكم) — الربط من tg_setup.py
                     if chat == str(TG_CHAT):
                         s.send(tg_command(txt.split()[0].split("@")[0].lower()))
@@ -2306,6 +2568,7 @@ def tg_command(cmd):
 
 
 NOTIFY = None
+TG_SEEN = {}   # محادثات كتبت /start للبوت (قبل الربط) — تختار منها بالصفحة
 
 
 def notify(html):
@@ -2386,6 +2649,10 @@ def _place(feed, sym, sig, dur, conf=None, kind="auto", why=""):
              o.get("open_price"), None, o.get("msg", ""), why))
     if o["status"] != "rejected":
         OPEN[o["id"]] = o
+        try:
+            journal_add("trade", sym, o["asset"], LAST.get(sym), dur, sig, conf, o["id"])
+        except sqlite3.Error:
+            pass
         if kind == "auto":
             HOUR.append(time.time())
     else:
@@ -2457,6 +2724,10 @@ def _settle(now, feed):
             profit = -o["amount"]
         OPEN.pop(oid, None)
         db_exec("UPDATE trades SET status='closed', result=?, profit=?, open=?, close=? WHERE id=?", (res, profit, op_, cp, oid))
+        try:
+            les = journal_close(oid, res, op_, cp) if res in ("win", "loss", "tie") else ""
+        except sqlite3.Error:
+            les = ""
         if res in ("win", "loss"):
             BRAIN.trade_result(o["dur"] if o["dur"] in HORIZONS else min(HORIZONS, key=lambda h: abs(h - o["dur"])), res == "win")
             if o.get("kind") == "auto":
@@ -2467,9 +2738,9 @@ def _settle(now, feed):
                     notify("😮‍💨 %d خسائر ورا بعض — البوت يرتاح %d دقايق ويرجع." % (LOSS_STREAK_PAUSE, PAUSE_MIN))
         st = today_stats()
         icon = {"win": "🏆 <b>ربح</b>", "loss": "❌ <b>خسارة</b>", "tie": "🤝 <b>تعادل</b> (رجع المبلغ)"}.get(res, "❔ النتيجة غير معروفة")
-        notify("%s %+.2f$\n%s %s · %s\nالدخول %s ← الخروج %s\n\n📊 اليوم: %d ربح · %d خسارة · صافي %+.2f$" % (
+        notify("%s %+.2f$\n%s %s · %s\nالدخول %s ← الخروج %s\n📓 %s\n\n📊 اليوم: %d ربح · %d خسارة · صافي %+.2f$" % (
             icon, profit, sig_ar(o["sig"]), o["asset"], dur_ar(o["dur"]), op_ if op_ else "—", cp if cp else "—",
-            st["w"], st["l"], st["pnl"]))
+            html_esc(les or "—"), st["w"], st["l"], st["pnl"]))
 
 
 def auto_step(now, feed):
@@ -2778,6 +3049,112 @@ def warm_from_po(sym, ser):
     return replay_series(ticks, sym, BRAIN, "po", 10)
 
 
+# ============ 📓 دفتر الصح والغلط ============
+# كل إشارة وكل صفقة تنحفظ بأسبابها (المحللين، الأنماط، الحكم، قراءة الشموع)، وبعد ما تخلص المدة
+# ينحفظ: صح ولا غلط، والدرس (مين خذله ومين كان صح). وتقدر تحمّله كملف CSV.
+JOPEN = {}   # إشارات تنتظر نتيجتها
+
+
+def _journal_table():
+    db_exec("""CREATE TABLE IF NOT EXISTS journal (id TEXT PRIMARY KEY, t REAL, sym TEXT, asset TEXT, h INTEGER, dir TEXT,
+               conf REAL, kind TEXT, p0 REAL, p1 REAL, result TEXT, agree REAL, pev REAL, story TEXT, judge TEXT,
+               pro TEXT, con TEXT, pats TEXT, lesson TEXT)""")
+
+
+def journal_add(kind, sym, asset, L, h, d, conf, jid=None):
+    _journal_table()
+    jid = jid or secrets.token_hex(5)
+    an = (L or {}).get("an") or {}
+    jd = (L or {}).get("judge") or {}
+    sg = 1 if d == "BUY" else -1
+    votes = an.get("votes") or {}
+    pro = [b for b, v in sorted(votes.items(), key=lambda z: -z[1] * sg) if v * sg > 0.2]
+    con = [b for b, v in sorted(votes.items(), key=lambda z: z[1] * sg) if v * sg < -0.2]
+    pats = ["%s %s" % (pat_name(k), dur_short(tf)) for k, tf, dd in an.get("patterns") or [] if dd == sg][:4]
+    db_exec("INSERT OR REPLACE INTO journal (id,t,sym,asset,h,dir,conf,kind,p0,agree,pev,story,judge,pro,con,pats) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (jid, time.time(), sym, asset, int(h), d, conf, kind, an.get("price"), jd.get("agree"), jd.get("p_ev"),
+             json.dumps(an.get("story") or [], ensure_ascii=False), json.dumps(jd.get("text") or [], ensure_ascii=False),
+             json.dumps(pro), json.dumps(con), json.dumps(pats, ensure_ascii=False)))
+    if kind == "signal":
+        JOPEN[jid] = {"sym": sym, "t": srv(), "h": int(h), "dir": d, "p0": an.get("price")}
+    return jid
+
+
+def lesson_text(res, pro, con, pats):
+    nm = lambda bs: "، ".join(BOT_AR.get(b, b).split(" ", 1)[-1] for b in bs[:3])
+    if res == "win":
+        return "✅ صح — نجح بفضل: %s%s" % (nm(pro) or "النموذج", (" · النمط: " + "، ".join(pats[:2])) if pats else "")
+    if res == "loss":
+        t = "❌ غلط — اعتمد على: %s" % (nm(pro) or "النموذج")
+        if con:
+            t += " · واللي كانوا صح: %s" % nm(con)
+        if pats:
+            t += " · النمط اللي خذل: %s" % "، ".join(pats[:2])
+        return t
+    return "🤝 تعادل — رجع المبلغ"
+
+
+def journal_close(jid, res, p0, p1):
+    _journal_table()
+    r = db_rows("SELECT pro, con, pats FROM journal WHERE id=?", (jid,))
+    if not r:
+        return ""
+    les = lesson_text(res, json.loads(r[0][0] or "[]"), json.loads(r[0][1] or "[]"), json.loads(r[0][2] or "[]"))
+    db_exec("UPDATE journal SET result=?, p0=COALESCE(?, p0), p1=?, lesson=? WHERE id=?", (res, p0, p1, les, jid))
+    return les
+
+
+def journal_step(feed, now):
+    """يحسب نتيجة كل إشارة بعد ما تخلص مدتها."""
+    for jid, j in list(JOPEN.items()):
+        if now < j["t"] + j["h"] + 2:
+            continue
+        JOPEN.pop(jid, None)
+        p1 = feed.ser(j["sym"]).price_at(j["t"] + j["h"])
+        if p1 is None or j["p0"] is None:
+            continue
+        res = "tie" if p1 == j["p0"] else "win" if (p1 > j["p0"]) == (j["dir"] == "BUY") else "loss"
+        journal_close(jid, res, j["p0"], p1)
+
+
+def journal_summary(limit=40):
+    _journal_table()
+    out = {}
+    for kind, ar in (("signal", "الإشارات"), ("trade", "الصفقات")):
+        w = db_rows("SELECT COUNT(*) FROM journal WHERE kind=? AND result='win'", (kind,))[0][0]
+        l_ = db_rows("SELECT COUNT(*) FROM journal WHERE kind=? AND result='loss'", (kind,))[0][0]
+        out[kind] = {"name": ar, "w": w, "l": l_, "rate": round(100.0 * w / (w + l_), 1) if w + l_ else None}
+    blame, credit, badpat = {}, {}, {}
+    for res, pro, con, pats in db_rows("SELECT result, pro, con, pats FROM journal WHERE result IN ('win','loss') ORDER BY t DESC LIMIT 400"):
+        for b in json.loads(pro or "[]")[:3]:
+            (blame if res == "loss" else credit)[b] = (blame if res == "loss" else credit).get(b, 0) + 1
+        if res == "loss":
+            for k in json.loads(pats or "[]")[:2]:
+                badpat[k] = badpat.get(k, 0) + 1
+    top = lambda d: [{"name": BOT_AR.get(k, k), "n": v} for k, v in sorted(d.items(), key=lambda z: -z[1])[:5]]
+    out["blame"], out["credit"] = top(blame), top(credit)
+    out["badpat"] = [{"name": k, "n": v} for k, v in sorted(badpat.items(), key=lambda z: -z[1])[:5]]
+    rows = db_rows("SELECT id,t,asset,h,dir,conf,kind,result,lesson,story,judge FROM journal ORDER BY t DESC LIMIT ?", (limit,))
+    out["rows"] = [{"t": time.strftime("%m-%d %H:%M:%S", time.localtime(r[1])), "asset": r[2], "h": r[3], "dir": r[4],
+                    "conf": round(100 * r[5], 1) if r[5] else None, "kind": r[6], "result": r[7], "lesson": r[8] or "",
+                    "story": json.loads(r[9] or "[]"), "judge": json.loads(r[10] or "[]")} for r in rows]
+    return out
+
+
+def journal_csv():
+    import csv
+    import io
+    _journal_table()
+    buf = io.StringIO()
+    wr = csv.writer(buf)
+    wr.writerow(["time", "asset", "minutes", "direction", "confidence", "kind", "entry", "exit", "result", "agree", "evidence", "lesson", "reasoning"])
+    for r in db_rows("SELECT t,asset,h,dir,conf,kind,p0,p1,result,agree,pev,lesson,story,judge FROM journal ORDER BY t"):
+        wr.writerow([time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(r[0])), r[1], round(r[2] / 60.0, 2), r[3], r[4], r[5], r[6], r[7],
+                     r[8], r[9], r[10], r[11], " | ".join(json.loads(r[12] or "[]") + json.loads(r[13] or "[]"))])
+    return "\ufeff" + buf.getvalue()
+
+
 # ============ التاريخ العميق من بوكت ============
 DEEP = {"running": False, "t": 0.0, "msg": ""}
 
@@ -2886,6 +3263,8 @@ def loop():
                 LAST[sym] = {"t": now, "an": an, "pred": pred, "best": best, "prev_dir": prev_dir, "judge": judge}
                 if best is not None and prev_dir == pred[best]["dir"] and judge and judge["ok"]:
                     TIMER.observe(sym, pred[best]["dir"], best, an["price"], an.get("vol5"), now)   # يتعلم أفضل توقيت دخول
+                    if not any(j["sym"] == sym for j in JOPEN.values()):
+                        journal_add("signal", sym, feed.name_of(sym), LAST[sym], best, pred[best]["dir"], pred[best]["conf"])
             TIMER.update(feed.ser, now)
             LEARNER.resolve(feed.ser, now)
             while HIST_ARRIVED:
@@ -2894,6 +3273,7 @@ def loop():
                     WARMED.add(sym)
                     threading.Thread(target=warm_from_po, args=(sym, feed.ser(sym)), daemon=True).start()
             settle(now, feed)
+            journal_step(feed, now)
             auto_step(now, feed)
             if NOTIFY is not None and TG_SIGNALS:
                 signal_step(now, feed)
@@ -2962,7 +3342,8 @@ def api_state():
             "markets": market_view(feed) if feed else [], "brain": BRAIN.summary(), "trades": trades,
             "open": len(OPEN), "pre": PRE, "tg": {"on": bool(TG_TOKEN and TG_CHAT), "err": NOTIFY.err if NOTIFY else ""},
             "settings": {k: globals()[k] for k in SETTINGS}, "horizons": list(HORIZONS),
-            "timer": TIMER.summary(), "archive": archive_stats(), "deep": DEEP, "bt": BT}
+            "timer": TIMER.summary(), "archive": archive_stats(), "deep": DEEP, "bt": BT,
+            "journal": journal_summary(), "tg_seen": TG_SEEN}
 
 
 def handle_set(d):
@@ -3011,6 +3392,30 @@ def handle_set(d):
             dur = L["best"] if L and L.get("best") else 60
         o = place(feed, sym, sig, dur, None, "manual", "")
         return {"ok": o["status"] != "rejected", "msg": o.get("msg") or "أُرسلت (%s)" % dur_ar(dur)}
+    if "tg" in d:
+        t = d["tg"] or {}
+        tok, chat = str(t.get("token") or TG_TOKEN).strip(), str(t.get("chat") or "").strip()
+        if not re.fullmatch(r"\d{5,}:[A-Za-z0-9_-]{20,}", tok):
+            return {"ok": False, "msg": "توكن البوت غلط (من @BotFather، شكله 123456:ABC...)"}
+        try:
+            with urllib.request.urlopen("https://api.telegram.org/bot%s/getMe" % tok, timeout=12) as r:
+                me = json.loads(r.read().decode()).get("result") or {}
+        except urllib.error.HTTPError:
+            return {"ok": False, "msg": "تيليجرام رفض التوكن"}
+        except Exception:
+            me = {}
+        globals()["TG_TOKEN"] = tok
+        if chat:
+            if not chat.lstrip("-").isdigit():
+                return {"ok": False, "msg": "Chat ID لازم أرقام"}
+            globals()["TG_CHAT"] = chat
+            TG_SEEN.clear()
+        save_settings()
+        if TG_CHAT:
+            notify("✅ <b>تم ربط تيليجرام</b> — /status للحالة")
+            return {"ok": True, "msg": "تم الربط ✓"}
+        return {"ok": True, "msg": "حفظت التوكن%s — الحين افتح البوت بتيليجرام واكتب /start، وبيطلع لك هنا تختاره" %
+                (" (@%s)" % me["username"] if me.get("username") else "")}
     if "learn_po" in d:
         if PRE["running"]:
             return {"ok": False, "msg": "التعلّم شغّال من قبل"}
@@ -3076,6 +3481,18 @@ class Handler(BaseHTTPRequestHandler):
             if s.headers.get("X-Token") != API_TOKEN:
                 return s._send(403, '{"err":"token"}')
             return s._send(200, json.dumps(api_state(), ensure_ascii=False, default=str))
+        if path == "/journal.csv":
+            q = urllib.parse.parse_qs(urllib.parse.urlsplit(s.path).query)
+            if (q.get("k") or [""])[0] != API_TOKEN:
+                return s._send(403, '{"err":"token"}')
+            s.send_response(200)
+            b = journal_csv().encode("utf-8")
+            s.send_header("Content-Type", "text/csv; charset=utf-8")
+            s.send_header("Content-Disposition", 'attachment; filename="zintchi_journal.csv"')
+            s.send_header("Content-Length", str(len(b)))
+            s.end_headers()
+            s.wfile.write(b)
+            return
         if path == "/logo.png" and os.path.exists("logo.png"):
             with open("logo.png", "rb") as f:
                 return s._send(200, f.read(), "image/png")
@@ -3155,12 +3572,16 @@ details{margin-top:6px;font-size:13px}summary{cursor:pointer;color:var(--acc)}de
 <div><span class="mut">الرصيد</span><b id="bal">—</b></div><div><span class="mut">صفقات اليوم</span><b id="tn">0</b></div>
 <div><span class="mut">نسبة الفوز</span><b id="tr">—</b></div><div><span class="mut">صافي اليوم</span><b id="tp">0</b></div></div></div>
 
-<div class="tabs"><button class="on" data-t="mk">📡 الأسواق</button><button data-t="tr">📒 صفقاتي</button><button data-t="bt">🤖 البوتات</button><button data-t="ln">🧠 التعلّم</button><button data-t="se">⚙️ الإعدادات</button></div>
+<div class="tabs"><button class="on" data-t="mk">📡 الأسواق</button><button data-t="tr">📒 صفقاتي</button><button data-t="bt">🤖 البوتات</button><button data-t="jr">📓 الدفتر</button><button data-t="ln">🧠 التعلّم</button><button data-t="se">⚙️ الإعدادات</button></div>
 
 <div id="t_mk"><div class="grid" id="mks"></div></div>
 <div id="t_tr" class="hide"><div class="card"><h2>صفقات اليوم</h2><table><thead><tr><th>الوقت</th><th>السوق</th><th>الاتجاه</th><th>المدة</th><th>النتيجة</th><th></th></tr></thead><tbody id="trs"></tbody></table></div></div>
 <div id="t_bt" class="hide"><div class="card"><h2>البوتات — كل بوت يتعلّم نسبة نجاحه لكل مدة <span class="mut">الوزن = قد إيش النظام يسمع له</span></h2><table><thead><tr><th>البوت</th><th>دقته (أوضح مدة)</th><th>الوزن</th><th>قراءات</th></tr></thead><tbody id="bts"></tbody></table></div>
 <div class="card"><h2>أقوى أنماط الشموع اللي تعلّمها</h2><table><thead><tr><th>النمط</th><th>الإطار</th><th>المدة</th><th>نجاحه</th><th>مرات</th></tr></thead><tbody id="pts"></tbody></table></div></div>
+<div id="t_jr" class="hide"><div class="card"><h2>📓 دفتر الصح والغلط <a id="jcsv" class="mut" href="#">⬇️ تحميل CSV</a></h2>
+<div class="mut">كل إشارة وكل صفقة تنحفظ بأسبابها، وبعد ما تخلص: صح ولا غلط، والدرس. والبوت يرجع لهالدفتر قبل كل قرار (المواقف المشابهة).</div>
+<div class="stats" id="jst" style="margin:10px 0"></div><div class="grid" id="jls"></div></div>
+<div class="card"><h2>آخر القرارات</h2><table><thead><tr><th>الوقت</th><th>السوق</th><th>القرار</th><th>النتيجة والدرس</th></tr></thead><tbody id="jrs"></tbody></table></div></div>
 <div id="t_ln" class="hide"><div class="card"><h2>التعلّم لكل مدة صفقة <span class="mut" id="lnS"></span></h2>
 <div class="mut">كل 5 ثواني يتوقع لكل سوق، وبعد ما تنتهي المدة يشوف هل صدق. المدة تصير «جاهزة» بعد ما يتأكد منها بعدد كافي من التقييمات. التلقائي يدخل بس بالمدد الجاهزة.</div>
 <table><thead><tr><th>المدة</th><th>الدقة</th><th>آخر 400</th><th>تقييمات</th><th>صفقات حقيقية</th><th>الحالة</th></tr></thead><tbody id="hzs"></tbody></table></div>
@@ -3171,16 +3592,18 @@ details{margin-top:6px;font-size:13px}summary{cursor:pointer;color:var(--acc)}de
 <table><thead><tr><th>المدة</th><th>فوري</th><th>ارتداد</th><th>شمعة</th><th>المستخدم</th></tr></thead><tbody id="tms"></tbody></table></div>
 <div class="card"><h2>تعلّم من التاريخ</h2><div class="mut">يحمّل أسعار آخر 60 أو 100 يوم ويعيشها لحظة بلحظة عشان البوتات تتعلّم. ياخذ وقت (يكمل بالخلفية).</div>
 <div class="row"><button id="l60">آخر 60 يوم</button><button id="l100">آخر 100 يوم</button><span id="preM" class="mut"></span></div></div></div>
-<div id="t_se" class="hide"><div class="card"><h2>الإعدادات</h2><div id="ses"></div><div class="row"><button class="main" id="seB">حفظ</button><button id="relink">ربط توكن جديد</button></div></div></div>
+<div id="t_se" class="hide"><div class="card"><h2>✈️ ربط تيليجرام <span class="mut" id="tgS"></span></h2>
+<div class="row"><input id="tgT" placeholder="توكن البوت من @BotFather" style="flex:1;min-width:220px;direction:ltr"><input id="tgC" placeholder="Chat ID (اختياري)" style="width:150px;direction:ltr"><button class="main" id="tgB">ربط</button></div>
+<div id="tgSeen" class="row"></div></div><div class="card"><h2>الإعدادات</h2><div id="ses"></div><div class="row"><button class="main" id="seB">حفظ</button><button id="relink">ربط توكن جديد</button></div></div></div>
 <div class="mut" style="text-align:center;margin-top:10px">ديمو فقط · التداول فيه مخاطرة، والنتائج السابقة ما تضمن اللي جاي.</div>
 </div><div class="toast" id="toast"></div>
 <script>
 const OPEN_D={};const TOKEN="__TOKEN__",$=i=>document.getElementById(i);let D=null,tab="mk",amtTouched=false,arm=null,armT=0;
-const LBL={AUTO:"التداول التلقائي",AMOUNT:"مبلغ الصفقة $",WATCH_N:"عدد الأسواق",MIN_PAYOUT:"أقل عائد (0.80 = 80%)",MIN_CONF:"أقل ثقة للدخول (0.57 = 57%)",MIN_EVAL:"تقييمات قبل اعتماد المدة",MAX_OPEN:"أقصى صفقات مفتوحة",MAX_PER_HOUR:"أقصى صفقات بالساعة",DAILY_STOP_LOSS:"حد الخسارة اليومي $",DAILY_TAKE_PROFIT:"هدف الربح اليومي $",LOSS_STREAK_PAUSE:"خسائر ورا بعض قبل الراحة",PAUSE_MIN:"دقايق الراحة",TG_SIGNALS:"رسائل تيليجرام",MIN_AGREE:"الحكم: أقل اتفاق بين المحللين (0.58 = 58%)",ENTRY_SMART:"توقيت الدخول الذكي",DEEP_HOURS:"ساعات شارت قديم يجيبها من بوكت",ARCHIVE_DAYS:"أيام حفظ الأرشيف"};
+const LBL={AUTO:"التداول التلقائي",AMOUNT:"مبلغ الصفقة $",WATCH_N:"عدد الأسواق",MIN_PAYOUT:"أقل عائد (0.80 = 80%)",MIN_CONF:"أقل ثقة للدخول (0.57 = 57%)",MIN_EVAL:"تقييمات قبل اعتماد المدة",MAX_OPEN:"أقصى صفقات مفتوحة",MAX_PER_HOUR:"أقصى صفقات بالساعة",DAILY_STOP_LOSS:"حد الخسارة اليومي $",DAILY_TAKE_PROFIT:"هدف الربح اليومي $",LOSS_STREAK_PAUSE:"خسائر ورا بعض قبل الراحة",PAUSE_MIN:"دقايق الراحة",TG_SIGNALS:"رسائل تيليجرام",MIN_EXP:"دفتر الخبرة: أقل نجاح بالمواقف المشابهة (0.45)",MIN_AGREE:"الحكم: أقل اتفاق بين المحللين (0.58 = 58%)",ENTRY_SMART:"توقيت الدخول الذكي",DEEP_HOURS:"ساعات شارت قديم يجيبها من بوكت",ARCHIVE_DAYS:"أيام حفظ الأرشيف"};
 function toast(t){const e=$("toast");e.textContent=t;e.style.display="block";clearTimeout(e._t);e._t=setTimeout(()=>e.style.display="none",3000)}
 async function post(b){const r=await fetch("/set",{method:"POST",headers:{"Content-Type":"application/json","X-Token":TOKEN},body:JSON.stringify(b)});return r.json()}
 const dur=s=>s<60?s+"ث":(s/60)+"د",esc=t=>String(t??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
-document.querySelectorAll(".tabs button").forEach(b=>b.onclick=()=>{tab=b.dataset.t;document.querySelectorAll(".tabs button").forEach(x=>x.classList.toggle("on",x==b));["mk","tr","bt","ln","se"].forEach(k=>$("t_"+k).classList.toggle("hide",k!=tab));if(tab=="se")drawSet()});
+document.querySelectorAll(".tabs button").forEach(b=>b.onclick=()=>{tab=b.dataset.t;document.querySelectorAll(".tabs button").forEach(x=>x.classList.toggle("on",x==b));["mk","tr","bt","jr","ln","se"].forEach(k=>$("t_"+k).classList.toggle("hide",k!=tab));if(tab=="se")drawSet()});
 function drawCandles(cv,cs){const r=devicePixelRatio||1,W=cv.clientWidth,H=cv.clientHeight;cv.width=W*r;cv.height=H*r;const g=cv.getContext("2d");g.scale(r,r);g.clearRect(0,0,W,H);if(!cs||cs.length<2)return;
  let hi=Math.max(...cs.map(c=>c[1])),lo=Math.min(...cs.map(c=>c[2]));if(hi==lo){hi+=1e-6;lo-=1e-6}const y=v=>4+(H-8)*(hi-v)/(hi-lo),w=W/cs.length;
  cs.forEach((c,i)=>{const up=c[3]>=c[0];g.strokeStyle=g.fillStyle=up?"#19c37d":"#ef4444";const x=i*w+w/2;g.beginPath();g.moveTo(x,y(c[1]));g.lineTo(x,y(c[2]));g.stroke();const t=y(Math.max(c[0],c[3])),b=y(Math.min(c[0],c[3]));g.fillRect(i*w+w*.18,t,w*.64,Math.max(1,b-t))})}
@@ -3210,6 +3633,8 @@ function render(){const d=D,f=d.feed||{};const st=$("st");
   return `<tr><td>${r.t}</td><td>${esc(r.asset)}</td><td class="${r.sig=="BUY"?"up":"dn"}">${r.sig=="BUY"?"▲ شراء":"▼ بيع"}</td><td>${dur(r.dur)}</td><td>${res}</td><td class="mut">${r.kind=="auto"?"🤖":"👆"}</td></tr>`}).join("")||'<tr><td colspan="6" class="mut">ما فيه صفقات اليوم</td></tr>';
  if(tab=="bt"){$("bts").innerHTML=d.brain.bots.map(b=>`<tr><td>${esc(b.name)}</td><td>${b.acc!=null?(b.acc>=50?'<span class="up">يصدق '+b.acc+"%</span>":'<span class="warn">عكسي: يغلط '+(100-b.acc).toFixed(1)+"% (النظام يعكس رأيه)</span>")+' <span class="mut">('+dur(b.best_h)+")</span>":'<span class="mut">يتعلّم…</span>'}</td><td style="width:30%"><div class="bar"><i style="width:${Math.min(100,b.weight*3)}%"></i></div></td><td class="mut">${b.n}</td></tr>`).join("");
   $("pts").innerHTML=d.brain.patterns.map(p=>`<tr><td>${esc(p.k)}</td><td>${dur(p.tf)}</td><td>${dur(p.h)}</td><td class="${p.acc>=55?"up":p.acc<=45?"dn":""}">${p.acc}%</td><td class="mut">${p.n}</td></tr>`).join("")||'<tr><td colspan="5" class="mut">لسا يجمع (يحتاج 40 مرة لكل نمط)</td></tr>'}
+ if(tab=="jr")drawJr();
+ if(tab=="se"){$("tgS").textContent=d.tg.on?"✅ مربوط":"غير مربوط";$("tgSeen").innerHTML=Object.entries(d.tg_seen||{}).map(([c,n])=>`<button onclick="$('tgC').value='${esc(c)}';$('tgB').click()">اختر: ${esc(n||c)} (${esc(c)})</button>`).join("")}
  if(tab=="ln"){$("lnS").textContent="مواقف تعلّمها: "+d.brain.samples.toLocaleString()+(d.brain.pre_samples?" · من التاريخ: "+d.brain.pre_samples.toLocaleString():"")+" · ذاكرة: "+d.brain.mem;
   $("hzs").innerHTML=d.brain.horizons.map(h=>`<tr><td><b>${dur(h.h)}</b></td><td>${h.acc!=null?h.acc+"%":"—"}${h.pre_acc!=null?'<div class="mut">تاريخ: '+h.pre_acc+"%</div>":""}</td><td>${h.recent!=null?h.recent+"%":"—"}</td><td>${h.n}</td><td>${h.trades[1]?h.trades[0]+"/"+h.trades[1]:"—"}</td><td>${h.blocked?'<span class="dn">موقوفة (خسرانة)</span>':h.ready?'<span class="up">✅ جاهزة</span>':'<span class="mut">⏳ باقي '+h.need+"</span>"}</td></tr>`).join("");
   $("preM").textContent=d.pre.running?("⏳ "+d.pre.pct+"% — "+d.pre.msg):d.pre.msg;$("l60").disabled=$("l100").disabled=$("lpo").disabled=d.pre.running;
@@ -3218,8 +3643,14 @@ function render(){const d=D,f=d.feed||{};const st=$("st");
   const bt=d.bt||{};$("btB").disabled=!!bt.running;$("btR").innerHTML=bt.running?"⏳ يختبر…":bt.verdict?`<b>${esc(bt.verdict)}</b><br>صفقات افتراضية على بيانات ما شافها: ${bt.trades} · فوز ${bt.rate??"—"}% (أسوأ تقدير ${bt.lo95??"—"}%) · نقطة التعادل ${bt.breakeven}% · الربح لكل 1$: ${bt.pnl} <span class="mut">(${esc(bt.at||"")})</span>`:"";
   const pc=v=>v&&v.n?`${v.rate}% <span class="mut">(${v.n})</span>`:'<span class="mut">—</span>';
   $("tms").innerHTML=(d.timer||[]).map(r=>`<tr><td><b>${dur(r.h)}</b></td><td>${pc(r.now)}</td><td>${pc(r.pullback)}</td><td>${pc(r.candle)}</td><td>${esc(r.best)}</td></tr>`).join("")}}
+function drawJr(){const j=D.journal;if(!j)return;const st=k=>{const x=j[k];return `<div><span class="mut">${x.name}</span><b>${x.rate!=null?x.rate+"%":"—"}</b><span class="mut">✅${x.w} · ❌${x.l}</span></div>`};
+ $("jst").innerHTML=st("signal")+st("trade");$("jcsv").href="/journal.csv?k="+TOKEN;
+ const lst=(t,a)=>`<div class="mk"><b>${t}</b><ul style="margin:6px 0;padding-inline-start:18px">${a.map(x=>"<li>"+esc(x.name)+` <span class="mut">(${x.n})</span></li>`).join("")||'<li class="mut">لسا</li>'}</ul></div>`;
+ $("jls").innerHTML=lst("🏅 المحللين اللي نجحوا أكثر",j.credit)+lst("⚠️ المحللين اللي خذلوه أكثر",j.blame)+lst("🕯 الأنماط اللي خذلته أكثر",j.badpat);
+ $("jrs").innerHTML=j.rows.map(r=>`<tr><td class="mut">${r.t}<br>${r.kind=="trade"?"🤖 صفقة":"🔔 إشارة"}</td><td>${esc(r.asset)}</td><td class="${r.dir=="BUY"?"up":"dn"}">${r.dir=="BUY"?"▲ شراء":"▼ بيع"} ${dur(r.h)}${r.conf?'<br><span class="mut">'+r.conf+"%</span>":""}</td><td>${r.result?esc(r.lesson):'<span class="mut">⏳ ينتظر النتيجة</span>'}${r.story.length||r.judge.length?`<details><summary>التفكير</summary><ul>${r.story.concat(r.judge).map(x=>"<li>"+esc(x)+"</li>").join("")}</ul></details>`:""}</td></tr>`).join("")||'<tr><td colspan="4" class="mut">الدفتر فاضي — يمتلي لحاله لما يطلع إشارات</td></tr>'}
 function drawSet(){if(!D)return;$("ses").innerHTML=Object.entries(D.settings).map(([k,v])=>`<div class="row"><span style="flex:1">${LBL[k]||k}</span>`+(typeof v=="boolean"?`<input type="checkbox" data-k="${k}" ${v?"checked":""}>`:`<input data-k="${k}" value="${v}" style="width:110px">`)+"</div>").join("")}
 $("seB").onclick=async()=>{const s={};document.querySelectorAll("#ses [data-k]").forEach(e=>s[e.dataset.k]=e.type=="checkbox"?e.checked:e.value);const r=await post({set:s});toast(r.ok?"تم الحفظ ✓":"❌ "+r.msg);tick()};
+$("tgB").onclick=async()=>{const r=await post({tg:{token:$("tgT").value.trim(),chat:$("tgC").value.trim()}});toast((r.ok?"✅ ":"❌ ")+r.msg);if(r.ok)$("tgT").value="";tick()};
 $("relink").onclick=()=>{$("link").classList.remove("hide");$("ssid").focus()};
 $("auto").onchange=async e=>{const r=await post({set:{AUTO:e.target.checked}});toast(r.ok?(e.target.checked?"🤖 التلقائي شغّال":"⏸ التلقائي واقف"):"❌ "+r.msg);tick()};
 $("amt").oninput=()=>amtTouched=true;$("amtB").onclick=async()=>{const r=await post({set:{AMOUNT:$("amt").value}});amtTouched=false;toast(r.ok?"تم ✓":"❌ "+r.msg);tick()};
@@ -3666,6 +4097,42 @@ def run_tests():
         tm2.update(lambda _s: tser, 5000.0 + i)
     check(sum(tm2.stats[m][15][1] for m in tm2.MODES) == 3 and not tm2.shadow, "يقيّم طرق الدخول الثلاث على الورق")
     check(tm2.stats["now"][15][0] == 0 and tm2.stats["pullback"][15][0] == 1, "الدخول بعد الارتداد كسب والفوري خسر بهالمثال")
+
+    # 12) المحللين الجدد + موثوقية حسب نوع السوق + دفتر الخبرة + دفتر الصح والغلط
+    an12 = analyze(ser2, ticks[-1][0] - 10)
+    check(an12 and all(b in an12["votes"] for b in ("diverge", "macd", "boll", "adx", "fib")) and
+          all(-1 <= an12["votes"][b] <= 1 and an12["notes"][b] for b in an12["votes"]), "المحللين الجدد (%d محلل)" % len(an12["votes"]))
+    up_ = [1.0 + 0.0001 * i for i in range(60)]
+    check(rsi_series(up_)[-1] > 90 and rsi_series(list(reversed(up_)))[-1] < 10, "RSI")
+    trend_cs = [[i * 60, 1 + i * 1e-4, 1 + i * 1e-4 + 6e-5, 1 + i * 1e-4 - 2e-5, 1 + i * 1e-4 + 5e-5] for i in range(60)]
+    ax, pdi_, mdi_ = adx_of(trend_cs)
+    check(ax > 25 and pdi_ > mdi_, "ADX يكشف الترند الصاعد")
+    check(br.bot_reg["trend"][60]["T"][1] + br.bot_reg["trend"][60]["R"][1] > 0, "دقة كل محلل حسب نوع السوق")
+    check(sum(len(q) for q in br.exp.values()) > 0, "دفتر الخبرة يحفظ القرارات ونتيجتها (%d)" % sum(len(q) for q in br.exp.values()))
+    bx = Brain()
+    fake = {"votes": {b: 0.5 for b in BOT_IDS}, "cscore": 0.3, "er": 0.5}
+    for i in range(60):
+        bx.exp_add(fake, "BUY", 60, False)          # نفس الموقف غلط دايمًا
+    xr_, xn_ = bx.exp_check(fake, "BUY", 60)
+    check(xr_ == 0.0 and xn_ == 20, "يلقى المواقف المشابهة")
+    check(not deliberate(bx, fake, "BUY", 60)["ok"] and "غلط" in deliberate(bx, fake, "BUY", 60)["why"], "الحكم يتجنب موقف غلط فيه قبل")
+    for b in BOT_IDS:
+        bx.bot[b][60] = [30.0, 100.0]                 # كل المحللين يغلطون 70%
+    bx.exp = {h: deque(maxlen=800) for h in HORIZONS}
+    jx = deliberate(bx, fake, "BUY", 60)
+    check(jx["p_ev"] is not None and jx["p_ev"] < 0.1, "احتمال الأدلة (بايز) يقلب المحللين الغلطانين")
+    bx2 = Brain()
+    bx2.load(json.loads(json.dumps(br.dump())))
+    check(sum(len(q) for q in bx2.exp.values()) == sum(len(q) for q in br.exp.values()) and
+          bx2.bot_reg["trend"][60] == br.bot_reg["trend"][60], "حفظ واسترجاع دفتر الخبرة ودقة الأنواع")
+    LJ = {"an": dict(an12, price=1.0), "judge": deliberate(br, an12, "BUY", 60)}
+    j1 = journal_add("signal", "EURUSD_otc", "EUR/USD", LJ, 60, "BUY", 0.6)
+    journal_add("trade", "EURUSD_otc", "EUR/USD", LJ, 60, "SELL", 0.6, "tradeX")
+    l1, l2 = journal_close(j1, "win", 1.0, 1.1), journal_close("tradeX", "loss", 1.0, 1.1)
+    js = journal_summary()
+    check(l1.startswith("✅") and l2.startswith("❌") and js["signal"]["w"] >= 1 and js["trade"]["l"] >= 1 and js["rows"], "دفتر الصح والغلط والدروس")
+    check("zintchi" not in journal_csv()[:5] and journal_csv().count("\n") >= 3, "تحميل الدفتر CSV")
+    JOPEN.clear()
 
     # 11) الأرشيف: حفظ ← تعلّم ← اختبار أمين ← استيراد CSV
     a_ticks = [(t0 + i, p) for i, (_t, p) in enumerate(ticks)]
