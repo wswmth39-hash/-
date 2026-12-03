@@ -38,12 +38,15 @@ import zlib
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import candle_ai  # noqa: E402  (محرك الشموع — بنفس المجلد)
+
 try:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 except Exception:
     pass
 
-VERSION = "2.0"
+VERSION = "3.0"
 
 # ============ الإعدادات (تتغير من الصفحة، وتنحفظ في settings.json) ============
 PORT = 8000
@@ -65,6 +68,10 @@ PAUSE_MIN = 10           # دقايق الراحة
 TG_TOKEN = os.environ.get("TG_TOKEN", "")
 TG_CHAT = os.environ.get("TG_CHAT", "")
 TG_SIGNALS = True        # يرسل لتيليجرام كل صفقة ونتيجتها
+MIN_AGREE = 0.58         # الحكم: أقل نسبة اتفاق (بين المحللين الموثوقين) عشان يدخل
+ENTRY_SMART = True       # توقيت الدخول الذكي: البوت يتعلم بنفسه أفضل لحظة دخول (فوري / ارتداد / بداية شمعة)
+DEEP_HOURS = 6           # كم ساعة تاريخ قديم يجيب من بوكت لكل سوق ويحفظه بالأرشيف (0 = لا)
+ARCHIVE_DAYS = 120       # كم يوم يحتفظ بأرشيف شموع بوكت
 
 SETTINGS = {   # الاسم: (النوع، أقل، أعلى، الوصف)
     "AUTO": (bool, None, None, "التداول التلقائي"),
@@ -80,6 +87,10 @@ SETTINGS = {   # الاسم: (النوع، أقل، أعلى، الوصف)
     "LOSS_STREAK_PAUSE": (int, 1, 20, "خسائر متتالية قبل الراحة"),
     "PAUSE_MIN": (int, 1, 240, "دقايق الراحة"),
     "TG_SIGNALS": (bool, None, None, "رسائل تيليجرام"),
+    "MIN_AGREE": (float, 0.5, 0.9, "أقل اتفاق بين المحللين"),
+    "ENTRY_SMART": (bool, None, None, "توقيت الدخول الذكي"),
+    "DEEP_HOURS": (int, 0, 48, "ساعات التاريخ العميق"),
+    "ARCHIVE_DAYS": (int, 0, 3650, "أيام الأرشيف"),
 }
 
 SIM = "--sim" in sys.argv
@@ -170,6 +181,7 @@ PO_RECONNECT = [False]
 PO_PREF = {}
 PO_LOGINS = deque(maxlen=20)
 PO_LOGIN_GAP = [4.0]
+KEEPALIVE = [20.0, 90.0]   # كل كم ثانية ping، وبعد كم ثانية سكوت نعتبر الاتصال ميت
 FEED_GEN = 0
 FEED_REF = [None]
 WAKE = threading.Event()
@@ -269,6 +281,7 @@ class WSClient:
         s.url, s.headers, s.on_text, s.on_binary, s.on_close, s.timeout = url, headers or {}, on_text, on_binary, on_close, timeout
         s.sock, s.buf, s.alive, s.err = None, b"", False, ""
         s.lk = threading.Lock()
+        s.last_rx = time.time()
 
     def connect(s):
         u = urllib.parse.urlsplit(s.url)
@@ -323,6 +336,7 @@ class WSClient:
                     ln = struct.unpack(">Q", s._recv(8))[0]
                 mk = s._recv(4) if masked else None
                 data = s._recv(ln) if ln else b""
+                s.last_rx = time.time()
                 if mk:
                     data = bytes(b ^ mk[i % 4] for i, b in enumerate(data))
                 if op == 9:
@@ -394,38 +408,62 @@ TFS = (5, 15, 30, 60, 300)   # أطر الشموع (ثواني)
 
 
 class Series:
-    """تيكات أصل واحد + شموعه بكل الأطر (تنبني لحظيًا من كل تيك)."""
+    """تيكات أصل واحد + شموعه بكل الأطر (تنبني لحظيًا من كل تيك).
+    التاريخ (من المنصة) ينحفظ منفصل عن الأسعار اللحظية: لأن المنصة أحيانًا ترسل التاريخ بتوقيت UTC
+    والأسعار اللحظية بتوقيت سيرفرها (فرق ساعات كاملة) — فنحاذيهم قبل ما نبني الشموع."""
 
     def __init__(s):
         s.tt, s.pp = deque(maxlen=6000), deque(maxlen=6000)
         s.c = {tf: deque(maxlen=400) for tf in TFS}
-        s.lk = threading.Lock()
+        s.lk = threading.RLock()
+        s.hist, s.lv, s.shift = [], deque(maxlen=6000), 0.0
 
-    def add(s, t, p):
+    def _push(s, t, p):
+        if s.tt and t < s.tt[-1]:
+            return False
+        s.tt.append(t)
+        s.pp.append(p)
+        for tf, cs in s.c.items():
+            k = int(t) // tf * tf
+            if cs and cs[-1][0] == k:
+                c = cs[-1]
+                c[2], c[3], c[4] = max(c[2], p), min(c[3], p), p
+            elif not cs or k > cs[-1][0]:
+                cs.append([k, p, p, p, p])
+        return True
+
+    def add(s, t, p, live=True):
         with s.lk:
-            if s.tt and t < s.tt[-1]:
-                return False
-            s.tt.append(t)
-            s.pp.append(p)
-            for tf, cs in s.c.items():
-                k = int(t) // tf * tf
-                if cs and cs[-1][0] == k:
-                    c = cs[-1]
-                    c[2], c[3], c[4] = max(c[2], p), min(c[3], p), p
-                elif not cs or k > cs[-1][0]:
-                    cs.append([k, p, p, p, p])
-            return True
+            ok = s._push(t, p)
+            if ok and live:
+                s.lv.append((t, p))
+                if len(s.lv) == 1 and s.hist and s._offset():
+                    s._rebuild()
+            return ok
+
+    def _offset(s):
+        """فرق التوقيت بين التاريخ واللحظي لو كان مضاعفات نص ساعة (فرق منطقة زمنية)، وإلا صفر."""
+        if not s.lv or not s.hist:
+            return 0.0
+        gap = s.lv[0][0] - s.hist[-1][0]
+        if abs(gap) < 1500:
+            return 0.0
+        k = round(gap / 1800.0)
+        return k * 1800.0 if k and abs(gap - k * 1800.0) < 300 else 0.0
+
+    def _rebuild(s):
+        s.shift = s._offset()
+        allt = sorted(set([(t + s.shift, p) for t, p in s.hist] + list(s.lv)))
+        s.tt, s.pp = deque(maxlen=6000), deque(maxlen=6000)
+        s.c = {tf: deque(maxlen=400) for tf in TFS}
+        for t, p in allt[-6000:]:
+            s._push(t, p)
 
     def merge(s, ticks):
-        """يدمج تاريخ قديم (يوصل بعد الأسعار اللحظية أحيانًا)."""
+        """يدمج تاريخ من المنصة (يوصل قبل أو بعد الأسعار اللحظية)."""
         with s.lk:
-            old = list(zip(s.tt, s.pp))
-        allt = sorted(set([(float(t), float(p)) for t, p in ticks] + old))
-        fresh = Series()
-        for t, p in allt[-6000:]:
-            fresh.add(t, p)
-        with s.lk:
-            s.tt, s.pp, s.c = fresh.tt, fresh.pp, fresh.c
+            s.hist = sorted(set(s.hist + [(float(t), float(p)) for t, p in ticks]))[-6000:]
+            s._rebuild()
 
     def last(s):
         return (s.tt[-1], s.pp[-1]) if s.tt else (None, None)
@@ -523,6 +561,7 @@ class POFeed(BaseFeed):
         s.urls = [u for u in (urls or PO_URLS) if po_url_ok(u)]
         s.ws, s.url, s.pending_bin, s.rej_txt, s.t_auth = None, None, None, "", time.time()
         s.by_action, s.samples, s.probe_done, s.subs, s.hist_req = {}, {}, False, [], {}
+        s.deep = {}
         if connect:
             s.connect(wait)
 
@@ -583,8 +622,14 @@ class POFeed(BaseFeed):
         return s.ws is not None and s.ws.alive
 
     def _keepalive(s, gen):
+        """ping كل 20 ثانية. ولو السيرفر سكت 90 ثانية (اتصال ميت بدون ما ينقفل) نقفله عشان يعيد الاتصال."""
         while s.gen == gen and FEED_GEN == gen and s.alive():
-            time.sleep(20)
+            time.sleep(KEEPALIVE[0])
+            ws = s.ws
+            if ws is not None and time.time() - ws.last_rx > KEEPALIVE[1]:
+                s.err = "السيرفر سكت أكثر من 90 ثانية — يعيد الاتصال"
+                ws.close()
+                break
             try:
                 s._raw('42["ps"]')
             except Exception:
@@ -619,6 +664,12 @@ class POFeed(BaseFeed):
             s._raw("42" + json.dumps(["auth", s.auth], separators=(",", ":")))
             return
         if t.startswith("41") or "NotAuthorized" in t[:120]:
+            if s.authed:                         # انقطاع بعد الدخول (مو رفض توكن)
+                s.authed = False
+                s.err = "المنصة قطعت الجلسة — يعيد الاتصال"
+                if s.ws is not None:
+                    s.ws.close()
+                return
             s.unauth = True
             s.rej_txt = redact(t[:120])
             s.err = "المنصة رفضت التوكن — سجّل دخول بالموقع وانسخ واحد جديد"
@@ -679,6 +730,12 @@ class POFeed(BaseFeed):
                 s._order_fail(data)
             elif name == "successcloseOrder":
                 s._order_close(data)
+            elif name == "updateClosedDeals":      # قائمة الصفقات المقفلة (مصدر ثاني للنتيجة)
+                s._order_close({"deals": data if isinstance(data, list) else []})
+            elif name == "updateOpenedDeals":      # تأكيد إن الصفقة انفتحت (لو ضاع successopenOrder)
+                for deal in data if isinstance(data, list) else []:
+                    if isinstance(deal, dict):
+                        s._order_ok(deal, strict=True)
         except Exception as e:
             s.err = "%s: %s" % (name, e)
 
@@ -732,20 +789,44 @@ class POFeed(BaseFeed):
         sym = d.get("asset") or (s.watch[0] if s.watch else None)
         if not sym:
             return
-        ticks = []
-        for r in d.get("history") or []:
-            if isinstance(r, list) and len(r) >= 2 and _num(r[0]) is not None and _num(r[1]) is not None:
-                ticks.append((_num(r[0]), _num(r[1])))
-            elif isinstance(r, dict) and _num(r.get("time")) is not None and _num(r.get("price", r.get("close"))) is not None:
-                ticks.append((_num(r.get("time")), _num(r.get("price", r.get("close")))))
-        for c in d.get("candles") or d.get("data") or []:   # شموع: [وقت، فتح، إغلاق، أعلى، أدنى]
-            if isinstance(c, list) and len(c) >= 5 and all(_num(v) is not None for v in c[:5]):
-                t0, per = _num(c[0]), int(_num(d.get("period"), 5) or 5)
-                ticks += [(t0, _num(c[1])), (t0 + per * 0.33, _num(c[3])), (t0 + per * 0.66, _num(c[4])), (t0 + per * 0.99, _num(c[2]))]
-        ticks = [(t / 1000.0 if t > 1e11 else t, p) for t, p in ticks]
+        ticks = parse_history(d)
+        deep = s.deep.get(sym)
+        if deep is not None and not deep["ev"].is_set():     # رد على طلب تاريخ عميق ← للأرشيف
+            deep["ticks"] = ticks
+            deep["ev"].set()
+            return
         if ticks:
             s.ser(sym).merge(ticks)
             HIST_ARRIVED.append(sym)
+
+    def fetch_deep(s, sym, hours=6.0, stop=None):
+        """يجيب تاريخ أقدم صفحة صفحة (مثل مكتبة BinaryOptionsTools) ويحفظه بالأرشيف. يرجع عدد التيكات."""
+        t_end = int(srv())
+        target = t_end - int(hours * 3600)
+        got, pages = 0, 0
+        while t_end > target and pages < 400 and s.alive() and not (stop and stop()):
+            pages += 1
+            ev = threading.Event()
+            s.deep[sym] = {"ev": ev, "ticks": []}
+            try:
+                s.send("loadHistoryPeriod", {"asset": sym, "index": int(time.time() * 100) % 10 ** 9, "time": t_end,
+                                             "offset": 1000, "period": 5})
+            except Exception:
+                break
+            if not ev.wait(10):
+                break
+            ticks = [tp for tp in s.deep[sym]["ticks"] if tp[0] < t_end + 5]
+            if not ticks:
+                break
+            archive_ticks(sym, ticks, "po")
+            got += len(ticks)
+            first = min(t for t, _ in ticks)
+            if first >= t_end:
+                break
+            t_end = int(first)
+            time.sleep(0.3)
+        s.deep.pop(sym, None)
+        return got
 
     # ---------- الأسواق المراقبة ----------
     def refresh_watch(s, force=False):
@@ -796,7 +877,8 @@ class POFeed(BaseFeed):
                 o.update(status="rejected", msg="تعذّر الإرسال: %s" % e)
         return o
 
-    def _find(s, d):
+    def _find(s, d, strict=False):
+        """يلقى طلبنا من رد المنصة. strict = بالأرقام بس (قوائم الصفقات فيها صفقات ثانية مو حقتنا)."""
         with s.lk:
             rid, pid = d.get("requestId"), d.get("id")
             for o in s.orders:
@@ -805,15 +887,17 @@ class POFeed(BaseFeed):
             for o in s.orders:
                 if pid is not None and o.get("pid") is not None and str(o["pid"]) == str(pid):
                     return o
+            if strict:
+                return None
             return next((o for o in s.orders if o["status"] == "sent" and time.time() - o.get("sent_at", 0) < 10), None)
 
-    def _order_ok(s, d):
+    def _order_ok(s, d, strict=False):
         if not isinstance(d, dict):
             return
         if d.get("isDemo") in (0, False, "0"):
             s.real_seen = True
             s.err = "⛔ المنصة فتحت صفقة على الحقيقي! أوقفت الشراء"
-        o = s._find(d)
+        o = s._find(d, strict)
         if o is None or o["status"] != "sent":
             return
         o.update(status="accepted", pid=d.get("id"), open_price=_num(d.get("openPrice")))
@@ -835,7 +919,7 @@ class POFeed(BaseFeed):
             return
         for deal in d.get("deals") or [d]:
             if isinstance(deal, dict) and (deal.get("requestId") is not None or deal.get("id") is not None):
-                o = s._find(deal)
+                o = s._find(deal, strict=True)
                 if o is not None:
                     o.update(profit=_num(deal.get("profit")), close_price=_num(deal.get("closePrice")), closed=True)
 
@@ -859,6 +943,31 @@ class POFeed(BaseFeed):
         d = BaseFeed.info(s)
         d["server"] = urllib.parse.urlsplit(s.url).hostname if s.url else None
         return d
+
+
+def parse_history(d):
+    """كل صيغ التاريخ اللي ترسلها بوكت ← [(وقت، سعر)]:
+    history: [[وقت، سعر]] أو [[وقت، سعر، null]] · candles/data: [[وقت، فتح، إغلاق، أعلى، أدنى]] أو قواميس {time, open, close, high, low}."""
+    ticks = []
+    for r in d.get("history") or []:
+        if isinstance(r, list) and len(r) >= 2 and _num(r[0]) is not None and _num(r[1]) is not None:
+            ticks.append((_num(r[0]), _num(r[1])))
+        elif isinstance(r, dict) and _num(r.get("time")) is not None and _num(r.get("price", r.get("close"))) is not None:
+            ticks.append((_num(r.get("time")), _num(r.get("price", r.get("close")))))
+    per = int(_num(d.get("period"), 5) or 5)
+    for c in (d.get("candles") or []) + (d.get("data") if isinstance(d.get("data"), list) else []):
+        o = h = l = cl = t0 = None
+        if isinstance(c, list) and len(c) >= 5 and all(_num(v) is not None for v in c[:5]):
+            t0, o, cl, h, l = (_num(v) for v in c[:5])
+        elif isinstance(c, dict) and _num(c.get("time")) is not None:
+            t0 = _num(c.get("time"))
+            cl = _num(c.get("close", c.get("price")))
+            o, h, l = _num(c.get("open"), cl), _num(c.get("high"), cl), _num(c.get("low"), cl)
+        if t0 is None or cl is None:
+            continue
+        mid1, mid2 = (h, l) if cl < o else (l, h)          # ترتيب منطقي للحركة داخل الشمعة
+        ticks += [(t0, o), (t0 + per * 0.33, mid1), (t0 + per * 0.66, mid2), (t0 + per * 0.99, cl)]
+    return sorted((t / 1000.0 if t > 1e11 else t, p) for t, p in ticks)
 
 
 HIST_ARRIVED = deque(maxlen=50)   # أسواق وصل تاريخها (يتعلم منه فورًا)
@@ -998,88 +1107,23 @@ def swings(cs, k=2):
 
 
 # ============ محرك الشموع اليابانية (مخصص لبوكت أوبشن) ============
-# في بوكت (خصوصًا OTC) الشموع القصيرة 15ث/30ث/1د هي اللي يتداول عليها الناس، والحركة تتكرر بأنماط.
-# كل نمط هنا له اتجاه و"قوة أولية"، وبعدين البوت يتعلم نسبة نجاح كل نمط الحقيقية لكل إطار ولكل مدة.
-PATTERN_AR = {
-    "hammer": "مطرقة", "hanging": "الرجل المشنوق", "shooting": "النجمة الساقطة", "inv_hammer": "المطرقة المقلوبة",
-    "bull_engulf": "ابتلاع شرائي", "bear_engulf": "ابتلاع بيعي", "piercing": "الاختراق", "dark_cloud": "الغيمة السوداء",
-    "bull_harami": "هارامي شرائي", "bear_harami": "هارامي بيعي", "morning_star": "نجمة الصباح", "evening_star": "نجمة المساء",
-    "soldiers": "الجنود الثلاثة", "crows": "الغربان الثلاثة", "tweezer_bot": "قاع الملقط", "tweezer_top": "قمة الملقط",
-    "dragonfly": "دوجي اليعسوب", "gravestone": "دوجي شاهد القبر", "doji_low": "دوجي بالقاع", "doji_high": "دوجي بالقمة",
-    "bull_marubozu": "ماروبوزو شرائي", "bear_marubozu": "ماروبوزو بيعي", "inside_up": "كسر الشمعة الداخلية لفوق",
-    "inside_dn": "كسر الشمعة الداخلية لتحت", "rej_low": "رفض القاع", "rej_high": "رفض القمة",
-}
+# المحرك الكامل في candle_ai.py: سياق ← تشريح ← 46 نمط ← جودة النمط حسب مكانه ← تأكيد ← ضغط ← توافق الأطر ← استنتاج.
+# البوت بعدين يتعلم نسبة نجاح كل نمط الحقيقية لكل إطار ولكل مدة.
+PATTERN_AR = candle_ai.PATTERN_AR
+pat_name = candle_ai.pat_name
 
 
 def _cparts(c):
-    o, h, l, cl = c[1], c[2], c[3], c[4]
-    body = cl - o
-    return body, h - l, h - max(o, cl), min(o, cl) - l
+    return candle_ai.parts(c)
 
 
 def candle_patterns(cs):
-    """cs = شموع مقفلة [وقت، فتح، أعلى، أدنى، إغلاق]. يرجّع [(النمط، الاتجاه ±1، القوة 0..1)] للشمعة الأخيرة."""
+    """cs = شموع مقفلة [وقت، فتح، أعلى، أدنى، إغلاق]. يرجّع [(النمط، الاتجاه ±1، القوة 0..1)] للشمعة الأخيرة،
+    والقوة معدّلة حسب جودة مكان النمط (بعد حركة معاكسة؟ عند مستوى؟ مع الترند؟)."""
     if len(cs) < 8:
         return []
-    a = atr_of(cs[:-1] if len(cs) > 15 else cs, 14)
-    c1, c2, c3 = cs[-1], cs[-2], cs[-3]
-    b1, r1, u1, w1 = _cparts(c1)
-    b2, r2, u2, w2 = _cparts(c2)
-    b3, r3, _, _ = _cparts(c3)
-    if r1 <= 0:
-        return []
-    prior = (c2[4] - cs[-7][4]) / a                      # الحركة قبل النمط
-    hi = max(c[2] for c in cs[-20:])
-    lo = min(c[3] for c in cs[-20:])
-    loc = (c1[4] - lo) / (hi - lo) if hi > lo else 0.5   # مكان السعر بالمدى (0 قاع، 1 قمة)
-    down_ctx = prior < -0.6 or loc < 0.3
-    up_ctx = prior > 0.6 or loc > 0.7
-    out = []
-    ab1 = abs(b1)
-    if r1 >= 0.6 * a:
-        if w1 >= 2 * ab1 and u1 <= 0.3 * r1:
-            out.append(("hammer", 1, 0.8) if down_ctx else ("hanging", -1, 0.4) if up_ctx else ("rej_low", 1, 0.4))
-        if u1 >= 2 * ab1 and w1 <= 0.3 * r1:
-            out.append(("shooting", -1, 0.8) if up_ctx else ("inv_hammer", 1, 0.4) if down_ctx else ("rej_high", -1, 0.4))
-    if b2 < 0 < b1 and c1[1] <= c2[4] + 0.05 * a and c1[4] >= c2[1] and ab1 > abs(b2):
-        out.append(("bull_engulf", 1, 0.9 if down_ctx else 0.6))
-    if b2 > 0 > b1 and c1[1] >= c2[4] - 0.05 * a and c1[4] <= c2[1] and ab1 > abs(b2):
-        out.append(("bear_engulf", -1, 0.9 if up_ctx else 0.6))
-    if b2 < -0.6 * a and b1 > 0 and c1[1] <= c2[4] + 0.05 * a and c2[4] + abs(b2) / 2 < c1[4] < c2[1]:
-        out.append(("piercing", 1, 0.7))
-    if b2 > 0.6 * a and b1 < 0 and c1[1] >= c2[4] - 0.05 * a and c2[1] < c1[4] < c2[4] - abs(b2) / 2:
-        out.append(("dark_cloud", -1, 0.7))
-    if abs(b2) > 0.8 * a and ab1 < 0.5 * abs(b2) and min(c2[1], c2[4]) <= min(c1[1], c1[4]) and max(c1[1], c1[4]) <= max(c2[1], c2[4]):
-        out.append(("bull_harami", 1, 0.5) if b2 < 0 else ("bear_harami", -1, 0.5))
-    if b3 < -0.6 * a and abs(b2) < 0.3 * a and b1 > 0.5 * a and c1[4] > c3[4] + abs(b3) / 2:
-        out.append(("morning_star", 1, 0.9))
-    if b3 > 0.6 * a and abs(b2) < 0.3 * a and b1 < -0.5 * a and c1[4] < c3[4] - abs(b3) / 2:
-        out.append(("evening_star", -1, 0.9))
-    if all(_cparts(c)[0] > 0.4 * a for c in (c1, c2, c3)) and c1[4] > c2[4] > c3[4] and u1 < 0.3 * r1:
-        out.append(("soldiers", 1, 0.7))
-    if all(_cparts(c)[0] < -0.4 * a for c in (c1, c2, c3)) and c1[4] < c2[4] < c3[4] and w1 < 0.3 * r1:
-        out.append(("crows", -1, 0.7))
-    if abs(c1[3] - c2[3]) <= 0.1 * a and b2 < 0 < b1 and loc < 0.35:
-        out.append(("tweezer_bot", 1, 0.7))
-    if abs(c1[2] - c2[2]) <= 0.1 * a and b2 > 0 > b1 and loc > 0.65:
-        out.append(("tweezer_top", -1, 0.7))
-    if ab1 <= 0.1 * r1 and r1 > 0.3 * a:
-        if w1 > 0.65 * r1:
-            out.append(("dragonfly", 1, 0.6))
-        elif u1 > 0.65 * r1:
-            out.append(("gravestone", -1, 0.6))
-        elif loc < 0.25:
-            out.append(("doji_low", 1, 0.4))
-        elif loc > 0.75:
-            out.append(("doji_high", -1, 0.4))
-    if ab1 >= 0.9 * r1 and ab1 > 1.0 * a:
-        out.append(("bull_marubozu", 1, 0.6) if b1 > 0 else ("bear_marubozu", -1, 0.6))
-    if c2[2] <= c3[2] and c2[3] >= c3[3]:
-        if c1[4] > c2[2]:
-            out.append(("inside_up", 1, 0.6))
-        elif c1[4] < c2[3]:
-            out.append(("inside_dn", -1, 0.6))
-    return out
+    ctx = candle_ai.context(cs)
+    return [(k, d, round(min(1.0, w * (0.5 + candle_ai.grade(k, d, ctx))), 3)) for k, d, w in candle_ai.detect(cs, ctx)]
 
 
 def color_streak(cs):
@@ -1121,7 +1165,7 @@ BOTS = [
     ("candles", "🕯 الشموع اليابانية"), ("trend", "📈 الترند"), ("revert", "↩️ الارتداد"), ("momentum", "⚡ الزخم"),
     ("levels", "🧱 الدعم والمقاومة"), ("structure", "🏗 هيكل السوق"), ("squeeze", "🎯 الانضغاط والانفجار"),
     ("ticks", "🔬 تدفق التيكات"), ("streak", "🔁 سلاسل الشموع"), ("heikin", "🟩 هيكن آشي"),
-    ("osc", "🌀 المذبذبات"), ("memory", "🧠 ذاكرة الأنماط"),
+    ("osc", "🌀 المذبذبات"), ("pressure", "🕯 ضغط الشموع"), ("mtf", "🧭 توافق الأطر"), ("memory", "🧠 ذاكرة الأنماط"),
 ]
 BOT_AR = dict(BOTS)
 BOT_IDS = [b for b, _ in BOTS]
@@ -1148,17 +1192,44 @@ class Ctx:
         return (s.p - p0) / (s.vol5 * math.sqrt(max(sec, 5) / 5.0))
 
 
+def cread(c):
+    """قراءة الشموع الشاملة (candle_ai) — تتحسب مرة وحدة لكل سوق بكل لحظة."""
+    if getattr(c, "_cread", None) is None:
+        c._cread = candle_ai.read_all(c.cs, c.live, c.now)
+    return c._cread
+
+
 def bot_candles(c):
-    f, notes, vote, c.patterns = {}, [], 0.0, []
+    """محلل الشموع: الأنماط بجودتها وتأكيدها على كل الأطر، وتشريح آخر شمعة."""
+    r = cread(c)
+    f, notes, c.patterns = {}, [], []
     for tf in (15, 30, 60, 300):
-        pats = candle_patterns(c.cs[tf][-30:]) if len(c.cs[tf]) >= 8 else []
-        sc = sum(d * w for _, d, w in pats)
-        f["c%d" % tf] = clamp(sc / 1.5)
-        vote += sc * {15: 0.6, 30: 0.8, 60: 1.0, 300: 0.7}[tf]
-        for k, d, w in pats:
-            notes.append("%s %s" % (PATTERN_AR[k], dur_short(tf)))
-            c.patterns.append((k, tf, d))
-    return f, clamp(vote / 2.0), "، ".join(notes[:3]) or "ما فيه نمط واضح"
+        rd = r["reads"].get(tf)
+        f["c%d" % tf] = clamp(sum(d * w for _, d, w, _q in rd["patterns"]) / 1.5) if rd else 0.0
+    f.update(r["feats"])
+    best = sorted(r["patterns"], key=lambda z: -z[3])
+    for k, tf, d, w in best:
+        c.patterns.append((k, tf, d))
+        if len(notes) < 3:
+            notes.append("%s %s" % (pat_name(k), dur_short(tf)))
+    pv = sum(d * w * candle_ai.TF_W[tf] for k, tf, d, w in r["patterns"])
+    return f, clamp(pv / 2.0), "، ".join(notes) or "ما فيه نمط واضح"
+
+
+def bot_pressure(c):
+    """محلل ضغط الشموع: مين مسيطر — من أماكن الإغلاق والذيول، ومن الشمعة اللي تتكوّن الحين."""
+    r = cread(c)
+    pr = [r["reads"][tf]["pressure"] for tf in (15, 30, 60) if tf in r["reads"]]
+    v = clamp(mean(pr) * 1.3 + r.get("live", 0.0) * 0.4) if pr else 0.0
+    return {}, v, "المشترين مسيطرين على الشموع" if v > 0.25 else "البايعين مسيطرين على الشموع" if v < -0.25 else "الشموع متوازنة"
+
+
+def bot_mtf(c):
+    """محلل توافق الأطر: يعطي رأي قوي بس لما 15ث و30ث و1د و5د متفقين."""
+    r = cread(c)
+    sc, cf = r["score"], r["confluence"]
+    v = clamp(sc * max(0.0, cf) * 1.6)
+    return {}, v, r["verdict"]
 
 
 def bot_trend(c):
@@ -1296,7 +1367,7 @@ def shape_vec(c):
 
 BOT_FN = {"candles": bot_candles, "trend": bot_trend, "revert": bot_revert, "momentum": bot_momentum,
           "levels": bot_levels, "structure": bot_structure, "squeeze": bot_squeeze, "ticks": bot_ticks,
-          "streak": bot_streak, "heikin": bot_heikin, "osc": bot_osc}
+          "streak": bot_streak, "heikin": bot_heikin, "osc": bot_osc, "pressure": bot_pressure, "mtf": bot_mtf}
 
 
 def efficiency(x):
@@ -1322,8 +1393,9 @@ def analyze(ser, now):
     feats["mom_trend"] = feats["m30"] * er              # والزخم بالسوق الماشي
     ph = (now % 60) / 60.0 * 2 * math.pi
     feats["ph_s"], feats["ph_c"] = math.sin(ph), math.cos(ph)
+    r = cread(c)
     return {"feats": feats, "votes": votes, "notes": notes, "patterns": c.patterns, "shape": shape_vec(c),
-            "price": c.p, "t": now, "er": er}
+            "price": c.p, "t": now, "er": er, "vol5": c.vol5, "story": r["story"], "cverdict": r["verdict"], "cscore": r["score"]}
 
 
 # ============ نظام الاستنتاج والتعليم ============
@@ -1553,7 +1625,7 @@ class Brain:
             for key, (w, n) in s.pat.items():
                 if n >= 40:
                     k, tf, h = key.split("|")
-                    pats.append({"k": PATTERN_AR.get(k, k), "tf": int(tf), "h": int(h), "acc": round(100.0 * w / n, 1), "n": int(n)})
+                    pats.append({"k": pat_name(k), "tf": int(tf), "h": int(h), "acc": round(100.0 * w / n, 1), "n": int(n)})
             pats.sort(key=lambda z: -z["acc"])
             return {"horizons": hz, "bots": bots, "patterns": pats[:12], "mem": len(s.mem), "samples": s.samples,
                     "pre_samples": s.pre_samples}
@@ -1591,6 +1663,146 @@ class Brain:
             s.samples, s.pre_samples = int(d.get("samples", 0)), int(d.get("pre_samples", 0))
 
 
+def deliberate(brain, an, d, h):
+    """الحكم (المحلل الأخير): يجمع آراء المحللين بوزن «صدق كل واحد» اللي تعلّمه لهالمدة بالذات،
+    واللي طلع عكسي يقلب رأيه. يطلع نسبة الاتفاق، ومين مع ومين ضد، ونوع السوق — ويقرر: ندخل ولا ننتظر."""
+    sgn = 1 if d == "BUY" else -1
+    sup = opp = 0.0
+    pro, con = [], []
+    with brain.lk:
+        for b, v in an["votes"].items():
+            e = brain.bot_edge(b, h)
+            if abs(v) < 0.2 or abs(e) < 0.01:
+                continue
+            eff = v if e >= 0 else -v
+            w = abs(e) * abs(v)
+            if eff * sgn > 0:
+                sup += w
+                pro.append((w, b))
+            else:
+                opp += w
+                con.append((w, b))
+    tot = sup + opp
+    agree = sup / tot if tot > 1e-9 else None
+    cs = an.get("cscore", 0.0) * sgn
+    er = an.get("er", 0.5)
+    regime = "ترند ماشي" if er > 0.45 else "سوق متذبذب" if er < 0.2 else "حركة عادية"
+    ok, why = True, ""
+    if agree is not None and agree < MIN_AGREE:
+        ok, why = False, "المحللين الموثوقين مختلفين (اتفاق %d%%)" % round(100 * agree)
+    elif cs < -0.6:
+        ok, why = False, "الشموع تعاكس الاتجاه بقوة"
+    pro.sort(reverse=True)
+    con.sort(reverse=True)
+    txt = ["نوع السوق: %s." % regime]
+    if agree is not None:
+        txt.append("اتفاق المحللين الموثوقين: %d%%." % round(100 * agree))
+    if pro:
+        txt.append("مع %s: %s." % ("الشراء" if sgn > 0 else "البيع", "، ".join(BOT_AR[b].split(" ", 1)[1] for _, b in pro[:3])))
+    if con:
+        txt.append("ضد: %s." % "، ".join(BOT_AR[b].split(" ", 1)[1] for _, b in con[:2]))
+    txt.append(("✅ القرار: ندخل." if ok else "⏸ القرار: ننتظر — " + why))
+    return {"ok": ok, "agree": agree, "why": why, "regime": regime, "text": txt}
+
+
+class EntryTimer:
+    """توقيت الدخول: لكل إشارة مؤكدة يجرّب «على الورق» 3 طرق دخول ويشوف أيها يربح أكثر لكل مدة:
+    • فوري: يدخل الحين.
+    • ارتداد: ينتظر لين 12 ثانية إن السعر يرجع شوي عكس الإشارة (سعر دخول أحسن)، وإلا يدخل.
+    • شمعة: يدخل مع بداية شمعة 15ث الجاية.
+    وبعد 40 تجربة لكل طريقة، التداول التلقائي يستخدم الأفضل (لو فرقها واضح) — يعني هو يحدد الوقت المناسب بنفسه."""
+    MODES = ("now", "pullback", "candle")
+    MODE_AR = {"now": "فوري", "pullback": "انتظار ارتداد", "candle": "بداية شمعة جديدة"}
+    WAIT = 12.0
+
+    def __init__(s):
+        s.stats = {m: {h: [0, 0] for h in HORIZONS} for m in s.MODES}
+        s.shadow = {}
+        s.lk = threading.RLock()
+
+    @staticmethod
+    def trigger(mode, d, p0, vol, t0, now, p):
+        """هل جات لحظة الدخول لهذي الطريقة؟"""
+        if mode == "now":
+            return True
+        if mode == "pullback":
+            back = (p <= p0 - 0.35 * vol) if d == "BUY" else (p >= p0 + 0.35 * vol)
+            return back or now - t0 >= s_wait()
+        if mode == "candle":
+            return int(now) // 15 > int(t0) // 15 or now - t0 >= 15
+        return True
+
+    def observe(s, sym, d, h, p0, vol, now):
+        with s.lk:
+            if sym in s.shadow:
+                return
+            s.shadow[sym] = {"d": d, "h": h, "p0": p0, "vol": vol or 1e-9, "t0": now, "ent": {}}
+
+    def update(s, ser_of, now):
+        with s.lk:
+            for sym, sh in list(s.shadow.items()):
+                ser = ser_of(sym)
+                t, p = ser.last()
+                if p is None:
+                    continue
+                for m in s.MODES:
+                    if m not in sh["ent"] and s.trigger(m, sh["d"], sh["p0"], sh["vol"], sh["t0"], now, p):
+                        sh["ent"][m] = (now, p)
+                if len(sh["ent"]) < len(s.MODES) or t < max(e[0] for e in sh["ent"].values()) + sh["h"]:
+                    if now - sh["t0"] > sh["h"] + 120:
+                        s.shadow.pop(sym, None)
+                    continue
+                for m, (te, pe) in sh["ent"].items():
+                    p1 = ser.price_at(te + sh["h"])
+                    if p1 is None or p1 == pe:
+                        continue
+                    st = s.stats[m].setdefault(sh["h"], [0, 0])
+                    st[0] += (p1 > pe) == (sh["d"] == "BUY")
+                    st[1] += 1
+                s.shadow.pop(sym, None)
+
+    def best_mode(s, h):
+        with s.lk:
+            base = s.stats["now"].get(h, [0, 0])
+            if base[1] < 40:
+                return "now"
+            r0 = base[0] / float(base[1])
+            best, br = "now", r0
+            for m in ("pullback", "candle"):
+                w, n = s.stats[m].get(h, [0, 0])
+                if n >= 40 and w / float(n) > br + 0.02:
+                    best, br = m, w / float(n)
+            return best
+
+    def summary(s):
+        with s.lk:
+            out = []
+            for h in HORIZONS:
+                row = {"h": h, "best": s.MODE_AR[s.best_mode(h)]}
+                for m in s.MODES:
+                    w, n = s.stats[m].get(h, [0, 0])
+                    row[m] = {"n": n, "rate": round(100.0 * w / n, 1) if n else None}
+                out.append(row)
+            return out
+
+    def dump(s):
+        with s.lk:
+            return {m: {str(h): v for h, v in d.items()} for m, d in s.stats.items()}
+
+    def load(s, d):
+        with s.lk:
+            for m, dd in (d or {}).items():
+                if m in s.stats:
+                    for h, v in dd.items():
+                        if int(h) in s.stats[m]:
+                            s.stats[m][int(h)] = [int(v[0]), int(v[1])]
+
+
+def s_wait():
+    return EntryTimer.WAIT
+
+
+TIMER = EntryTimer()
 PAYOUT_REF = [0.85]
 BRAIN = Brain()
 
@@ -1716,6 +1928,7 @@ def kv_set(k, v):
 def brain_save():
     try:
         kv_set("brain", BRAIN.dump())
+        kv_set("timer", TIMER.dump())
     except Exception as e:
         print("تعذّر حفظ التعلّم:", e)
 
@@ -1723,8 +1936,246 @@ def brain_save():
 def brain_load():
     try:
         BRAIN.load(kv_get("brain"))
+        TIMER.load(kv_get("timer"))
     except Exception as e:
         print("تعذّر تحميل التعلّم:", e)
+
+
+# ============ أرشيف شموع بوكت (يتعلم من شارتات بوكت القديمة والجديدة) ============
+# كل سعر يشوفه البوت من بوكت (لحظي + تاريخ + تاريخ عميق) ينحفظ هنا كشموع 5 ثواني.
+# مع الأيام يصير عندك أرشيف شارتات OTC من بوكت نفسها، والبوت يتعلم منه ويختبر نفسه عليه.
+ARCHIVE_SAVED = {}   # سوق -> آخر شمعة انحفظت
+
+
+def _bars_table():
+    db_exec("""CREATE TABLE IF NOT EXISTS bars (sym TEXT, per INTEGER, t INTEGER, o REAL, h REAL, l REAL, c REAL, src TEXT,
+               PRIMARY KEY (sym, per, t))""")
+
+
+def archive_bars(sym, rows, src="po", per=5):
+    """rows = [[وقت، فتح، أعلى، أدنى، إغلاق]]."""
+    if not rows:
+        return 0
+    _bars_table()
+    with _DBLK:
+        db().executemany("INSERT OR IGNORE INTO bars (sym, per, t, o, h, l, c, src) VALUES (?,?,?,?,?,?,?,?)",
+                         [(sym, per, int(r[0]), r[1], r[2], r[3], r[4], src) for r in rows])
+        db().commit()
+    return len(rows)
+
+
+def archive_ticks(sym, ticks, src="po"):
+    bars = _bars5(ticks)
+    return archive_bars(sym, [[k] + b for k, b in sorted(bars.items())], src)
+
+
+def archive_flush(feed):
+    """يحفظ الشموع المقفلة الجديدة من كل سوق مراقب (يتنادى كل دقيقة)."""
+    if feed is None:
+        return 0
+    n = 0
+    for sym in list(feed.watch):
+        ser = feed.ser(sym)
+        cs = ser.candles(5, 400, closed=True)
+        last = ARCHIVE_SAVED.get(sym, 0)
+        new = [c for c in cs if c[0] > last]
+        if new:
+            n += archive_bars(sym, [[c[0], c[1], c[2], c[3], c[4]] for c in new], "live" if feed.name == "pocket" else feed.name)
+            ARCHIVE_SAVED[sym] = new[-1][0]
+            cover(sym, new[0][0], new[-1][0])   # اللحظي تعلّمه أونلاين — ما نعيد التعلّم منه
+    if n and ARCHIVE_DAYS:
+        with _DBLK:
+            db().execute("DELETE FROM bars WHERE src!='csv' AND t < ?", (int(time.time()) - ARCHIVE_DAYS * 86400,))
+            db().commit()
+    return n
+
+
+def cover(sym, lo, hi):
+    """المدى الزمني اللي البوت تعلّم منه لكل سوق — عشان ما يتعلّم من نفس الشارت مرتين (يخلي الدقة المعروضة كذابة)."""
+    cv = kv_get("arch_cov") or {}
+    a, b = cv.get(sym, [lo, hi])
+    cv[sym] = [min(a, lo), max(b, hi)]
+    kv_set("arch_cov", cv)
+
+
+def archive_stats():
+    try:
+        _bars_table()
+        rows = db_rows("SELECT sym, per, COUNT(*), MIN(t), MAX(t) FROM bars GROUP BY sym, per ORDER BY COUNT(*) DESC")
+    except sqlite3.Error:
+        return []
+    return [{"sym": r[0], "per": r[1], "n": r[2], "from": time.strftime("%Y-%m-%d %H:%M", time.localtime(r[3])),
+             "to": time.strftime("%Y-%m-%d %H:%M", time.localtime(r[4])), "hours": round(r[2] * r[1] / 3600.0, 1)} for r in rows]
+
+
+def archive_segments(sym, per=None, since=None):
+    """شموع سوق من الأرشيف مقسّمة لمقاطع متصلة (فجوة أكثر من دقيقتين = مقطع جديد)."""
+    q, args = "SELECT t, o, h, l, c, per FROM bars WHERE sym=?", [sym]
+    if per:
+        q += " AND per=?"
+        args.append(per)
+    if since:
+        q += " AND t>=?"
+        args.append(int(since))
+    rows = db_rows(q + " ORDER BY t", args)
+    segs, cur, last, cper = [], [], None, None
+    for t, o, h, l, c, pr in rows:
+        if last is not None and (t - last > max(120, 3 * pr) or pr != cper):
+            segs.append((cper, cur))
+            cur = []
+        cur.append([t, o, h, l, c])
+        last, cper = t, pr
+    if cur:
+        segs.append((cper, cur))
+    return segs
+
+
+def bars_to_ticks_p(rows, per):
+    out = []
+    for t, o, h, l, c in rows:
+        a, b = (l, h) if c >= o else (h, l)
+        out += [(t + per * 0.1, o), (t + per * 0.3, a), (t + per * 0.6, b), (t + per * 0.98, c)]
+    return out
+
+
+def learn_from_archive(syms=None, log=print, stop=None, brain=None):
+    """يعيش أرشيف بوكت لحظة بلحظة ويتعلم منه (نفس الأسواق اللي يتداول فيها)."""
+    brain = brain or BRAIN
+    _bars_table()
+    syms = syms or [r[0] for r in db_rows("SELECT DISTINCT sym FROM bars")]
+    PRE.update(running=True, msg="يتعلّم من أرشيف بوكت…", pct=0)
+    total = 0
+    try:
+        cv = (kv_get("arch_cov") or {}) if brain is BRAIN else {}
+        for i, sym in enumerate(syms):
+            lo, hi = cv.get(sym, [None, None])
+            for per, rows in archive_segments(sym):
+                parts_ = [rows] if lo is None else [[r for r in rows if r[0] < lo], [r for r in rows if r[0] > hi]]
+                for part in parts_:
+                    if len(part) * per < 1800:
+                        continue
+                    n = replay_series(bars_to_ticks_p(part, per), sym, brain, "po", 10 if per <= 5 else max(10, per), stop=stop)
+                    total += n
+                    if brain is BRAIN:
+                        cover(sym, part[0][0], part[-1][0])
+                    log("  تعلّم من أرشيف %s: %d شمعة ← %d موقف" % (sym, len(part), n))
+            PRE.update(pct=int(100 * (i + 1) / max(len(syms), 1)), msg="أرشيف بوكت: %s" % sym)
+            brain_save()
+        msg = "خلص التعلّم من أرشيف بوكت: %d موقف ✓" % total
+        PRE.update(msg=msg, pct=100)
+        log(msg)
+        return total
+    finally:
+        PRE["running"] = False
+
+
+def import_csv(path, sym, log=print):
+    """يستورد شارت قديم (CSV من أي مصدر): time,open,high,low,close — الوقت ثواني يونكس أو تاريخ ISO."""
+    import csv
+    from datetime import datetime
+    rows = []
+    with open(path, encoding="utf-8-sig", newline="") as f:
+        rd = csv.reader(f)
+        for r in rd:
+            if len(r) < 5:
+                continue
+            t = _num(r[0])
+            if t is None:
+                try:
+                    t = datetime.fromisoformat(r[0].strip().replace("Z", "+00:00")).timestamp()
+                except ValueError:
+                    continue
+            t = t / 1000.0 if t > 1e11 else t
+            v = [_num(x) for x in r[1:5]]
+            if None in v:
+                continue
+            rows.append([int(t)] + v)
+    rows.sort()
+    if len(rows) < 3:
+        raise ValueError("الملف ما فيه شموع (لازم أعمدة: time,open,high,low,close)")
+    steps = sorted(b[0] - a[0] for a, b in zip(rows, rows[1:]) if b[0] > a[0])
+    per = steps[len(steps) // 2] if steps else 60
+    archive_bars(sym, rows, "csv", per)
+    log("استوردت %d شمعة (%dث) لـ %s" % (len(rows), per, sym))
+    return len(rows), per
+
+
+def backtest(syms=None, train_frac=0.6, log=print, payout=None):
+    """اختبار أمين: عقل جديد يتعلم من أول 60%% من الأرشيف، وبعدين «يتداول» على الباقي (اللي ما شافه)
+    بنفس شروط التداول التلقائي (الثقة، الجاهزية، القيمة المتوقعة، تأكيد الحكم) ويستمر يتعلّم مثل الواقع.
+    النتيجة = نسبة الفوز والربح على بيانات ما شافها قبل — هذا أصدق رقم تقدر تعتمد عليه."""
+    _bars_table()
+    syms = syms or [r[0] for r in db_rows("SELECT DISTINCT sym FROM bars")]
+    br = Brain()
+    pay = payout or PAYOUT_REF[0] or 0.85
+    res = {"trades": 0, "wins": 0, "pnl": 0.0, "by_h": {}, "samples": 0, "syms": 0}
+    for sym in syms:
+        segs = [sg for sg in archive_segments(sym) if len(sg[1]) * sg[0] >= 1800]
+        if not segs:
+            continue
+        res["syms"] += 1
+        ticks = []
+        for per, rows in segs:
+            ticks += bars_to_ticks_p(rows, per)
+        ticks.sort()
+        cut = ticks[int(len(ticks) * train_frac)][0]
+        replay_series([tp for tp in ticks if tp[0] < cut], sym, br, "po", 10)
+        test = [tp for tp in ticks if tp[0] >= cut]
+        if len(test) < 400:
+            continue
+        ser, lr = Series(), Learner(br, "po")
+        nxt, busy_until = test[0][0] + 900, 0.0
+        for t, p in test:
+            ser.add(t, p, live=False)
+            if t < nxt:
+                continue
+            nxt = t + 10
+            an = lr.sample(sym, ser, t)
+            lr.resolve(lambda _s: ser, t)
+            if an is None or t < busy_until:
+                continue
+            pred, best = br.predict(an, pay)
+            if best is None:
+                continue
+            j = deliberate(br, an, pred[best]["dir"], best)
+            if not j["ok"]:
+                continue
+            res["pending"] = res.get("pending", []) + [(t, best, pred[best]["dir"], p)]
+            busy_until = t + best
+        lr.resolve(lambda _s: ser, test[-1][0] + 10 ** 6)
+        for t0, h, d, p0 in res.pop("pending", []):
+            p1 = ser.price_at(t0 + h)
+            if p1 is None or p1 == p0:
+                continue
+            win = (p1 > p0) == (d == "BUY")
+            res["trades"] += 1
+            res["wins"] += win
+            res["pnl"] += pay if win else -1.0
+            bh = res["by_h"].setdefault(h, [0, 0])
+            bh[0] += win
+            bh[1] += 1
+        res["samples"] = br.samples
+        log("  %s: %d صفقة افتراضية حتى الآن" % (sym, res["trades"]))
+    n = res["trades"]
+    res["rate"] = round(100.0 * res["wins"] / n, 1) if n else None
+    res["breakeven"] = round(100.0 / (1 + pay), 1)
+    res["pnl"] = round(res["pnl"], 2)
+    res["lo95"] = round(100 * wilson_lo(res["wins"], n, 1.96), 1) if n else None
+    if not n:
+        res["verdict"] = "ما فيه صفقات كافية — يحتاج أرشيف أكبر (شغّل البوت ساعات أكثر أو حمّل تاريخ عميق)"
+    elif res["lo95"] > res["breakeven"]:
+        res["verdict"] = "✅ فيه أفضلية حقيقية على بيانات ما شافها (حتى أسوأ تقدير فوق نقطة التعادل)"
+    elif res["rate"] > res["breakeven"]:
+        res["verdict"] = "⚠️ النتيجة فوق التعادل لكن العينة ما تكفي للجزم — كمّل جمع بيانات"
+    else:
+        res["verdict"] = "❌ ما فيه أفضلية على هذي البيانات — لا تعتمد عليه بفلوس"
+    res["by_h"] = {str(h): {"w": v[0], "n": v[1], "rate": round(100.0 * v[0] / v[1], 1)} for h, v in sorted(res["by_h"].items())}
+    BT.update(res)
+    BT["at"] = time.strftime("%Y-%m-%d %H:%M")
+    return res
+
+
+BT = {}
 
 
 # ============ الإعدادات ============
@@ -1825,8 +2276,7 @@ class Telegram:
                     if not txt.startswith("/"):
                         continue
                     if not TG_CHAT:
-                        globals()["TG_CHAT"] = chat
-                        save_settings()
+                        continue   # حماية: ما نربط أي محادثة تلقائيًا (أي شخص يكتب للبوت كان ياخذ التحكم) — الربط من tg_setup.py
                     if chat == str(TG_CHAT):
                         s.send(tg_command(txt.split()[0].split("@")[0].lower()))
             except Exception as e:
@@ -1863,6 +2313,10 @@ def notify(html):
         NOTIFY.send(html)
 
 
+def html_esc(t):
+    return str(t).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
 def sig_ar(sig):
     return "🟢 شراء ▲" if sig == "BUY" else "🔴 بيع ▼"
 
@@ -1871,6 +2325,8 @@ def sig_ar(sig):
 LAST = {}          # سوق -> آخر تحليل وتوقع
 OPEN = {}          # رقم الصفقة -> الطلب
 RISK = {"paused_until": 0.0, "streak": 0, "why": ""}
+PENDING = {}       # سوق -> دخول ينتظر لحظته (توقيت ذكي)
+TRADE_LK = threading.RLock()   # الصفقات تتعدّل من الحلقة ومن الصفحة بنفس الوقت
 HOUR = deque(maxlen=200)
 
 
@@ -1909,12 +2365,17 @@ def risk_block(now):
         return "يرتاح بعد %d خسائر ورا بعض — يرجع %s" % (LOSS_STREAK_PAUSE, hms(RISK["paused_until"]))
     if len([t for t in HOUR if time.time() - t < 3600]) >= MAX_PER_HOUR:
         return "وصل حد الصفقات بالساعة (%d)" % MAX_PER_HOUR
-    if len(OPEN) >= MAX_OPEN:
-        return "فيه صفقة مفتوحة — ينتظرها تخلص"
+    if len(OPEN) + len(PENDING) >= MAX_OPEN:
+        return "فيه صفقة مفتوحة — ينتظرها تخلص" if OPEN else "ينتظر لحظة الدخول المناسبة ⏱"
     return None
 
 
 def place(feed, sym, sig, dur, conf=None, kind="auto", why=""):
+    with TRADE_LK:
+        return _place(feed, sym, sig, dur, conf, kind, why)
+
+
+def _place(feed, sym, sig, dur, conf=None, kind="auto", why=""):
     if feed is None:
         return {"status": "rejected", "msg": "مو متصل"}
     o = feed.buy(sym, sig, AMOUNT, dur, why)
@@ -1941,6 +2402,11 @@ def opened_msg(o):
 
 def settle(now, feed):
     """يتابع كل صفقة: قبول المنصة ← النتيجة الحقيقية من المنصة بعد ما تنتهي."""
+    with TRADE_LK:
+        _settle(now, feed)
+
+
+def _settle(now, feed):
     while ORDER_EVENTS:
         o = ORDER_EVENTS.popleft()
         if o["status"] == "accepted" and not o.get("told"):
@@ -2007,9 +2473,13 @@ def settle(now, feed):
 
 
 def auto_step(now, feed):
-    """التداول التلقائي: يلقى أفضل فرصة (سوق + اتجاه + مدة) ويدخلها بنفسه."""
+    """التداول التلقائي: يلقى أفضل فرصة (سوق + اتجاه + مدة)، ياخذ رأي الحكم، ويختار لحظة الدخول، ويدخل بنفسه."""
     if not AUTO or feed is None or not feed.authed or feed.real_seen:
+        PENDING.clear()
         return None
+    o = pending_step(now, feed)
+    if o is not None:
+        return o
     why = risk_block(now)
     if why:
         RISK["why"] = why
@@ -2030,6 +2500,8 @@ def auto_step(now, feed):
         prev = L.get("prev_dir")
         if prev != b["dir"]:
             continue   # تأكيد: نفس الاتجاه بقراءتين ورا بعض (5 ثواني) — يدخل بأفضل لحظة مو أول إشارة
+        if not (L.get("judge") or {}).get("ok", True):
+            continue   # الحكم قال ننتظر
         if not feed.fresh(sym, 4):
             continue
         cands.append((b["ev"], sym, L))
@@ -2040,7 +2512,30 @@ def auto_step(now, feed):
     h = L["best"]
     b = L["pred"][h]
     L["traded_t"] = L["t"]
-    return place(feed, sym, b["dir"], h, b["conf"], "auto", reason_text(L, b["dir"]))
+    mode = TIMER.best_mode(h) if ENTRY_SMART else "now"
+    if mode == "now":
+        return place(feed, sym, b["dir"], h, b["conf"], "auto", reason_text(L, b["dir"]))
+    PENDING[sym] = {"dir": b["dir"], "h": h, "conf": b["conf"], "t0": now, "p0": L["an"]["price"],
+                    "vol": L["an"].get("vol5") or 1e-9, "mode": mode, "why": reason_text(L, b["dir"])}
+    return None
+
+
+def pending_step(now, feed):
+    """الدخول المنتظر: لما تجي لحظته (ارتداد السعر أو بداية شمعة) يتأكد إن الإشارة لسا قائمة ويدخل."""
+    for sym, pd in list(PENDING.items()):
+        t, p = feed.ser(sym).last()
+        if p is None:
+            continue
+        if not EntryTimer.trigger(pd["mode"], pd["dir"], pd["p0"], pd["vol"], pd["t0"], now, p):
+            continue
+        PENDING.pop(sym, None)
+        L = LAST.get(sym) or {}
+        cur = (L.get("pred") or {}).get(pd["h"])
+        if cur is None or cur["dir"] != pd["dir"] or now - L.get("t", 0) > 8:
+            continue   # الإشارة تغيّرت وهو ينتظر = ما يدخل
+        why = pd["why"] + " · ⏱ دخول: " + EntryTimer.MODE_AR[pd["mode"]]
+        return place(feed, sym, pd["dir"], pd["h"], pd["conf"], "auto", why)
+    return None
 
 
 def reason_text(L, d):
@@ -2052,7 +2547,7 @@ def reason_text(L, d):
     for _, b in agree:
         note = an["notes"][b]
         if b == "candles":
-            pats = ["%s %s" % (PATTERN_AR[k], dur_short(tf)) for k, tf, dd in an["patterns"] if dd == sgn]
+            pats = ["%s %s" % (pat_name(k), dur_short(tf)) for k, tf, dd in an["patterns"] if dd == sgn]
             if not pats:
                 continue
             note = "، ".join(pats[:2])
@@ -2084,15 +2579,16 @@ def signal_step(now, feed):
         if L.get("best") is None or now - L["t"] > 6 or sym in SIGNALS:
             continue
         b = L["pred"][L["best"]]
-        if L.get("prev_dir") == b["dir"] and now - L.get("alert_t", 0) >= 180:
+        if L.get("prev_dir") == b["dir"] and now - L.get("alert_t", 0) >= 180 and (L.get("judge") or {}).get("ok", True):
             cands.append((b["ev"], sym, L, b))
     if not cands:
         return
     _, sym, L, b = max(cands, key=lambda z: z[0])   # أقوى فرصة بس (رسالة وحدة بالدقيقة كحد أقصى)
     SIG_T[0] = L["alert_t"] = now
     SIGNALS[sym] = {"sym": sym, "name": feed.name_of(sym), "dir": b["dir"], "h": L["best"], "t": now, "p0": L["an"]["price"]}
-    notify("🔔 <b>فرصة</b>: %s <b>%s</b>\n⏱ المدة: <b>%s</b>\n🎯 الثقة: %.0f%%\n💡 %s" % (
-        sig_ar(b["dir"]), feed.name_of(sym), dur_ar(L["best"]), 100 * b["conf"], reason_text(L, b["dir"])))
+    notify("🔔 <b>فرصة</b>: %s <b>%s</b>\n⏱ المدة: <b>%s</b>\n🎯 الثقة: %.0f%%\n💡 %s\n\n🕯 %s" % (
+        sig_ar(b["dir"]), feed.name_of(sym), dur_ar(L["best"]), 100 * b["conf"], reason_text(L, b["dir"]),
+        html_esc(L["an"].get("cverdict", ""))))
 
 
 def day_report_html():
@@ -2282,6 +2778,37 @@ def warm_from_po(sym, ser):
     return replay_series(ticks, sym, BRAIN, "po", 10)
 
 
+# ============ التاريخ العميق من بوكت ============
+DEEP = {"running": False, "t": 0.0, "msg": ""}
+
+
+def deep_history(feed, hours=None):
+    """يجيب آخر DEEP_HOURS ساعة من شارت كل سوق مراقب (أقدم من اللي يجي مع الدخول) ويحفظها بالأرشيف،
+    وبعدين يتعلم منها. يشتغل بالخلفية كل 3 ساعات."""
+    if DEEP["running"]:
+        return 0
+    DEEP.update(running=True, t=time.time(), msg="يجيب شارتات بوكت القديمة…")
+    total = 0
+    try:
+        hours = hours or DEEP_HOURS
+        for sym in list(feed.watch):
+            if not feed.alive() or FEED_REF[0] is not feed:
+                break
+            n = feed.fetch_deep(sym, hours, stop=lambda: FEED_REF[0] is not feed)
+            total += n
+            DEEP["msg"] = "%s: %d سعر" % (feed.name_of(sym), n)
+        if total and not PRE["running"]:
+            learn_from_archive(list(feed.watch), log=lambda *a: None,
+                               stop=lambda: FEED_REF[0] is not feed)
+        DEEP["msg"] = "آخر جلب: %s — %d سعر قديم" % (time.strftime("%H:%M"), total)
+        return total
+    except Exception as e:
+        DEEP["msg"] = "تعذّر جلب التاريخ: %s" % redact(str(e))[:120]
+        return total
+    finally:
+        DEEP["running"] = False
+
+
 # ============ الحلقة الرئيسية ============
 STATE = {"conn": "يبدأ…", "error": "", "need_ssid": False, "started": time.time()}
 LEARNER = Learner(BRAIN, "live")
@@ -2355,7 +2882,11 @@ def loop():
                 pred, best = BRAIN.predict(an, feed.payout(sym) or PAYOUT_REF[0])
                 prev = LAST.get(sym)
                 prev_dir = prev["pred"][prev["best"]]["dir"] if prev and prev.get("best") is not None else None
-                LAST[sym] = {"t": now, "an": an, "pred": pred, "best": best, "prev_dir": prev_dir}
+                judge = deliberate(BRAIN, an, pred[best]["dir"], best) if best is not None else None
+                LAST[sym] = {"t": now, "an": an, "pred": pred, "best": best, "prev_dir": prev_dir, "judge": judge}
+                if best is not None and prev_dir == pred[best]["dir"] and judge and judge["ok"]:
+                    TIMER.observe(sym, pred[best]["dir"], best, an["price"], an.get("vol5"), now)   # يتعلم أفضل توقيت دخول
+            TIMER.update(feed.ser, now)
             LEARNER.resolve(feed.ser, now)
             while HIST_ARRIVED:
                 sym = HIST_ARRIVED.popleft()
@@ -2369,6 +2900,13 @@ def loop():
             if time.time() - t_save > 60:
                 t_save = time.time()
                 brain_save()
+                try:
+                    archive_flush(feed)
+                except sqlite3.Error as e:
+                    STATE["error"] = "الأرشيف: %s" % e
+            if isinstance(feed, POFeed) and DEEP_HOURS and not DEEP["running"] and feed.watch and time.time() - DEEP["t"] > 3 * 3600 \
+                    and time.time() - feed.t_auth > 60:
+                threading.Thread(target=deep_history, args=(feed,), daemon=True).start()
             WAKE.wait(0.5)
             WAKE.clear()
         except Exception as e:
@@ -2401,7 +2939,13 @@ def market_view(feed):
                 b = L["pred"][L["best"]]
                 m["best"] = {"h": L["best"], "dir": b["dir"], "conf": round(100 * b["conf"], 1), "why": reason_text(L, b["dir"])}
             m["bots"] = [{"id": k, "name": BOT_AR[k], "v": round(an["votes"][k], 2), "note": an["notes"][k]} for k in BOT_IDS if k in an["votes"]]
-            m["patterns"] = ["%s (%s)" % (PATTERN_AR[k], dur_short(tf)) for k, tf, _ in an["patterns"]][:4]
+            m["patterns"] = ["%s (%s)" % (pat_name(k), dur_short(tf)) for k, tf, _ in an["patterns"]][:4]
+            m["story"] = an.get("story", [])
+            m["cverdict"] = an.get("cverdict", "")
+            m["judge"] = (L.get("judge") or {}).get("text", [])
+            pd = PENDING.get(sym)
+            if pd:
+                m["pending"] = "⏱ ينتظر لحظة الدخول (%s) — %s %s" % (EntryTimer.MODE_AR[pd["mode"]], "شراء" if pd["dir"] == "BUY" else "بيع", dur_ar(pd["h"]))
         cs = ser.candles(15, 40, closed=False)
         m["candles"] = [[round(c[1], 6), round(c[2], 6), round(c[3], 6), round(c[4], 6)] for c in cs]
         out.append(m)
@@ -2417,7 +2961,8 @@ def api_state():
             "feed": feed.info() if feed else None, "auto": AUTO, "risk": RISK["why"], "today": today_stats(),
             "markets": market_view(feed) if feed else [], "brain": BRAIN.summary(), "trades": trades,
             "open": len(OPEN), "pre": PRE, "tg": {"on": bool(TG_TOKEN and TG_CHAT), "err": NOTIFY.err if NOTIFY else ""},
-            "settings": {k: globals()[k] for k in SETTINGS}, "horizons": list(HORIZONS)}
+            "settings": {k: globals()[k] for k in SETTINGS}, "horizons": list(HORIZONS),
+            "timer": TIMER.summary(), "archive": archive_stats(), "deep": DEEP, "bt": BT}
 
 
 def handle_set(d):
@@ -2466,6 +3011,32 @@ def handle_set(d):
             dur = L["best"] if L and L.get("best") else 60
         o = place(feed, sym, sig, dur, None, "manual", "")
         return {"ok": o["status"] != "rejected", "msg": o.get("msg") or "أُرسلت (%s)" % dur_ar(dur)}
+    if "learn_po" in d:
+        if PRE["running"]:
+            return {"ok": False, "msg": "التعلّم شغّال من قبل"}
+        threading.Thread(target=learn_from_archive, kwargs={"log": lambda *a: None}, daemon=True).start()
+        return {"ok": True, "msg": "بدأ التعلّم من أرشيف بوكت (بالخلفية)"}
+    if "backtest" in d:
+        if BT.get("running"):
+            return {"ok": False, "msg": "الاختبار شغّال"}
+
+        def run():
+            BT.clear()
+            BT["running"] = True
+            try:
+                backtest(log=lambda *a: None)
+            finally:
+                BT["running"] = False
+        threading.Thread(target=run, daemon=True).start()
+        return {"ok": True, "msg": "بدأ الاختبار الأمين (ياخذ دقايق)"}
+    if "deep" in d:
+        f = FEED_REF[0]
+        if not isinstance(f, POFeed) or not f.authed:
+            return {"ok": False, "msg": "لازم تكون متصل ببوكت"}
+        if DEEP["running"]:
+            return {"ok": False, "msg": "يجيب التاريخ من قبل"}
+        threading.Thread(target=deep_history, args=(f, max(1, min(48, int(d["deep"] or DEEP_HOURS or 6)))), daemon=True).start()
+        return {"ok": True, "msg": "يجيب شارتات بوكت القديمة بالخلفية"}
     if "learn" in d:
         days = int(d["learn"])
         if days not in (60, 100):
@@ -2490,7 +3061,14 @@ class Handler(BaseHTTPRequestHandler):
         s.end_headers()
         s.wfile.write(b)
 
+    def _host_ok(s):
+        """حماية: الصفحة تفتح بس من جهازك (يمنع موقع خبيث يوصل لها بحيلة DNS rebinding)."""
+        h = (s.headers.get("Host") or "").rsplit(":", 1)[0].strip("[]").lower()
+        return h in ("localhost", "127.0.0.1", "::1")
+
     def do_GET(s):
+        if not s._host_ok():
+            return s._send(403, '{"err":"host"}')
         path = s.path.split("?")[0]
         if path == "/":
             return s._send(200, PAGE.replace("__TOKEN__", API_TOKEN), "text/html; charset=utf-8")
@@ -2504,7 +3082,7 @@ class Handler(BaseHTTPRequestHandler):
         s._send(404, '{"err":"404"}')
 
     def do_POST(s):
-        if s.path != "/set" or s.headers.get("X-Token") != API_TOKEN:
+        if not s._host_ok() or s.path != "/set" or s.headers.get("X-Token") != API_TOKEN:
             return s._send(403, '{"ok":false,"msg":"ممنوع"}')
         n = int(s.headers.get("Content-Length") or 0)
         if n > 16384:
@@ -2555,9 +3133,11 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:6px 4px;b
 .hide{display:none}.toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:#1d2130;border:1px solid var(--line);padding:10px 16px;border-radius:12px;display:none;z-index:9}
 .steps{padding-inline-start:20px;margin:6px 0}.steps code,code{background:#0b0c10;padding:1px 6px;border-radius:6px;direction:ltr;display:inline-block}
 .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:6px 0}
+details{margin-top:6px;font-size:13px}summary{cursor:pointer;color:var(--acc)}details ul{margin:4px 0;padding-inline-start:18px}
+.pend{color:var(--warn);font-size:13px;text-align:center}
 </style></head><body><div class="w">
 <div class="top"><svg width="36" height="24" viewBox="0 0 200 132"><path fill="#6d8cff" fill-rule="evenodd" d="M100 2 192 32 192 88 100 118 8 88 8 32Z M100 16 178 41 178 79 100 104 22 79 22 41Z"/><path fill="#e8e9ee" d="M46 27H156L160 23V41L88 80H150L156 76V95H44L40 99V80L112 41H52L46 45Z"/></svg>
-<b>ZINTCHI<small>POCKET 2</small></b><span class="pill" id="st">…</span></div>
+<b>ZINTCHI<small>POCKET 3</small></b><span class="pill" id="st">…</span></div>
 
 <div class="card hide" id="link"><h2>🔗 اربط حساب Pocket Option (ديمو)</h2>
 <ol class="steps"><li>افتح pocketoption.com بالكمبيوتر وسجّل دخول، وخلّ الحساب على <b>Demo</b>.</li>
@@ -2584,14 +3164,19 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:6px 4px;b
 <div id="t_ln" class="hide"><div class="card"><h2>التعلّم لكل مدة صفقة <span class="mut" id="lnS"></span></h2>
 <div class="mut">كل 5 ثواني يتوقع لكل سوق، وبعد ما تنتهي المدة يشوف هل صدق. المدة تصير «جاهزة» بعد ما يتأكد منها بعدد كافي من التقييمات. التلقائي يدخل بس بالمدد الجاهزة.</div>
 <table><thead><tr><th>المدة</th><th>الدقة</th><th>آخر 400</th><th>تقييمات</th><th>صفقات حقيقية</th><th>الحالة</th></tr></thead><tbody id="hzs"></tbody></table></div>
+<div class="card"><h2>🗄 أرشيف شارتات بوكت <span class="mut" id="dpM"></span></h2><div class="mut">كل سعر يشوفه البوت من بوكت ينحفظ هنا (شموع 5ث). مع الوقت يصير عندك أرشيف شارتات OTC حقيقي من بوكت نفسها يتعلم منه البوت.</div>
+<table><thead><tr><th>السوق</th><th>شموع</th><th>ساعات</th><th>من</th><th>إلى</th></tr></thead><tbody id="ars"></tbody></table>
+<div class="row"><button id="dp">جيب شارتات قديمة من بوكت</button><button id="lpo">تعلّم من الأرشيف</button><button class="main" id="btB">🧪 اختبار أمين</button></div><div id="btR" class="mut"></div></div>
+<div class="card"><h2>⏱ توقيت الدخول (يتعلّمه بنفسه)</h2><div class="mut">لكل إشارة يجرب على الورق: دخول فوري، انتظار ارتداد، بداية شمعة جديدة — ويستخدم الأفضل بعد 40 تجربة.</div>
+<table><thead><tr><th>المدة</th><th>فوري</th><th>ارتداد</th><th>شمعة</th><th>المستخدم</th></tr></thead><tbody id="tms"></tbody></table></div>
 <div class="card"><h2>تعلّم من التاريخ</h2><div class="mut">يحمّل أسعار آخر 60 أو 100 يوم ويعيشها لحظة بلحظة عشان البوتات تتعلّم. ياخذ وقت (يكمل بالخلفية).</div>
 <div class="row"><button id="l60">آخر 60 يوم</button><button id="l100">آخر 100 يوم</button><span id="preM" class="mut"></span></div></div></div>
 <div id="t_se" class="hide"><div class="card"><h2>الإعدادات</h2><div id="ses"></div><div class="row"><button class="main" id="seB">حفظ</button><button id="relink">ربط توكن جديد</button></div></div></div>
 <div class="mut" style="text-align:center;margin-top:10px">ديمو فقط · التداول فيه مخاطرة، والنتائج السابقة ما تضمن اللي جاي.</div>
 </div><div class="toast" id="toast"></div>
 <script>
-const TOKEN="__TOKEN__",$=i=>document.getElementById(i);let D=null,tab="mk",amtTouched=false,arm=null,armT=0;
-const LBL={AUTO:"التداول التلقائي",AMOUNT:"مبلغ الصفقة $",WATCH_N:"عدد الأسواق",MIN_PAYOUT:"أقل عائد (0.80 = 80%)",MIN_CONF:"أقل ثقة للدخول (0.57 = 57%)",MIN_EVAL:"تقييمات قبل اعتماد المدة",MAX_OPEN:"أقصى صفقات مفتوحة",MAX_PER_HOUR:"أقصى صفقات بالساعة",DAILY_STOP_LOSS:"حد الخسارة اليومي $",DAILY_TAKE_PROFIT:"هدف الربح اليومي $",LOSS_STREAK_PAUSE:"خسائر ورا بعض قبل الراحة",PAUSE_MIN:"دقايق الراحة",TG_SIGNALS:"رسائل تيليجرام"};
+const OPEN_D={};const TOKEN="__TOKEN__",$=i=>document.getElementById(i);let D=null,tab="mk",amtTouched=false,arm=null,armT=0;
+const LBL={AUTO:"التداول التلقائي",AMOUNT:"مبلغ الصفقة $",WATCH_N:"عدد الأسواق",MIN_PAYOUT:"أقل عائد (0.80 = 80%)",MIN_CONF:"أقل ثقة للدخول (0.57 = 57%)",MIN_EVAL:"تقييمات قبل اعتماد المدة",MAX_OPEN:"أقصى صفقات مفتوحة",MAX_PER_HOUR:"أقصى صفقات بالساعة",DAILY_STOP_LOSS:"حد الخسارة اليومي $",DAILY_TAKE_PROFIT:"هدف الربح اليومي $",LOSS_STREAK_PAUSE:"خسائر ورا بعض قبل الراحة",PAUSE_MIN:"دقايق الراحة",TG_SIGNALS:"رسائل تيليجرام",MIN_AGREE:"الحكم: أقل اتفاق بين المحللين (0.58 = 58%)",ENTRY_SMART:"توقيت الدخول الذكي",DEEP_HOURS:"ساعات شارت قديم يجيبها من بوكت",ARCHIVE_DAYS:"أيام حفظ الأرشيف"};
 function toast(t){const e=$("toast");e.textContent=t;e.style.display="block";clearTimeout(e._t);e._t=setTimeout(()=>e.style.display="none",3000)}
 async function post(b){const r=await fetch("/set",{method:"POST",headers:{"Content-Type":"application/json","X-Token":TOKEN},body:JSON.stringify(b)});return r.json()}
 const dur=s=>s<60?s+"ث":(s/60)+"د",esc=t=>String(t??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
@@ -2616,20 +3201,29 @@ function render(){const d=D,f=d.feed||{};const st=$("st");
    return `<div class="mk"><div class="hd"><span class="nm">${esc(m.name)}</span><span class="mut">${m.pay?Math.round(m.pay*100)+"%":""} · ${m.price??"—"}</span></div>
    <canvas id="cv${i}"></canvas>${sig}<div class="hz">${hz}</div>
    <div class="mut" style="min-height:20px">${b?"💡 "+esc(b.why):esc((m.patterns||[]).join("، "))}</div>
+   ${m.pending?`<div class="pend">${esc(m.pending)}</div>`:""}
+   ${m.story&&m.story.length?`<details${OPEN_D[m.sym]?" open":""} data-s="${m.sym}"><summary>🧠 قراءة الشموع: ${esc(m.cverdict)}</summary><ul>${m.story.map(x=>"<li>"+esc(x)+"</li>").join("")}</ul>${m.judge&&m.judge.length?"<b>⚖️ الحكم</b><ul>"+m.judge.map(x=>"<li>"+esc(x)+"</li>").join("")+"</ul>":""}</details>`:""}
    <div class="btns"><button class="b" onclick="trade('${m.sym}','BUY')">▲ شراء</button><button class="s" onclick="trade('${m.sym}','SELL')">▼ بيع</button></div></div>`}).join("");
-  d.markets.forEach((m,i)=>drawCandles($("cv"+i),m.candles))}}
+  d.markets.forEach((m,i)=>drawCandles($("cv"+i),m.candles));
+  box.querySelectorAll("details").forEach(e=>e.ontoggle=()=>{OPEN_D[e.dataset.s]=e.open})}}
  if(tab=="tr")$("trs").innerHTML=d.trades.map(r=>{const res=r.result=="win"?`<b class="up">ربح ${r.profit>0?"+":""}${r.profit}$</b>`:r.result=="loss"?`<b class="dn">خسارة ${r.profit}$</b>`:r.result=="tie"?"تعادل":r.status=="rejected"||r.status=="noreply"?`<span class="warn">رفض: ${esc(r.msg)}</span>`:'<span class="mut">مفتوحة…</span>';
   return `<tr><td>${r.t}</td><td>${esc(r.asset)}</td><td class="${r.sig=="BUY"?"up":"dn"}">${r.sig=="BUY"?"▲ شراء":"▼ بيع"}</td><td>${dur(r.dur)}</td><td>${res}</td><td class="mut">${r.kind=="auto"?"🤖":"👆"}</td></tr>`}).join("")||'<tr><td colspan="6" class="mut">ما فيه صفقات اليوم</td></tr>';
  if(tab=="bt"){$("bts").innerHTML=d.brain.bots.map(b=>`<tr><td>${esc(b.name)}</td><td>${b.acc!=null?(b.acc>=50?'<span class="up">يصدق '+b.acc+"%</span>":'<span class="warn">عكسي: يغلط '+(100-b.acc).toFixed(1)+"% (النظام يعكس رأيه)</span>")+' <span class="mut">('+dur(b.best_h)+")</span>":'<span class="mut">يتعلّم…</span>'}</td><td style="width:30%"><div class="bar"><i style="width:${Math.min(100,b.weight*3)}%"></i></div></td><td class="mut">${b.n}</td></tr>`).join("");
   $("pts").innerHTML=d.brain.patterns.map(p=>`<tr><td>${esc(p.k)}</td><td>${dur(p.tf)}</td><td>${dur(p.h)}</td><td class="${p.acc>=55?"up":p.acc<=45?"dn":""}">${p.acc}%</td><td class="mut">${p.n}</td></tr>`).join("")||'<tr><td colspan="5" class="mut">لسا يجمع (يحتاج 40 مرة لكل نمط)</td></tr>'}
  if(tab=="ln"){$("lnS").textContent="مواقف تعلّمها: "+d.brain.samples.toLocaleString()+(d.brain.pre_samples?" · من التاريخ: "+d.brain.pre_samples.toLocaleString():"")+" · ذاكرة: "+d.brain.mem;
   $("hzs").innerHTML=d.brain.horizons.map(h=>`<tr><td><b>${dur(h.h)}</b></td><td>${h.acc!=null?h.acc+"%":"—"}${h.pre_acc!=null?'<div class="mut">تاريخ: '+h.pre_acc+"%</div>":""}</td><td>${h.recent!=null?h.recent+"%":"—"}</td><td>${h.n}</td><td>${h.trades[1]?h.trades[0]+"/"+h.trades[1]:"—"}</td><td>${h.blocked?'<span class="dn">موقوفة (خسرانة)</span>':h.ready?'<span class="up">✅ جاهزة</span>':'<span class="mut">⏳ باقي '+h.need+"</span>"}</td></tr>`).join("");
-  $("preM").textContent=d.pre.running?("⏳ "+d.pre.pct+"% — "+d.pre.msg):d.pre.msg;$("l60").disabled=$("l100").disabled=d.pre.running}}
+  $("preM").textContent=d.pre.running?("⏳ "+d.pre.pct+"% — "+d.pre.msg):d.pre.msg;$("l60").disabled=$("l100").disabled=$("lpo").disabled=d.pre.running;
+  $("ars").innerHTML=(d.archive||[]).map(a=>`<tr><td>${esc(a.sym)}</td><td>${a.n.toLocaleString()} (${dur(a.per)})</td><td>${a.hours}</td><td class="mut">${a.from}</td><td class="mut">${a.to}</td></tr>`).join("")||'<tr><td colspan="5" class="mut">الأرشيف فاضي — يمتلي لحاله وهو شغّال</td></tr>';
+  $("dpM").textContent=d.deep.running?"⏳ "+d.deep.msg:d.deep.msg;$("dp").disabled=d.deep.running;
+  const bt=d.bt||{};$("btB").disabled=!!bt.running;$("btR").innerHTML=bt.running?"⏳ يختبر…":bt.verdict?`<b>${esc(bt.verdict)}</b><br>صفقات افتراضية على بيانات ما شافها: ${bt.trades} · فوز ${bt.rate??"—"}% (أسوأ تقدير ${bt.lo95??"—"}%) · نقطة التعادل ${bt.breakeven}% · الربح لكل 1$: ${bt.pnl} <span class="mut">(${esc(bt.at||"")})</span>`:"";
+  const pc=v=>v&&v.n?`${v.rate}% <span class="mut">(${v.n})</span>`:'<span class="mut">—</span>';
+  $("tms").innerHTML=(d.timer||[]).map(r=>`<tr><td><b>${dur(r.h)}</b></td><td>${pc(r.now)}</td><td>${pc(r.pullback)}</td><td>${pc(r.candle)}</td><td>${esc(r.best)}</td></tr>`).join("")}}
 function drawSet(){if(!D)return;$("ses").innerHTML=Object.entries(D.settings).map(([k,v])=>`<div class="row"><span style="flex:1">${LBL[k]||k}</span>`+(typeof v=="boolean"?`<input type="checkbox" data-k="${k}" ${v?"checked":""}>`:`<input data-k="${k}" value="${v}" style="width:110px">`)+"</div>").join("")}
 $("seB").onclick=async()=>{const s={};document.querySelectorAll("#ses [data-k]").forEach(e=>s[e.dataset.k]=e.type=="checkbox"?e.checked:e.value);const r=await post({set:s});toast(r.ok?"تم الحفظ ✓":"❌ "+r.msg);tick()};
 $("relink").onclick=()=>{$("link").classList.remove("hide");$("ssid").focus()};
 $("auto").onchange=async e=>{const r=await post({set:{AUTO:e.target.checked}});toast(r.ok?(e.target.checked?"🤖 التلقائي شغّال":"⏸ التلقائي واقف"):"❌ "+r.msg);tick()};
 $("amt").oninput=()=>amtTouched=true;$("amtB").onclick=async()=>{const r=await post({set:{AMOUNT:$("amt").value}});amtTouched=false;toast(r.ok?"تم ✓":"❌ "+r.msg);tick()};
+$("dp").onclick=async()=>{const r=await post({deep:0});toast(r.msg);tick()};$("lpo").onclick=async()=>{const r=await post({learn_po:1});toast(r.msg);tick()};$("btB").onclick=async()=>{const r=await post({backtest:1});toast(r.msg);tick()};
 $("l60").onclick=async()=>{const r=await post({learn:60});toast(r.msg);tick()};$("l100").onclick=async()=>{const r=await post({learn:100});toast(r.msg);tick()};
 $("linkB").onclick=async()=>{const v=$("ssid").value.trim();if(!v){$("linkM").textContent="الصق رسالة auth أو التوكن";return}
  $("linkM").textContent="⏳ يدخل المنصة ويتأكد… (لين 30 ثانية)";$("linkB").disabled=true;let r;try{r=await post({po:{ssid:v}})}catch(_){r={ok:false,msg:"تعذّر الاتصال بالبوت"}}
@@ -2659,6 +3253,21 @@ def main():
         return
     load_settings()
     brain_load()
+    if "--import" in sys.argv:          # python pocket_bot.py --import chart.csv EURUSD_otc
+        i = sys.argv.index("--import")
+        path = sys.argv[i + 1]
+        sym = sys.argv[i + 2] if len(sys.argv) > i + 2 else os.path.splitext(os.path.basename(path))[0]
+        import_csv(path, sym)
+        learn_from_archive([sym])
+        return
+    if "--learn-po" in sys.argv:
+        learn_from_archive()
+        return
+    if "--backtest" in sys.argv:
+        print("اختبار أمين على أرشيف بوكت (يتعلم من أول 60% ويتداول افتراضيًا على الباقي)…")
+        r = backtest()
+        print(json.dumps({k: v for k, v in r.items() if k != "running"}, ensure_ascii=False, indent=1))
+        return
     if "--learn" in sys.argv:
         i = sys.argv.index("--learn")
         days = int(sys.argv[i + 1]) if len(sys.argv) > i + 1 and sys.argv[i + 1].isdigit() else 60
@@ -2749,6 +3358,13 @@ def _fake_po_server(got, ev):
                                                     [4, "AUDCAD_otc", "AUD/CAD (OTC)", "currency", 2, 91, 60, 30, 3, 0, 170, 0, [], 1, False]])
                         ev_bin(sk, "successupdateBalance", {"isDemo": 0 if ev.get("real") else 1, "balance": 50000})
                         ws_send(sk, "2", 1)
+                    elif t.startswith('42["changeSymbol"') and ev.get("silent"):
+                        continue
+                    elif t.startswith('42["loadHistoryPeriod"'):
+                        q = json.loads(t[2:])[1]
+                        ev_bin(sk, "loadHistoryPeriod", {"asset": q["asset"], "period": 5,
+                                                         "data": [{"time": q["time"] - 1000 + i * 5, "open": 1.08, "close": 1.0801, "high": 1.0802, "low": 1.0799}
+                                                                  for i in range(200)]})
                     elif t.startswith('42["changeSymbol"'):
                         a = json.loads(t[2:])[1]["asset"]
                         now = time.time()
@@ -2761,6 +3377,11 @@ def _fake_po_server(got, ev):
                         got.append(("order", o))
                         if o["amount"] == 13:
                             ev_bin(sk, "failopenOrder", {"requestId": o["requestId"], "error": "amount_too_low"})
+                        elif o["amount"] == 11:   # مثل بوكت أحيانًا: النتيجة تجي بقائمة الصفقات المقفلة بس
+                            ev_bin(sk, "successopenOrder", {"requestId": o["requestId"], "id": "deal-%s" % o["requestId"], "openPrice": 1.08,
+                                                            "closeTimestamp": int(time.time()) + o["time"], "isDemo": 1})
+                            ev_bin(sk, "updateClosedDeals", [{"id": "deal-other", "profit": 50, "openPrice": 1, "closePrice": 2},
+                                                             {"id": "deal-%s" % o["requestId"], "openPrice": 1.08, "closePrice": 1.079, "profit": 0}])
                         else:
                             ev_bin(sk, "successopenOrder", {"requestId": o["requestId"], "id": "deal-%s" % o["requestId"], "openPrice": 1.08,
                                                             "closeTimestamp": int(time.time()) + o["time"], "isDemo": 1})
@@ -2903,7 +3524,30 @@ def run_tests():
         settle(srv(), f)
         globals()["AMOUNT"] = 10
         check(db_rows("SELECT status FROM trades WHERE id=?", (o3["id"],))[0][0] == "rejected", "رفض المنصة ينسجل")
+        globals()["AMOUNT"] = 11
+        o4 = place(f, "EURUSD_otc", "BUY", 60)
+        time.sleep(0.4)
+        settle(srv(), f)
+        globals()["AMOUNT"] = 10
+        r4 = db_rows("SELECT result, close FROM trades WHERE id=?", (o4["id"],))
+        check(r4 and r4[0][0] == "loss" and abs(r4[0][1] - 1.079) < 1e-9, "النتيجة من updateClosedDeals (وما يخلطها بصفقة ثانية)")
+        f.deep = {}
+        nd = f.fetch_deep("EURUSD_otc", hours=0.5)
+        check(nd > 0 and any(a["sym"] == "EURUSD_otc" for a in archive_stats()), "جلب التاريخ العميق للأرشيف")
         f.close()
+        ev["silent"] = True
+        PO_LOGINS.clear()
+        KEEPALIVE[0], KEEPALIVE[1] = 0.2, 0.6
+        fs = POFeed(SSID, urls=[url], wait=5)
+        for _ in range(40):
+            if not fs.alive():
+                break
+            time.sleep(0.1)
+        check(fs.authed is False or not fs.alive(), "يكشف الاتصال الميت (سيرفر ساكت)")
+        check(not fs.alive(), "يقفل الاتصال الساكت عشان يعيد الاتصال")
+        fs.close()
+        KEEPALIVE[0], KEEPALIVE[1] = 20.0, 90.0
+        ev["silent"] = False
         ev["real"] = True
         PO_LOGINS.clear()
         fr = POFeed(SSID, urls=[url], wait=5)
@@ -2964,6 +3608,88 @@ def run_tests():
     AUTO = False
     OPEN.clear()
     LAST.clear()
+
+    # 8) محرك الشموع الجديد (candle_ai)
+    def C(o, h, l, c):
+        return (o, h, l, c)
+    flat = [C(1.0, 1.0006, 0.9994, 1.0)] * 8
+    t_in = _mk(flat + [C(1.0, 1.0002, 0.9978, 0.998), C(0.9985, 0.9992, 0.9983, 0.999), C(0.999, 1.0012, 0.9989, 1.001)])
+    check(any(k == "three_in_up" for k, d, _ in candle_patterns(t_in)), "الثلاثة الداخلية الصاعدة")
+    lows = _mk(flat + [C(1.0, 1.0004, 0.9990, 0.9995), C(0.9995, 0.9999, 0.9993, 0.9996)] * 3 + [C(0.9996, 0.9998, 0.9980, 0.9997)])
+    rd = candle_ai.read_tf(lows, 15)
+    check(any(k in ("fake_dn", "hammer", "rej_low", "double_rej_low") and d == 1 for k, d, _w, _q in rd["patterns"]), "كسر كاذب/رفض قاع")
+    check(-1 <= rd["pressure"] <= 1 and rd["shape"], "ضغط الشموع ووصف الشمعة")
+    star3 = _mk(flat + [C(1.0, 1.0001, 0.9975, 0.9978), C(0.9977, 0.9979, 0.9974, 0.9976), C(0.9977, 0.9995, 0.9976, 0.9993),
+                        C(0.9993, 1.0004, 0.9992, 1.0003)])
+    check(any(k == "morning_star_ok" for k, d, _w, _q in candle_ai.read_tf(star3, 15)["patterns"]), "تأكيد النمط بالشمعة اللي بعده")
+    ra = candle_ai.read_all({15: star3, 30: star3, 60: star3, 300: []})
+    check(ra["score"] > 0 and ra["story"] and "الخلاصة" in ra["story"][-1] and ra["confluence"] > 0, "الاستنتاج الكامل وتوافق الأطر")
+    check(all(k in candle_ai.PATTERN_AR for k in candle_ai.KIND) and len(candle_ai.PATTERN_AR) >= 44, "أسماء كل الأنماط")
+
+    # 9) بروتوكول بوكت: صيغ التاريخ ومحاذاة الساعة
+    th = parse_history({"asset": "X", "period": 5, "data": [{"time": 1000, "open": 1, "close": 2, "high": 2.5, "low": 0.5}]})
+    check(len(th) == 4 and th[0] == (1000, 1) and th[-1][1] == 2 and min(p for _, p in th) == 0.5, "تاريخ بصيغة القواميس")
+    check(len(parse_history({"history": [[1700000000000, 1.1], [1700000001, 1.2, None]]})) == 2, "تاريخ تيكات + ملّي ثانية")
+    sr = Series()
+    now_ = 1.7e9
+    sr.merge([(now_ - 7200 - 600 + i, 1.0 + i * 1e-6) for i in range(600)])   # تاريخ بتوقيت UTC
+    sr.add(now_, 1.0006)                                                       # لحظي بتوقيت السيرفر (+2 ساعة)
+    check(sr.shift == 7200 and sr.span() < 700 and len(sr.candles(15, 100)) >= 35, "محاذاة التاريخ مع اللحظي (فرق ساعتين)")
+    sr2 = Series()
+    sr2.add(now_, 1.0)
+    sr2.merge([(now_ - 300 + i, 1.0) for i in range(299)])
+    check(sr2.shift == 0 and sr2.span() >= 299, "بدون فرق توقيت = ما يحرك شي")
+
+    # 10) الحكم + توقيت الدخول
+    brj = Brain()
+    for b in BOT_IDS:
+        brj.bot[b][60] = [80.0, 100.0]          # كل المحللين صادقين 80%
+    anj = {"votes": {b: (0.6 if i % 2 else -0.6) for i, b in enumerate(BOT_IDS)}, "cscore": 0.0, "er": 0.3}
+    check(not deliberate(brj, anj, "BUY", 60)["ok"], "الحكم: المحللين مختلفين = ينتظر")
+    anj["votes"] = {b: 0.6 for b in BOT_IDS}
+    jd = deliberate(brj, anj, "BUY", 60)
+    check(jd["ok"] and jd["agree"] > 0.99 and not deliberate(brj, dict(anj, cscore=-0.9), "BUY", 60)["ok"], "الحكم: اتفاق = يدخل، والشموع تعاكس بقوة = لا")
+    brj.bot["trend"][60] = [10.0, 100.0]        # محلل عكسي: النظام يقلب رأيه
+    check(deliberate(brj, dict(anj, votes={"trend": -0.8}), "BUY", 60)["ok"], "الحكم يقلب رأي المحلل العكسي")
+    check(EntryTimer.trigger("pullback", "BUY", 1.0, 0.01, 0, 1, 0.996) and not EntryTimer.trigger("pullback", "BUY", 1.0, 0.01, 0, 1, 1.0)
+          and EntryTimer.trigger("pullback", "BUY", 1.0, 0.01, 0, 13, 1.0) and EntryTimer.trigger("candle", "SELL", 1, 1, 14.0, 15.2, 1)
+          and not EntryTimer.trigger("candle", "SELL", 1, 1, 15.5, 20.0, 1), "شروط لحظة الدخول")
+    tm = EntryTimer()
+    tm.stats["now"][60], tm.stats["pullback"][60], tm.stats["candle"][60] = [22, 50], [32, 50], [23, 50]
+    tm.stats["now"][30], tm.stats["pullback"][30] = [25, 50], [26, 50]
+    check(tm.best_mode(60) == "pullback" and tm.best_mode(30) == "now" and tm.best_mode(15) == "now", "يختار توقيت الدخول الأفضل بس لما الفرق واضح")
+    tm2 = EntryTimer()
+    tser = Series()
+    tm2.observe("X", "BUY", 15, 1.0, 0.01, 5000.0)
+    for i in range(100):                        # السعر ينزل شوي (ارتداد) وبعدين يطلع
+        tser.add(5000.0 + i, 1.0 + (0.0 if i < 3 else -0.01 if i < 17 else 0.02))
+        tm2.update(lambda _s: tser, 5000.0 + i)
+    check(sum(tm2.stats[m][15][1] for m in tm2.MODES) == 3 and not tm2.shadow, "يقيّم طرق الدخول الثلاث على الورق")
+    check(tm2.stats["now"][15][0] == 0 and tm2.stats["pullback"][15][0] == 1, "الدخول بعد الارتداد كسب والفوري خسر بهالمثال")
+
+    # 11) الأرشيف: حفظ ← تعلّم ← اختبار أمين ← استيراد CSV
+    a_ticks = [(t0 + i, p) for i, (_t, p) in enumerate(ticks)]
+    check(archive_ticks("SIM_otc", a_ticks, "po") > 2000 and archive_stats()[0]["sym"] == "SIM_otc", "حفظ الشارت بالأرشيف")
+    check(len(archive_segments("SIM_otc")) == 1, "مقاطع الأرشيف")
+    old_eval = MIN_EVAL
+    MIN_EVAL = 100
+    bt = backtest(["SIM_otc"], log=lambda *a: None, payout=0.9)
+    MIN_EVAL = old_eval
+    check(bt["trades"] > 20 and bt["rate"] is not None and bt["verdict"], "الاختبار الأمين على بيانات ما شافها (%s صفقة، فوز %s%%)" % (bt["trades"], bt["rate"]))
+    brx = Brain()
+    check(learn_from_archive(["SIM_otc"], log=lambda *a: None, brain=brx) > 1000 and brx.ev[60]["n"] > 0, "التعلّم من أرشيف بوكت")
+    n_before = BRAIN.samples
+    cover("SIM_otc", 0, 4e9)
+    learn_from_archive(["SIM_otc"], log=lambda *a: None)
+    check(BRAIN.samples == n_before, "ما يتعلّم من نفس الشارت مرتين")
+    PRE["running"] = False
+    csvp = os.path.join(tmp, "old_chart.csv")
+    with open(csvp, "w", encoding="utf-8") as f_:
+        f_.write("time,open,high,low,close\n")
+        for i in range(300):
+            f_.write("2025-01-01T00:%02d:%02dZ,1.1,1.2,1.0,1.15\n" % (i // 60, i % 60) if i < 3600 else "")
+    nrow, per = import_csv(csvp, "OLD_otc", log=lambda *a: None)
+    check(nrow == 300 and per == 1, "استيراد شارت قديم CSV")
 
     # 7) الصفحة والإعدادات
     check(apply_setting("AMOUNT", "25")[0] and AMOUNT == 25 and not apply_setting("MIN_CONF", "0.99")[0], "الإعدادات وحدودها")
