@@ -6,3 +6,5 @@ settings.json
 *.db-shm
 history/
 po_probe.txt
+inbox/
+ai_backups/

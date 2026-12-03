@@ -51,7 +51,7 @@ try:
 except Exception:
     pass
 
-VERSION = "4.0"
+VERSION = "5.0"
 
 # ============ الإعدادات (تتغير من الصفحة، وتنحفظ في settings.json) ============
 PORT = 8000
@@ -78,6 +78,11 @@ ENTRY_SMART = True       # توقيت الدخول الذكي: البوت يتع
 DEEP_HOURS = 6           # كم ساعة تاريخ قديم يجيب من بوكت لكل سوق ويحفظه بالأرشيف (0 = لا)
 ARCHIVE_DAYS = 120       # كم يوم يحتفظ بأرشيف شموع بوكت
 MIN_EXP = 0.45           # دفتر الخبرة: لو المواقف المشابهة كان القرار فيها صح أقل من هذا ← ما يدخل
+AI_ENABLED = True        # 🧠 نظام الذكاء الذاتي (وكلاء يبحثون ويبتكرون ويختبرون)
+AI_ONLINE = True         # يسمح للباحث يقرأ arXiv/Wikipedia (مجاني)
+AI_LLM = True            # يستخدم نموذج لغوي محلي (Ollama) لو موجود
+AI_EVOLVE = True         # التطور الذاتي الآمن لإعدادات البحث
+AI_TRADE = False         # (لكل حساب) تنفيذ صفقات الاستراتيجيات المثبتة على الحساب التجريبي
 
 SETTINGS = {   # الاسم: (النوع، أقل، أعلى، الوصف)
     "AUTO": (bool, None, None, "التداول التلقائي"),
@@ -98,6 +103,11 @@ SETTINGS = {   # الاسم: (النوع، أقل، أعلى، الوصف)
     "DEEP_HOURS": (int, 0, 48, "ساعات التاريخ العميق"),
     "ARCHIVE_DAYS": (int, 0, 3650, "أيام الأرشيف"),
     "MIN_EXP": (float, 0.0, 0.6, "أقل نجاح بالمواقف المشابهة"),
+    "AI_ENABLED": (bool, None, None, "نظام الذكاء الذاتي"),
+    "AI_ONLINE": (bool, None, None, "بحث الإنترنت للذكاء"),
+    "AI_LLM": (bool, None, None, "النموذج اللغوي المحلي"),
+    "AI_EVOLVE": (bool, None, None, "التطور الذاتي"),
+    "AI_TRADE": (bool, None, None, "تنفيذ صفقات الذكاء (ديمو)"),
 }
 
 SIM = "--sim" in sys.argv
@@ -2553,7 +2563,7 @@ BT = {}
 
 # ============ الإعدادات ============
 USER_KEYS = ("AUTO", "AMOUNT", "MAX_OPEN", "MAX_PER_HOUR", "DAILY_STOP_LOSS", "DAILY_TAKE_PROFIT",
-             "LOSS_STREAK_PAUSE", "PAUSE_MIN", "MIN_PAYOUT", "MIN_CONF", "ENTRY_SMART", "TG_SIGNALS")   # كل حساب له قيمه
+             "LOSS_STREAK_PAUSE", "PAUSE_MIN", "MIN_PAYOUT", "MIN_CONF", "ENTRY_SMART", "TG_SIGNALS", "AI_TRADE")   # كل حساب له قيمه
 TG_ADMINS = []      # Chat ID المسؤولين (يوافقون على المستخدمين الجدد)
 TUNNEL = True       # رابط عام للتطبيق داخل تيليجرام (عن طريق cloudflared — مجاني وبدون حساب)
 PUBLIC_URL = ""     # لو عندك رابط https خاص فيك (اختياري)
@@ -2662,6 +2672,7 @@ class Account:
         s.open, s.pending, s.signals = {}, {}, {}
         s.risk = {"paused_until": 0.0, "streak": 0, "why": ""}
         s.hour = deque(maxlen=200)
+        s.ai_hour = deque(maxlen=60)
         s.conn, s.err, s.need_ssid = "يبدأ…", "", not s.ssid
         s.reconnect, s.dead, s.tries, s.sig_t = False, False, 0, 0.0
         s.ui, s.thread = {}, None
@@ -3150,7 +3161,14 @@ class TGBot:
             else:
                 threading.Thread(target=s._link, args=(acc, txt), daemon=True).start()
             return
+        if txt and not txt.startswith("/") and acc.ui.get("await") == "ai_search" and AI[0] is not None:
+            acc.ui.pop("await", None)
+            from zintchi_ai import tg as ai_tg
+            return s.send(uid, ai_tg.search_reply(AI[0], txt), [[B("🔎 بحث ثاني", "ai:ks"), B("🧠 المركز", "ai")]])
         cmd = txt.split()[0].split("@")[0].lower() if txt.startswith("/") else ""
+        if cmd == "/ai":
+            sc, _ = s.scr_ai(acc, "ai")
+            return s.show(acc, *sc)
         if cmd in ("/auto_on", "/on"):
             s._auto(acc, True)
         elif cmd in ("/auto_off", "/off"):
@@ -3251,6 +3269,8 @@ class TGBot:
             scr = s.scr_link(acc)
         elif k == "rep":
             scr = (day_report_html(acc), [[B("⬅️ رجوع", "home")]])
+        elif k == "ai":
+            scr, toast = s.scr_ai(acc, data)
         elif k == "users" and acc.role == "admin":
             scr = s.scr_users(acc)
         elif k in ("ap", "rj", "bl", "ub") and acc.role == "admin" and len(p) > 1:
@@ -3280,6 +3300,20 @@ class TGBot:
             s.show(acc, scr[0], scr[1], mid)
 
     # ---------- الشاشات ----------
+    def scr_ai(s, acc, data="ai"):
+        if AI[0] is None:
+            return ("🧠 نظام الذكاء مو شغّال%s" % ((" — " + html_esc(STATE["error"])) if "الذكاء" in STATE["error"] else ""), [[B("⬅️ رجوع", "home")]]), ""
+        from zintchi_ai import tg as ai_tg
+        try:
+            text, kb, toast = ai_tg.screen(AI[0], AIHost(), data, {"uid": acc.uid, "admin": acc.role == "admin", "ai_trade": bool(acc.get("AI_TRADE"))})
+        except Exception as e:
+            import traceback
+            traceback.print_exc()
+            return ("❗ خطأ بلوحة الذكاء: %s" % html_esc(str(e)), [[B("⬅️ رجوع", "ai"), B("🏠 الرئيسية", "home")]]), ""
+        if text is None:
+            return None, toast
+        return (text, kb), toast
+
     def _app_row(s):
         return [[BW("📱 افتح التطبيق (الواجهة الكاملة)", APP_URL[0])]] if APP_URL[0] else []
 
@@ -3310,6 +3344,8 @@ class TGBot:
               [B("📡 الأسواق والتحليل", "mk"), B("📒 صفقاتي", "tr")],
               [B("📓 دفتر الصح والغلط", "jr"), B("🧠 العقل", "ln")],
               [B("⚙️ الإعدادات", "set"), B("🔗 ربط الحساب", "link")]]
+        if AI[0] is not None:
+            kb.insert(3, [B("🧠 AUTONOMOUS AI CENTER", "ai")])
         if hv:
             kb.insert(1, [B("🎯 تحليل أقوى فرصة", "an:" + hv["sym"])])
         if acc.role == "admin":
@@ -3566,8 +3602,10 @@ def _place(acc, sym, sig, dur, conf=None, kind="auto", why=""):
             journal_add("trade", sym, o["asset"], LAST.get(sym), dur, sig, conf, o["id"], acc.uid)
         except sqlite3.Error:
             pass
-        if kind == "auto":
+        if kind in ("auto", "ai"):
             acc.hour.append(time.time())
+        if kind == "ai":
+            acc.ai_hour.append(time.time())
     else:
         notify_user(acc, "⚠️ المنصة ما قبلت الصفقة (%s %s): %s" % (o["asset"], sig_ar(sig), html_esc(o["msg"])))
     return o
@@ -3577,7 +3615,8 @@ def opened_msg(o):
     return ("%s <b>%s</b>\n⏱ المدة: <b>%s</b>\n💵 المبلغ: %.2f$ (ديمو)%s%s\n%s") % (
         sig_ar(o["sig"]), html_esc(o["asset"]), dur_ar(o["dur"]), o["amount"],
         "\n🎯 الثقة: %.0f%%" % (100 * o["conf"]) if o.get("conf") else "",
-        "\n💡 " + html_esc(o["why"]) if o.get("why") else "", "🤖 دخلها البوت بنفسه" if o.get("kind") == "auto" else "👆 صفقة يدوية")
+        "\n💡 " + html_esc(o["why"]) if o.get("why") else "", "🤖 دخلها البوت بنفسه" if o.get("kind") == "auto" else "🧠 دخلها نظام الذكاء (استراتيجية مثبتة)" if o.get("kind") == "ai"
+        else "👆 صفقة يدوية")
 
 
 def settle_all(now):
@@ -3645,7 +3684,7 @@ def _settle(acc, now, evs):
             les = ""
         if res in ("win", "loss"):
             BRAIN.trade_result(o["dur"] if o["dur"] in HORIZONS else min(HORIZONS, key=lambda h: abs(h - o["dur"])), res == "win")
-            if o.get("kind") == "auto":
+            if o.get("kind") in ("auto", "ai"):
                 acc.risk["streak"] = 0 if res == "win" else acc.risk["streak"] + 1
                 if acc.risk["streak"] >= acc.get("LOSS_STREAK_PAUSE"):
                     acc.risk["paused_until"] = time.time() + acc.get("PAUSE_MIN") * 60
@@ -4196,6 +4235,8 @@ def loop():
                         LAST.pop(k, None)
                 analyze_step(feed, now)
             settle_all(now)
+            if AI[0] is not None and feed is not None:
+                AI[0].live_step(now)
             pick = signal_pick(now) if feed is not None else None
             for acc in accounts():
                 if acc.can_trade():
@@ -4370,7 +4411,7 @@ def api_state(acc=None, full=True, local=True):
            "me": acc.view() if acc else None, "today": today_stats(uid), "markets": market_view(feed, acc) if feed else [],
            "hero": hero_view(), "brain": BRAIN.summary(), "trades": trades, "horizons": list(HORIZONS), "timer": TIMER.summary(),
            "journal": journal_summary(40, uid), "app_url": APP_URL[0], "data": feed.info() if feed else None,
-           "limits": {k: SETTINGS[k][1:3] for k in USER_KEYS}, "labels": {k: SETTINGS[k][3] for k in SETTINGS}}
+           "limits": {k: SETTINGS[k][1:3] for k in USER_KEYS}, "labels": {k: SETTINGS[k][3] for k in SETTINGS}, "ai": ai_view()}
     if full:
         out.update(users=[dict(a.view(), today=today_stats(a.uid), created=hms(a.created)) for a in
                           sorted(accounts(), key=lambda a: ({"pending": 0, "admin": 1, "user": 2, "blocked": 3}.get(a.role, 4), a.created))],
@@ -4743,6 +4784,7 @@ table{width:100%;border-collapse:collapse;font-size:13.5px}td,th{padding:7px 4px
   <div class="mut">التوكن ينحفظ على الجهاز اللي شغّال عليه البوت بس. لا تسوي تسجيل خروج من الموقع بعد الربط.</div></div>
  <div class="card opp" id="opp"></div>
  <div class="card"><h2>🧠 العقل بسرعة <span class="mut" id="brS"></span></h2><div id="brQ"></div></div>
+ <div class="card hide" id="aiCard"><h2>🧠 AUTONOMOUS AI <span class="mut" id="aiS"></span></h2><div id="aiQ"></div></div>
 </section>
 
 <!-- 📡 الأسواق -->
@@ -4835,7 +4877,13 @@ function render(){const d=D,me=d.me||{};
    <div class="btns" style="margin-top:10px"><button class="btn-buy" onclick="trade('${esc(h.sym)}','BUY',${h.h})">▲ شراء ${dur(h.h)}</button><button class="btn-sell" onclick="trade('${esc(h.sym)}','SELL',${h.h})">▼ بيع ${dur(h.h)}</button></div>`
    :`<h2>🎯 أقوى فرصة</h2><div class="mut">${d.data?"يجمع بيانات ويحلّل… أول قراءة تطلع خلال ثواني.":"ينتظر أسعار المنصة (أول ما يتصل أي حساب)."}</div>`;
   const b=d.brain,rd=b.horizons.filter(x=>x.ready);$("brS").textContent=b.samples.toLocaleString()+" موقف";
-  $("brQ").innerHTML=`<div class="row">${b.horizons.map(x=>`<span class="tag ${x.ready?"g":x.blocked?"r":""}">${dur(x.h)} ${x.acc!=null?x.acc+"%":"…"}</span>`).join("")}</div><div class="mut">${rd.length?"المدد الجاهزة للتداول: "+rd.map(x=>dur(x.h)).join("، "):"لسا يتعلّم — التلقائي ما يدخل لين تجهز مدة."}</div>`}
+  $("brQ").innerHTML=`<div class="row">${b.horizons.map(x=>`<span class="tag ${x.ready?"g":x.blocked?"r":""}">${dur(x.h)} ${x.acc!=null?x.acc+"%":"…"}</span>`).join("")}</div><div class="mut">${rd.length?"المدد الجاهزة للتداول: "+rd.map(x=>dur(x.h)).join("، "):"لسا يتعلّم — التلقائي ما يدخل لين تجهز مدة."}</div>`;
+  const ai=d.ai;$("aiCard").classList.toggle("hide",!ai);if(ai&&!ai.err){$("aiS").textContent=ai.enabled?"شغّال":"متوقف";
+   $("aiQ").innerHTML=`<div class="row"><span class="tag g">🤖 ${ai.agents} وكيل (${ai.active} نشط${ai.specialists?" · "+ai.specialists+" متخصص":""})</span><span class="tag">📋 ${ai.queued} بالطابور · ${ai.done_24h} خلصت اليوم</span><span class="tag">🧩 ${ai.skills} مهارة</span><span class="tag">📚 ${ai.knowledge} معرفة</span></div>
+   <div class="row"><span class="tag">⚗️ ${ai.strategies} استراتيجية</span><span class="tag ${ai.promising?"g":""}">🟡 واعدة ${ai.promising}</span><span class="tag ${ai.validated?"g":""}">🟢 مثبتة ${ai.validated}</span><span class="tag">📡 مباشر ${ai.forward}</span><span class="tag ${ai.live?"g":""}">💹 تنفيذ ${ai.live}</span><span class="tag">🧪 ${ai.experiments} تجربة</span></div>
+   <div class="mut">${ai.data.ok?(ai.data.real?"البيانات: "+ai.data.n+" مجموعة ("+ai.data.real+" حقيقية)":"⚠️ البيانات المتاحة محاكاة بس — ما تنحسب دليل"):"⚠️ "+esc(ai.data.why)} · النموذج: ${ai.model.length?esc(ai.model.join("، ")):"بدون (قواعد وإحصاء)"}</div>
+   <details><summary>📜 آخر النشاط</summary><ul>${ai.log.map(x=>"<li>#"+x[0]+" "+x[1]+" — "+esc(x[4])+"</li>").join("")}</ul></details>
+   <div class="mut">اللوحة الكاملة (17 صفحة) بتيليجرام: زر «🧠 AUTONOMOUS AI CENTER» أو /ai</div>`}}
  if(tab=="mk"){const box=$("mks");if(!d.markets.length)box.innerHTML='<div class="card mut">'+(d.data?"ينتظر أسعار الأسواق…":"ينتظر الاتصال…")+"</div>";else{
   box.innerHTML=d.markets.map((m,i)=>{const b=m.best,ready=(m.hz||[]).filter(h=>h.ok).length;
    const sig=b?`<div class="sig ${b.ok?b.dir:""}">${b.dir=="BUY"?"▲ شراء":"▼ بيع"} · ${durL(b.h)} · ${b.conf}%${b.ok?"":" · الحكم: ننتظر"}</div>`:`<div class="sig">${m.hz?(ready?"ما فيه فرصة قوية الحين":"يتعلّم… (جاهزة: "+ready+")"):"يجمع بيانات…"}</div>`;
@@ -4908,6 +4956,182 @@ tick();setInterval(tick,2500);
 </script></body></html>"""
 
 
+# ============ 🧠 ZINTCHI AUTONOMOUS TRADING INTELLIGENCE (zintchi_ai) ============
+# الطبقات: بيانات السوق (هذا المحوّل يقرأ الأرشيف والأسعار الحية) ← التحليل والاستراتيجيات (zintchi_ai) ← المخاطر (وكيل المخاطر + LIMITS المحمية
+# + حدود حسابك اليومية) ← التداول المباشر (core.live_step) ← المنفّذ (نفس place() اللي يستخدمها البوت — على حسابك التجريبي).
+AI = [None]
+AI_DB = "zintchi_ai_sim.db" if SIM else "zintchi_ai.db"     # المحاكاة ما تختلط بمعرفة السوق الحقيقي
+
+
+class AIHost:
+    """محوّل بين نظام الذكاء والبوت: البيانات الحقيقية، الحسابات، وتنفيذ الصفقات. ما يخترع أي سعر."""
+    DAYS = 4
+
+    def __init__(s):
+        s._lb = {}
+
+    def now(s):
+        return srv()
+
+    def datasets(s):
+        out = []
+        try:
+            _bars_table()
+            since = int(time.time()) - s.DAYS * 86400
+            for sym, src, n in db_rows("SELECT sym, CASE WHEN src='sim' THEN 'sim' ELSE src END, COUNT(*) FROM bars WHERE per=5 AND t>=? "
+                                       "GROUP BY sym, CASE WHEN src='sim' THEN 'sim' ELSE src END ORDER BY COUNT(*) DESC LIMIT 8", (since,)):
+                if n < 2000:
+                    continue
+                if src == "sim":
+                    rows = db_rows("SELECT t, o, h, l, c FROM bars WHERE sym=? AND per=5 AND t>=? AND src='sim' ORDER BY t", (sym, since))
+                else:
+                    rows = db_rows("SELECT t, o, h, l, c FROM bars WHERE sym=? AND per=5 AND t>=? AND src!='sim' ORDER BY t", (sym, since))
+                f = FEED_REF[0]
+                pay = f.payout(sym) if f is not None and src != "sim" else None
+                out.append(("%s:%s" % (src, sym), sym, "po" if src in ("po", "live") else src, [list(r) for r in rows], pay))
+        except sqlite3.Error:
+            pass
+        if os.path.isdir(HIST_DIR):           # تاريخ عالمي حقيقي (Dukascopy/Binance) لو حمّلته
+            for nm in sorted(os.listdir(HIST_DIR))[:4]:
+                d = os.path.join(HIST_DIR, nm)
+                files = sorted(f for f in os.listdir(d) if f.endswith(".z"))[-3:] if os.path.isdir(d) else []
+                rows = []
+                for fn in files:
+                    try:
+                        with open(os.path.join(d, fn), "rb") as fh:
+                            rows += json.loads(zlib.decompress(fh.read()).decode())
+                    except (OSError, ValueError, zlib.error):
+                        continue
+                if len(rows) >= 2000:
+                    src = "binance" if nm.startswith(("BTC", "ETH")) else "duka"
+                    out.append(("hist:%s" % nm, nm, src, rows, None))
+        return out
+
+    def live_symbols(s):
+        f = FEED_REF[0]
+        return [x for x in list(f.watch) if f.fresh(x, 20)] if f is not None else []
+
+    def live_bars(s, sym):
+        """أرشيف آخر 12 ساعة (من قاعدة البيانات، يتحدّث كل دقيقة) + آخر الشموع الحية من الذاكرة."""
+        f = FEED_REF[0]
+        c = s._lb.get(sym)
+        if c is None or time.time() - c[0] > 60:
+            try:
+                rows = db_rows("SELECT t, o, h, l, c FROM bars WHERE sym=? AND per=5 AND t>=? ORDER BY t", (sym, int(time.time()) - 43200))
+            except sqlite3.Error:
+                rows = []
+            c = s._lb[sym] = (time.time(), [list(r) for r in rows])
+        rows = c[1]
+        live = [list(x) for x in f.ser(sym).candles(5, 400, closed=True)] if f is not None else []
+        last = rows[-1][0] if rows else 0
+        return rows + [b for b in live if b[0] > last]
+
+    def price_at(s, sym, t):
+        f = FEED_REF[0]
+        if f is None:
+            return None
+        ser = f.ser(sym)
+        lt, _ = ser.last()
+        if lt is None or lt < t:
+            return None
+        return ser.price_at(t)
+
+    def ai_accounts(s):
+        return [a for a in accounts() if a.can_trade() and a.get("AI_TRADE") and (a.authed() or SIM)]
+
+    def acc_state(s, acc):
+        now = time.time()
+        return {"demo": SIM or acc.authed(), "ai_hour": len([t for t in acc.ai_hour if now - t < 3600]), "open": len(acc.open) + len(acc.pending),
+                "pnl": today_stats(acc.uid)["pnl"], "stop_loss": acc.get("DAILY_STOP_LOSS")}
+
+    def acc_id(s, acc):
+        return acc.uid
+
+    def place(s, acc, sym, sig, dur, why):
+        blk = risk_block(acc, srv())            # حدود حسابك (الخسارة اليومية، الهدف، الراحة…) تنطبق على الذكاء بعد
+        if blk:
+            return False, None, blk
+        o = place(acc, sym, sig, dur, None, "ai", why)
+        return o["status"] != "rejected", o["id"], o.get("msg") or o["status"]
+
+    def trade_result(s, tid):
+        r = db_rows("SELECT result FROM trades WHERE id=?", (tid,))
+        return r[0][0] if r and r[0][0] in ("win", "loss", "tie") else None
+
+    def payout_ref(s):
+        return PAYOUT_REF[0]
+
+    def button(s, t, d):
+        return B(t, d)
+
+    def set_user_ai(s, uid, on):
+        acc = get_acc(uid)
+        if acc is None:
+            return False, "حساب غير موجود"
+        if on and not (acc.authed() or SIM):
+            return False, "اربط حساب بوكت (الديمو) أول"
+        ok, msg = acc.set("AI_TRADE", bool(on))
+        return ok, ("✅ تنفيذ صفقات الذكاء مفعّل (ديمو، بعد فحص المخاطر)" if on else "⏹ تنفيذ صفقات الذكاء مطفي") if ok else msg
+
+    def toggle_ai(s, key):
+        if key not in ("AI_ENABLED", "AI_ONLINE", "AI_LLM", "AI_EVOLVE"):
+            return False, "إعداد غير معروف"
+        apply_setting(key, not globals()[key])
+        save_settings()
+        ai_apply()
+        return True, "%s: %s" % (SETTINGS[key][3], "✓" if globals()[key] else "✗")
+
+    def await_text(s, uid, what):
+        acc = get_acc(uid)
+        if acc is not None:
+            acc.ui["await"] = what
+
+
+def ai_apply():
+    c = AI[0]
+    if c is None:
+        return
+    c.enabled, c.online, c.evo_enabled = AI_ENABLED, AI_ONLINE, AI_EVOLVE
+    c.research.online = AI_ONLINE
+    c.router.enabled = AI_LLM
+    c.router.t_probe = 0
+
+
+def ai_start(start_threads=True):
+    """يشغّل نظام الذكاء (لو فشل لأي سبب، البوت الأساسي يكمل عادي ويظهر الخطأ)."""
+    try:
+        import zintchi_ai
+        c = zintchi_ai.Core(host=AIHost(), path=AI_DB, online=AI_ONLINE, llm=AI_LLM, inbox="inbox", backup_dir="ai_backups", evo=AI_EVOLVE,
+                            enabled=AI_ENABLED)
+        AI[0] = c
+        if start_threads:
+            c.start()
+        return c
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        STATE["error"] = "نظام الذكاء ما اشتغل: %s" % e
+        return None
+
+
+def ai_view():
+    c = AI[0]
+    if c is None:
+        return None
+    try:
+        d = c.dashboard()
+    except Exception as e:
+        return {"err": str(e)}
+    st = d["strategies"]
+    return {"enabled": d["enabled"], "agents": d["agents"], "active": d["active"], "trial": d["trial"], "specialists": d["specialists"],
+            "queued": d["queued"], "done_24h": d["done_24h"], "failed_24h": d["failed_24h"], "knowledge": d["knowledge"]["total"],
+            "skills": d["skills"]["approved"], "strategies": d["n_strat"], "promising": st.get("promising", 0), "validated": st.get("validated", 0),
+            "forward": st.get("forward", 0), "live": st.get("live", 0), "experiments": d["experiments"], "hypotheses": d["hypotheses"],
+            "live_paper": d["live_paper"], "live_exec": d["live_exec"], "data": d["data"], "model": [m["name"] for m in d["model"]["models"]],
+            "ram_free": d["res"]["ram_free"], "gpu": d["res"].get("gpu"), "last_learn": d["last_learn"], "last_evolution": d["last_evolution"],
+            "log": [[i, hms(ts), k, a, m[:140]] for i, ts, k, a, ref, m in c.st.activity(8)]}
+
+
 # ============ التشغيل ============
 def serve():
     for port in (PORT, PORT + 1, PORT + 2, PORT + 3):
@@ -4959,6 +5183,9 @@ def main():
     url = "http://localhost:%d" % port
     print("Zintchi Pocket %s — الصفحة: %s %s" % (VERSION, url, "(محاكاة)" if SIM else ""))
     print("الحسابات: %d · تيليجرام: %s" % (len(ACCOUNTS), "شغّال" if TG_TOKEN else "غير مربوط (من الصفحة ← الإعدادات)"))
+    if AI_ENABLED and "--no-ai" not in sys.argv:
+        c = ai_start()
+        print("🧠 نظام الذكاء: %s" % ("شغّال — %d وكيل" % len(c.agents) if c else "ما اشتغل (شوف الخطأ فوق) — البوت يكمل بدونه"))
     start_tg()
     threading.Thread(target=tunnel_loop, args=(port,), daemon=True).start()
     threading.Thread(target=loop, daemon=True).start()
@@ -4974,6 +5201,8 @@ def main():
     except KeyboardInterrupt:
         print("يحفظ التعلّم…")
         brain_save()
+        if AI[0] is not None:
+            AI[0].stop(5)
         p = TUN.get("proc")
         if p is not None:
             try:
@@ -5218,6 +5447,108 @@ def _test_multi(check, an12, br):
         TGBOT = None
         TG_TOKEN = old_tok
         TG_ADMINS[:] = old_adm
+
+
+def _test_ai(check, tmp):
+    global TGBOT, TG_TOKEN, AI_DB
+    import zintchi_ai.tests as ai_tests
+    n = ai_tests.run(verbose=False)
+    check(n >= 100, "اختبارات نظام الذكاء الكاملة (%d فحص)" % n)
+    old_db, old_tok, old_adm = AI_DB, TG_TOKEN, TG_ADMINS[:]
+    AI_DB = os.path.join(tmp, "ai_int.db")
+    cwd = os.getcwd()
+    os.chdir(tmp)
+    try:
+        c = ai_start(start_threads=False)
+        check(c is not None and len(c.agents) == 16, "الذكاء يشتغل داخل البوت")
+        # البيانات من أرشيف البوت (الحقيقي منفصل عن المحاكاة)
+        t0 = int(time.time()) - 3 * 3600
+        archive_bars("AIX_otc", [[t0 + 5 * i, 1.0, 1.001, 0.999, 1.0 + 0.0001 * ((i * 7) % 13)] for i in range(2500)], "live")
+        archive_bars("AIS_otc", [[t0 + 5 * i, 1.0, 1.001, 0.999, 1.0 + 0.0001 * ((i * 5) % 11)] for i in range(2500)], "sim")
+        ds = {d[0]: d for d in AIHost().datasets()}
+        check("live:AIX_otc" in ds and ds["live:AIX_otc"][2] == "po" and ds["sim:AIS_otc"][2] == "sim" and len(ds["live:AIX_otc"][3]) == 2500,
+              "الذكاء يقرا أرشيف البوت ويفصل الحقيقي عن المحاكاة")
+        c.reload_datasets()
+        check(any(d.real for d in c.datasets()) and any(not d.real for d in c.datasets()), "مجموعات البيانات موسومة حقيقي/محاكاة")
+
+        # المنفّذ: صفقة الذكاء تمر بنفس محرك صفقات البوت + حدود الحساب
+        class AF(BaseFeed):
+            name = "pocket"
+
+            def __init__(s):
+                BaseFeed.__init__(s)
+                s.authed, s.balance = True, 1000.0
+                s.catalog["AIX_otc"] = {"id": "AIX_otc", "name": "AIX", "pay": 0.9, "open": True}
+
+            def buy(s, sym, sig, amount, dur, why=""):
+                return {"id": secrets.token_hex(4), "sym": sym, "asset": sym, "sig": sig, "amount": float(amount), "dur": int(dur), "t": srv(),
+                        "exp": srv() + dur, "status": "accepted", "msg": "", "why": why, "open_price": 1.0}
+        acc = Account("555", "AI tester", "user")
+        acc.feed = AF()
+        ACCOUNTS[acc.uid] = acc
+        h = AIHost()
+        check(not h.set_user_ai("nobody", True)[0] and h.set_user_ai("555", True)[0] and acc.get("AI_TRADE") and h.ai_accounts() == [acc],
+              "تفعيل تنفيذ الذكاء لكل حساب لحاله")
+        okp, tid, msg = h.place(acc, "AIX_otc", "BUY", 60, "🧠 test")
+        row = db_rows("SELECT kind, sig, dur, uid FROM trades WHERE id=?", (tid,))
+        check(okp and row and row[0] == ("ai", "BUY", 60, "555") and tid in acc.open, "صفقة الذكاء تتنفذ فعليًا عبر محرك الصفقات (ديمو)")
+        st_ = h.acc_state(acc)
+        check(st_["ai_hour"] == 1 and st_["open"] == 1 and len(acc.hour) == 1 and st_["demo"], "صفقات الذكاء تنحسب بحدود الحساب")
+        check(c.agent("risk").gate(st_, 1) is not None, "المخاطر تمنع صفقة ثانية وفيه صفقة مفتوحة")
+        acc.open.clear()
+        acc.risk["paused_until"] = time.time() + 600
+        okp2, _, why2 = h.place(acc, "AIX_otc", "SELL", 60, "x")
+        check(not okp2 and "يرتاح" in why2, "حدود حسابك اليومية تنطبق على الذكاء بعد")
+        acc.risk["paused_until"] = 0
+        acc.feed.real_seen = True
+        check(not acc.authed() and not h.acc_state(acc)["demo"] and h.ai_accounts() == [], "الحساب الحقيقي = ما فيه تنفيذ للذكاء")
+        acc.feed.real_seen = False
+        # تيليجرام
+        tok = "123456:" + "A" * 35
+        TG_TOKEN = tok
+        TG_ADMINS[:] = ["111"]
+        calls = []
+        bot = TGBot(tok, start=False)
+        bot.api = lambda m, p=None, timeout=35: (calls.append((m, p or {})), {"ok": True, "result": {}})[1]
+        TGBOT = bot
+        adm = user_add("111", "admin", "admin", start=False)
+
+        def cbq(uid, data):
+            return {"update_id": 2, "callback_query": {"id": "q", "from": {"id": int(uid)}, "data": data, "message": {"message_id": 5}}}
+        bot.handle({"update_id": 1, "message": {"message_id": 1, "chat": {"id": 111, "type": "private"}, "from": {"id": 111}, "text": "/start"}})
+        check(any("ai" in json.dumps(p.get("reply_markup", {})) and "AUTONOMOUS AI CENTER" in json.dumps(p.get("reply_markup", {}), ensure_ascii=False)
+                  for m, p in calls if m == "sendMessage"), "زر 🧠 AUTONOMOUS AI CENTER بالقائمة الرئيسية")
+        calls.clear()
+        import zintchi_ai.tg as ai_tg
+        for d_ in ["ai"] + [p_ for p_, _ in ai_tg.PAGES] + ["ai:a:risk"]:
+            bot.handle(cbq("111", d_))
+        edits = [p for m, p in calls if m == "editMessageText"]
+        check(len(edits) == len(ai_tg.PAGES) + 2 and not bot.err and all("خطأ بلوحة الذكاء" not in p["text"] for p in edits), "كل صفحات مركز الذكاء تفتح من تيليجرام")
+        calls.clear()
+        bot.handle(cbq("555", "ai:ap:creator"))
+        check(c.agent("creator").status == "active", "المستخدم العادي ما يقدر يوقف وكلاء")
+        bot.handle(cbq("111", "ai:ks"))
+        check(adm.ui.get("await") == "ai_search", "زر البحث ينتظر كلمة")
+        calls.clear()
+        bot.handle({"update_id": 3, "message": {"message_id": 7, "chat": {"id": 111, "type": "private"}, "from": {"id": 111}, "text": "momentum"}})
+        check(any("نتائج" in p.get("text", "") for m, p in calls if m == "sendMessage") and "await" not in adm.ui, "البحث بالذاكرة من تيليجرام")
+        bot.handle(cbq("111", "ai:tg:AI_ONLINE"))
+        check(AI_ONLINE is False and c.online is False and c.research.online is False, "المسؤول يقفل بحث الإنترنت من تيليجرام")
+        bot.handle(cbq("111", "ai:tg:AI_ONLINE"))
+        check(AI_ONLINE is True and c.online, "ويرجّعه")
+        js = api_state(acc, full=True)
+        check(js["ai"] and js["ai"]["agents"] == 16 and json.dumps(js, default=str), "الصفحة/التطبيق فيها ملخص الذكاء")
+        check('id="aiCard"' in PAGE, "بطاقة الذكاء بالصفحة")
+    finally:
+        os.chdir(cwd)
+        if AI[0] is not None:
+            AI[0].close()
+            AI[0] = None
+        ACCOUNTS.clear()
+        TGBOT = None
+        TG_TOKEN = old_tok
+        TG_ADMINS[:] = old_adm
+        AI_DB = old_db
 
 
 def run_tests():
@@ -5592,6 +5923,9 @@ def run_tests():
 
     # 13) أكثر من شخص + بوت تيليجرام + التطبيق داخل تيليجرام + الاستنتاج
     _test_multi(check, an12, br)
+
+    # 14) 🧠 نظام الذكاء الذاتي: اختباراته الكاملة + الربط مع البوت (التنفيذ الحقيقي عبر place، تيليجرام، الأرشيف، الصفحة)
+    _test_ai(check, tmp)
     _DB[0] = None
     print("كل الاختبارات نجحت ✔ (%d فحص)" % ok[0])
 

@@ -1,0 +1,700 @@
+# -*- coding: utf-8 -*-
+"""الوكلاء — كل وكيل له هوية وهدف وتعليمات وصلاحيات ومهارات وذاكرة خاصة وسجل خبرة وأداء.
+الوكيل ما يشتغل إلا لما توصله مهمة من العقل المركزي (ما يشتغلون كلهم بنفس الوقت). كل وكيل يقدر:
+  • يطلب مساعدة وكيل ثاني (مهمة جديدة + رسالة)    • يقترح مهارة جديدة    • يقترح وكيل جديد
+القرارات مبنية على الأدلة (نتائج التجارب المحفوظة) مو على التصويت."""
+import random
+import time
+
+from . import lab, security
+from .skills import SKILL_TEMPLATES, SANDBOX_EXPR, template_code
+from .store import jd, jl
+
+# id، الاسم، النوع، الدور، الهدف، التعليمات، الصلاحيات، المهارات
+DEFS = [
+    ("master", "MASTER AGENT", "master", "القائد", "يخطط ويوزّع العمل ويتخذ القرار النهائي بناءً على الأدلة",
+     "خطط حسب حالة النظام والموارد. لا تعتمد استراتيجية بدون: اجتياز الناقد + اختبار البحث + العينة المحجوزة + موافقة المخاطر. الفيتو نهائي.",
+     ["plan", "decide", "assign"], ["performance_monitoring", "scientific_validation"]),
+    ("research", "RESEARCH AGENT", "research", "الباحث", "يجمع المعرفة من مصادر مجانية وقانونية ويوثّق كل مصدر",
+     "سجّل المصدر والتاريخ والثقة. كل معلومة جديدة «غير مؤكدة» لين يثبتها المختبر. لا تستخدم مصادر مدفوعة أو تمنع الجمع الآلي.",
+     ["web_read", "inbox_read", "write_knowledge"], ["research"]),
+    ("market", "MARKET ANALYST AGENT", "market", "محلل السوق", "يحدد حالة السوق الحالية (اتجاه/تذبذب/تقلب) لكل سوق",
+     "استخدم البيانات الحقيقية الأحدث. فرّق بين المباشر والتاريخي.", ["read_data"], ["trend_detection", "volatility_analysis", "market_regime"]),
+    ("price_action", "PRICE ACTION AGENT", "price_action", "خبير حركة السعر", "يكتشف سلوكيات سعر متكررة كفرضيات",
+     "ادرس فترة التعدين (fold0) بس — عشان اختبار الفرضيات بعدين يكون نزيه.", ["read_data", "write_hypothesis"],
+     ["price_action", "pattern_recognition", "candlestick_analysis"]),
+    ("creator", "STRATEGY CREATOR AGENT", "creator", "مبتكر الاستراتيجيات", "يبتكر استراتيجيات قابلة للاختبار ويطوّر الواعدة",
+     "استفد من دروس التعلّم (أوزان المؤشرات). عند تطوير استراتيجية غيّر متغيّرًا واحدًا بس.", ["create_strategy"],
+     ["technical_analysis", "strategy_optimization"]),
+    ("critic", "STRATEGY CRITIC AGENT", "critic", "الناقد", "يفحص الاستراتيجيات قبل الاختبار ويرفض الضعيفة منطقيًا",
+     "ارفض: الشروط المتناقضة أو المكررة، العتبات خارج المجال، المدة غير المنطقية، والتكرار لاستراتيجيات فشلت.", ["review"],
+     ["scientific_validation"]),
+    ("backtest", "BACKTESTING AGENT", "backtest", "مختبر التاريخ", "يختبر بدون تسرّب مستقبل وبدون انتقاء",
+     "دخول بعد تأخير بسعر حقيقي، خروج بالمدة بالضبط، عائد المنصة، صفقات غير متداخلة، مجموعة ضابطة عشوائية.", ["read_data", "run_backtest"],
+     ["backtesting", "probability_analysis"]),
+    ("stats", "STATISTICAL AGENT", "stats", "الإحصائي", "يحكم بالأرقام: EV، فترات الثقة، حجم العينة، الثبات، التراجع",
+     "نسبة الفوز لحالها مو دليل. صحّح للاختبارات المتعددة. لو العينة صغيرة قل «بيانات غير كافية».", ["judge"],
+     ["statistical_analysis", "probability_analysis"]),
+    ("risk", "RISK MANAGEMENT AGENT", "risk", "مدير المخاطر", "يحمي الحساب — قراره (الفيتو) ما يتجاوزه أي وكيل",
+     "طبّق الحدود المحمية بـ security.LIMITS. أوقف أي استراتيجية ينهار أداؤها المباشر.", ["veto", "suspend"], ["risk_management"]),
+    ("learning", "LEARNING AGENT", "learning", "المتعلّم", "يحوّل نتائج التجارب لدروس تغيّر سلوك النظام",
+     "حدّث أوزان المؤشرات والعائلات والأطر من النتائج. حدّث ثقة المعرفة. لا تحذف التجارب الفاشلة.", ["write_knowledge", "update_weights"],
+     ["trading_journal", "statistical_analysis"]),
+    ("skill_creator", "SKILL CREATOR AGENT", "skill_creator", "صانع المهارات", "يبني مهارات (مؤشرات) جديدة ويختبرها",
+     "كل مهارة تمر بالفحص الثابت + البيئة المعزولة + اختبارات (الطول، القيم، الحتمية، عدم رؤية المستقبل). ما تنعتمد بدون نجاح.",
+     ["create_skill"], ["python_analysis"]),
+    ("architect", "AGENT ARCHITECT", "architect", "مهندس الوكلاء", "يصمم وكلاء متخصصين عند وجود فجوة ويجربهم بعزل",
+     "قرر: وكيل أو مهارة؟ اكتب المواصفات، جرّب بعزل على بيانات البحث، قارن بخط الأساس، فعّل بس لو تفوّق.", ["create_agent"],
+     ["scientific_validation"]),
+    ("memory", "MEMORY AGENT", "memory", "أمين الذاكرة", "ينظّم الذاكرة: تنظيف المؤقت، كشف التعارض، النسخ الاحتياطي",
+     "لا تحذف تجارب فاشلة. احفظ الإصدارات. اعمل نسخة احتياطية دورية.", ["memory_admin", "backup"], ["data_cleaning"]),
+    ("evaluator", "PERFORMANCE EVALUATOR AGENT", "evaluator", "مقيّم الأداء", "يقيس أداء كل وكيل ويكشف الفجوات",
+     "قيّم بالأرقام (إنجاز، أخطاء، فائدة النتائج). اقترح وكيل أو مهارة لما تلقى فجوة حقيقية.", ["evaluate"], ["performance_monitoring"]),
+    ("data_quality", "DATA QUALITY AGENT", "data_quality", "مراقب البيانات", "يفحص جودة البيانات ويمنع البيانات الناقصة أو المزيفة",
+     "افحص الحجم والفجوات والتكرار والقفزات. علّم بيانات المحاكاة إنها غير حقيقية.", ["read_data"], ["data_cleaning"]),
+    ("designer", "EXPERIMENT DESIGN AGENT", "designer", "مصمم التجارب", "يصمم تجارب عادلة ومسجلة مسبقًا",
+     "سجّل التصميم قبل التنفيذ (الفترات، المقاييس، المجموعة الضابطة، المتغيّر المختبر). متغيّر واحد كل مرة.", ["design"],
+     ["scientific_validation"]),
+]
+
+
+class Agent:
+    handles = ()
+    heavy = ()
+
+    def __init__(s, core, row):
+        s.core = core
+        (s.id, s.name, s.kind, s.role, s.goal, s.instructions, perms, skills, params, s.status, s.version, s.parent, s.created,
+         s.updated, stats, private, s.is_core) = row
+        s.perms, s.skills, s.params = jl(perms, []), jl(skills, []), jl(params, {})
+        s.stats, s.private = jl(stats, {}), jl(private, {})
+
+    # ---------- الذاكرة الخاصة ----------
+    def remember(s, key, value, keep=30):
+        lst = s.private.setdefault(key, [])
+        lst.append([round(time.time()), value])
+        del lst[:-keep]
+        s.save()
+
+    def recall(s, key, n=10):
+        return s.private.get(key, [])[-n:]
+
+    def save(s):
+        s.core.st.exec("UPDATE agents SET private=?, stats=?, params=?, status=?, updated=? WHERE id=?",
+                       (jd(s.private), jd(s.stats), jd(s.params), s.status, time.time(), s.id))
+
+    # ---------- التواصل ----------
+    def say(s, to, kind, content, ref=""):
+        s.core.st.exec("INSERT INTO messages (ts, frm, to_, kind, ref, content) VALUES (?,?,?,?,?,?)",
+                       (time.time(), s.id, to, kind, str(ref), content if isinstance(content, str) else jd(content)))
+
+    def ask(s, kind, payload, to, why, priority=5, key=None):
+        """طلب مساعدة: مهمة لوكيل ثاني + رسالة توضح السبب."""
+        tid = s.core.submit(kind, payload, priority, origin=s.id, key=key, agent=to)
+        if tid:
+            s.say(to, "help", why, ref=tid)
+            s.core.st.log("help", "%s طلب مساعدة %s: %s" % (s.name, to, why), agent=s.id, ref=tid)
+        return tid
+
+    def propose_skill(s, why, payload=None):
+        return s.ask("skill_request", dict(payload or {}, why=why), "skill_creator", "اقتراح مهارة: " + why, 4,
+                     key="skill_request:%s:%d" % (s.id, time.time() // 3600))
+
+    def propose_agent(s, gap):
+        return s.ask("agent_need", gap, "architect", "اقتراح وكيل: " + gap.get("why", ""), 4, key="agent_need:" + gap["key"])
+
+    # ---------- الأداء ----------
+    def record(s, ok, ms, quality=None):
+        st = s.stats
+        st["done"] = st.get("done", 0) + (1 if ok else 0)
+        st["failed"] = st.get("failed", 0) + (0 if ok else 1)
+        st["ms"] = round(0.8 * st.get("ms", ms) + 0.2 * ms, 1)
+        st["last"] = time.time()
+        if quality is not None:
+            st["q_n"] = st.get("q_n", 0) + 1
+            st["q_sum"] = round(st.get("q_sum", 0.0) + float(quality), 4)
+        s.save()
+
+    def fit(s, task):
+        """مدى ملاءمة الوكيل للمهمة (المتخصصون يرفعونها لمهام مجالهم)."""
+        return 1.0
+
+    def run(s, task):
+        raise NotImplementedError
+
+    def view(s):
+        return {"id": s.id, "name": s.name, "kind": s.kind, "role": s.role, "goal": s.goal, "instructions": s.instructions, "perms": s.perms,
+                "skills": s.skills, "params": s.params, "status": s.status, "version": s.version, "stats": s.stats, "core": bool(s.is_core),
+                "parent": s.parent, "created": s.created}
+
+
+# ================= الوكلاء الأساسيون =================
+class Master(Agent):
+    handles = ("plan", "decide")
+
+    def run(s, task):
+        return s.plan(task) if task["kind"] == "plan" else s.decide(task["payload"])
+
+    def plan(s, task):
+        """خطة الدورة: حسب حالة الطابور والبيانات والموارد والوقت من آخر كل نشاط."""
+        c = s.core
+        now = c.clock()
+        done = []
+        dsq = c.data_status()
+        backlog = c.st.val("SELECT COUNT(*) FROM tasks WHERE status='queued' AND kind IN ('create','critique','design','backtest','stats')", (), 0)
+        last = c.st.kv_get("plan_last", {}) or {}
+
+        def due(k, every):
+            if k not in last and k in ("evolution", "pa_mine"):
+                last[k] = now - every / 2          # أول تطوير/تعدين بعد ما يتجمّع شوية تعلّم
+            if now - last.get(k, 0) >= every:
+                last[k] = now
+                return True
+            return False
+        if due("data_check", 1800):
+            done.append(c.submit("data_check", {}, 7, s.id, key="data_check:%d" % (now // 1800)))
+        if due("research", 1800 if c.online else 600):
+            done.append(c.submit("research", {}, 3, s.id, key="research:%d" % (now // 600)))
+        if dsq["ok"] and due("market_scan", 600):
+            done.append(c.submit("market_scan", {}, 4, s.id, key="market_scan:%d" % (now // 600)))
+        if dsq["ok"] and due("pa_mine", 7200):
+            done.append(c.submit("pa_mine", {}, 3, s.id, key="pa_mine:%d" % (now // 7200)))
+        if dsq["ok"] and backlog < c.res.max_workers * 2:
+            hyp = c.st.val("SELECT COUNT(*) FROM hypotheses WHERE status='new'", (), 0)
+            done.append(c.submit("create", {"n": 3, "from_hyp": bool(hyp)}, 5, s.id, key="create:%d" % (now // 30)))
+        if dsq["ok"] and due("evolve", 1200) and c.st.val("SELECT COUNT(*) FROM strategies WHERE status IN ('promising','validated','forward','live')", (), 0):
+            done.append(c.submit("evolve_strats", {}, 4, s.id, key="evolve:%d" % (now // 1200)))
+        if due("perf_eval", 900):
+            done.append(c.submit("perf_eval", {}, 3, s.id, key="perf_eval:%d" % (now // 900)))
+        if due("memory_maint", 1800):
+            done.append(c.submit("memory_maint", {}, 2, s.id, key="memory_maint:%d" % (now // 1800)))
+        if due("live_review", 600):
+            done.append(c.submit("live_review", {}, 6, s.id, key="live_review:%d" % (now // 600)))
+        if dsq["ok"] and c.evo_enabled and due("evolution", 3 * 3600):
+            done.append(c.submit("evolve_system", {}, 2, s.id, key="evolve_system:%d" % (now // 10800), heavy=True))
+        if not dsq["ok"]:
+            s.remember("blocked", dsq["why"])
+        c.st.kv_set("plan_last", last)
+        return {"submitted": len([d for d in done if d]), "data": dsq["why"] or "ok", "backlog": backlog}
+
+    def decide(s, p):
+        """القرار النهائي — بالأدلة: كل مرحلة لازم يكون لها تجربة محفوظة بحكم ناجح، وأي فيتو من المخاطر = رفض."""
+        c = s.core
+        sid = p["sid"]
+        st = c.strat(sid)
+        ev = c.evidence(sid)
+        need = {"critic": "pass", "search": "promising", "risk_search": "approve", "holdout": "validated", "risk_holdout": "approve"}
+        if p.get("stage") == "live":
+            need["forward"] = "pass"
+            need["risk_live"] = "approve"
+        missing = [k for k, v in need.items() if ev.get(k) != v]
+        veto = [k for k, v in ev.items() if v == "veto"]
+        if veto or missing:
+            why = "فيتو المخاطر" if veto else "أدلة ناقصة: " + "، ".join(missing)
+            s.say("risk" if veto else "stats", "decision", "رفض %s: %s" % (st["name"], why), sid)
+            if p.get("stage") != "live":
+                c.strat_set(sid, status="rejected", notes=why)
+            c.st.log("decision", "❌ القائد رفض «%s»: %s" % (st["name"], why), agent=s.id, ref=sid, data=ev)
+            return {"approved": False, "why": why, "evidence": ev}
+        new = "live" if p.get("stage") == "live" else "forward"
+        c.strat_set(sid, status=new)
+        c.st.log("decision", "✅ القائد اعتمد «%s» ← %s" % (st["name"], "تنفيذ على الحساب (ديمو)" if new == "live" else "اختبار مباشر على الهواء (بدون فلوس)"),
+                 agent=s.id, ref=sid, data=ev)
+        return {"approved": True, "status": new, "evidence": ev}
+
+
+class Research(Agent):
+    handles = ("research",)
+
+    def run(s, task):
+        c = s.core
+        r = c.research.cycle(c.feats(), lambda why, spec, d, kid: c.hyp_add(why, spec, "%s: %s" % (d["source"], d["title"][:80]), kid, s.id), s.id)
+        s.remember("cycles", r)
+        if r["err"] and not r["docs"]:
+            s.remember("unreachable", r["err"])
+        return r
+
+
+class Market(Agent):
+    handles = ("market_scan",)
+
+    def run(s, task):
+        c = s.core
+        out = []
+        for ds in c.datasets(live_first=True)[:8]:
+            m = lab.market_scan(ds)
+            if m:
+                out.append(m)
+                c.mem.stm_put(s.id, "regime:" + ds.sym, m, ttl=1800)
+        if out:
+            s.remember("scans", [(m["sym"], m["trend"], m["efficiency"]) for m in out])
+            hv = [m["sym"] for m in out if m.get("vol_change") and m["vol_change"] > 1.8]
+            if hv:
+                s.say("risk", "alert", "تقلب ارتفع بقوة في: %s" % ", ".join(hv))
+        return {"markets": len(out), "regimes": [(m["sym"], m["trend"]) for m in out]}
+
+
+class PriceAction(Agent):
+    handles = ("pa_mine",)
+    heavy = ("pa_mine",)
+
+    def run(s, task):
+        c = s.core
+        n = 0
+        found = []
+        rng = random.Random(int(time.time()) // 7200)
+        for ds in [d for d in c.datasets() if d.quality()["ok"]][:3]:
+            tf, h = rng.choice([(60, 60), (60, 120), (30, 60), (15, 30), (300, 300)])
+            for score, spec, info in lab.mine_patterns(ds, c.skills, c.feats(), tf, h, top=3):
+                if score < 2.0:
+                    continue
+                why = "نمط على %s: بعد «%s» السعر %s في %.0f%% من %d حالة (فترة التعدين)" % (
+                    ds.sym, info["feature"], "طلع" if spec["dir"] == "BUY" else "نزل", info["wr"], info["n"])
+                if c.hyp_add(why, spec, "price_action:" + ds.sym, None, s.id):
+                    n += 1
+                    found.append(why)
+        s.remember("patterns", found[:5])
+        return {"hypotheses": n}
+
+
+class Creator(Agent):
+    handles = ("create", "evolve_strats")
+
+    def fit(s, task):
+        return 1.0
+
+    def focus(s):
+        return {}
+
+    def run(s, task):
+        return s.create(task["payload"]) if task["kind"] == "create" else s.evolve()
+
+    def create(s, p):
+        c = s.core
+        rng = random.Random()
+        feats = c.weighted_feats(rng, s.focus().get("family"))
+        made = []
+        if p.get("from_hyp"):
+            for hid, text, spec in c.st.rows("SELECT id, text, spec FROM hypotheses WHERE status='new' ORDER BY id LIMIT 3"):
+                spec = jl(spec)
+                sid = c.strat_add(spec, "hypothesis", s.id, hyp=hid, name="فرضية #%d" % hid)
+                c.st.exec("UPDATE hypotheses SET status=? WHERE id=?", ("testing" if sid else "duplicate", hid))
+                if sid:
+                    made.append(sid)
+        for _ in range(int(p.get("n", 3))):
+            spec = lab.random_spec(rng, feats, c.cfg, s.focus())
+            sid = c.strat_add(spec, "generated", s.id)
+            if sid:
+                made.append(sid)
+        for sid in made:
+            c.submit("critique", {"sid": sid}, 5, s.id, key="critique:%d" % sid, ref=sid)
+        s.remember("made", made)
+        return {"strategies": made}
+
+    def evolve(s):
+        """يطوّر الواعدة: يغيّر متغيّر واحد بس ويسجّل وش تغيّر (عشان نعرف سبب أي تحسن)."""
+        c = s.core
+        rng = random.Random()
+        rows = c.st.rows("SELECT id FROM strategies WHERE status IN ('promising','validated','forward','live') ORDER BY RANDOM() LIMIT 3")
+        made = []
+        for (pid,) in rows:
+            par = c.strat(pid)
+            spec, what = lab.mutate(par["spec"], rng, c.feats())
+            sid = c.strat_add(spec, "mutation", s.id, parent=pid, name="%s ← %s" % (par["name"][:40], what))
+            if sid:
+                made.append(sid)
+                c.submit("critique", {"sid": sid}, 5, s.id, key="critique:%d" % sid, ref=sid)
+        return {"mutations": made}
+
+
+class Specialist(Creator):
+    """وكيل متخصص يصنعه المصنع: نفس قدرات المبتكر لكن مركّز على مجال (عائلة مؤشرات / إطار ومدة)."""
+
+    def focus(s):
+        return s.params.get("focus", {})
+
+    def fit(s, task):
+        return 1.5 if task["kind"] == "create" else 0.0
+
+
+class Critic(Agent):
+    handles = ("critique",)
+
+    def run(s, task):
+        c = s.core
+        sid = task["payload"]["sid"]
+        st = c.strat(sid)
+        spec = st["spec"]
+        problems = []
+        feats = {f["id"]: f for f in c.feats()}
+        seen = {}
+        for cd in spec["conds"]:
+            f = feats.get(cd["f"])
+            if f is None:
+                problems.append("مؤشر غير معتمد: %s" % cd["f"])
+                continue
+            lo, hi = f["meta"].get("thr") or (-1e9, 1e9)
+            if not lo <= cd["th"] <= hi:
+                problems.append("عتبة %s خارج المجال المعقول" % f["name"])
+            if (cd["op"] == "<" and cd["th"] <= lo) or (cd["op"] == ">" and cd["th"] >= hi):
+                problems.append("شرط %s شبه مستحيل" % f["name"])
+            key = (cd["f"], tuple(sorted((cd.get("p") or {}).items())))
+            if key in seen:
+                a = seen[key]
+                if a["op"] != cd["op"] and ((a["op"] == ">" and a["th"] >= cd["th"]) or (a["op"] == "<" and a["th"] <= cd["th"])):
+                    problems.append("شرطين متناقضين على %s" % f["name"])
+                else:
+                    problems.append("شرط مكرر على %s" % f["name"])
+            seen[key] = cd
+        if spec["h"] < spec["tf"] // 4:
+            problems.append("مدة الصفقة أقصر بكثير من إطار الشمعة")
+        if spec["h"] > spec["tf"] * 20:
+            problems.append("مدة الصفقة أطول بكثير من إطار الشمعة")
+        sim = c.similar_failures(spec)
+        if sim >= 3:
+            problems.append("تشبه %d استراتيجيات فشلت قبل" % sim)
+        ok = not problems
+        eid = c.exp_add(sid, "critic", {"checks": ["thresholds", "contradictions", "duplicates", "horizon", "similar_failures"]}, s.id)
+        c.exp_done(eid, {"problems": problems}, "pass" if ok else "fail", "؛ ".join(problems))
+        if ok:
+            c.strat_set(sid, status="critic_ok")
+            c.submit("design", {"sid": sid, "stage": "search"}, 5, s.id, key="design:%d:search" % sid, ref=sid)
+        else:
+            c.strat_set(sid, status="critic_rejected", notes="؛ ".join(problems))
+            s.say(st["agent"], "feedback", "رفضت «%s»: %s" % (st["name"], "؛ ".join(problems)), sid)
+            c.submit("learn", {"sid": sid, "eid": eid}, 3, s.id, key="learn:%d:critic" % sid, ref=sid)
+        return {"ok": ok, "problems": problems}
+
+
+class Designer(Agent):
+    handles = ("design",)
+
+    def run(s, task):
+        c = s.core
+        p = task["payload"]
+        sid, stage = p["sid"], p["stage"]
+        st = c.strat(sid)
+        dsets = [d for d in c.datasets() if d.quality()["ok"]]
+        design = {"stage": stage, "periods": ["fold1", "fold2", "fold3"] if stage == "search" else ["holdout"],
+                  "datasets": [d.key for d in dsets], "metrics": ["ev", "wilson", "max_dd", "fold_stability", "p_value", "control"],
+                  "control": "دخول عشوائي بنفس العدد ونفس الفترات", "entry_delay_s": 5, "overlap": False,
+                  "variable": st.get("notes") if st["origin"] == "mutation" else "استراتيجية جديدة",
+                  "min_trades": security.LIMITS["min_trades_validation" if stage == "search" else "min_trades_holdout"],
+                  "preregistered": time.time()}
+        if not dsets:
+            s.ask("data_check", {}, "data_quality", "ما فيه بيانات صالحة للتجربة", 7, key="data_check:%d" % (time.time() // 600))
+            return {"waiting": "no data"}
+        if stage == "holdout" and c.st.one("SELECT 1 FROM experiments WHERE strategy_id=? AND stage='holdout' AND sandbox=0", (sid,)):
+            return {"skipped": "العينة المحجوزة انفتحت لهالاستراتيجية قبل — ما تنعاد"}
+        eid = c.exp_add(sid, stage, design, s.id)
+        c.submit("backtest", {"sid": sid, "eid": eid}, 6 if stage == "holdout" else 5, s.id, key="backtest:%d:%s" % (sid, stage), heavy=True, ref=sid)
+        return {"eid": eid, "design": design}
+
+
+class Backtester(Agent):
+    handles = ("backtest",)
+    heavy = ("backtest",)
+
+    def run(s, task):
+        c = s.core
+        p = task["payload"]
+        sid, eid = p["sid"], p["eid"]
+        e = c.exp(eid)
+        st = c.strat(sid)
+        dsets = [d for d in c.datasets() if d.key in e["design"]["datasets"]]
+        if not dsets:
+            c.exp_done(eid, {}, "insufficient_data", "البيانات المصممة لها التجربة اختفت")
+            return {"skipped": True}
+        res = lab.evaluate(st["spec"], dsets, c.skills, stage=e["stage"])
+        c.st.exec("UPDATE experiments SET result=?, status='measured' WHERE id=?", (jd(res), eid))
+        if res["n"] < res.get("n_needed", 0) // 4:
+            s.say("data_quality", "note", "صفقات قليلة (%d) لـ «%s» — نحتاج بيانات أكثر" % (res["n"], st["name"]), sid)
+        c.submit("stats", {"sid": sid, "eid": eid}, 6, s.id, key="stats:%d:%s" % (sid, e["stage"]), ref=sid)
+        return {"n": res["n"], "ev": res["ev"], "wr": res["wr"]}
+
+
+class Statistician(Agent):
+    handles = ("stats",)
+
+    def run(s, task):
+        c = s.core
+        p = task["payload"]
+        sid, eid = p["sid"], p["eid"]
+        e = c.exp(eid)
+        res = e["result"]
+        n_tests = c.st.val("SELECT COUNT(*) FROM experiments WHERE stage='holdout' AND sandbox=0 AND status IN ('measured','done')", (), 1) or 1
+        v, why = lab.verdict(res, n_tests, e["stage"])
+        c.exp_done(eid, res, v, why)
+        st = c.strat(sid)
+        upd = {"metrics": dict(st["metrics"], **{e["stage"]: {k: res.get(k) for k in ("n", "wr", "ev", "wilson_lo", "max_dd", "p_value", "fold_pos", "breakeven")}})}
+        if e["stage"] == "search":
+            upd["status"] = {"promising": "promising", "insufficient_data": "insufficient", "rejected": "rejected"}[v]
+            if v == "promising":
+                c.submit("risk_review", {"sid": sid, "stage": "search"}, 6, s.id, key="risk:%d:search" % sid, ref=sid)
+        else:
+            upd["status"] = {"validated": "validated", "insufficient_data": "promising", "rejected": "rejected"}[v]
+            if v == "validated":
+                c.submit("risk_review", {"sid": sid, "stage": "holdout"}, 7, s.id, key="risk:%d:holdout" % sid, ref=sid)
+        if v == "insufficient_data":
+            s.remember("insufficient", sid)
+        c.strat_set(sid, **upd)
+        c.submit("learn", {"sid": sid, "eid": eid}, 3, s.id, key="learn:%d:%s" % (sid, e["stage"]), ref=sid)
+        c.st.log("verdict", "%s «%s» [%s]: %s" % ({"promising": "🟡", "validated": "🟢", "rejected": "🔴"}.get(v, "⚪"), st["name"], e["stage"], why),
+                 agent=s.id, ref=sid)
+        return {"verdict": v, "why": why}
+
+
+class Risk(Agent):
+    handles = ("risk_review", "live_review")
+
+    def run(s, task):
+        return s.review(task["payload"]) if task["kind"] == "risk_review" else s.live_review()
+
+    def review(s, p):
+        c = s.core
+        sid, stage = p["sid"], p["stage"]
+        st = c.strat(sid)
+        m = st["metrics"].get(stage if stage != "live" else "holdout", {})
+        reasons = []
+        L = security.LIMITS
+        if m.get("max_dd", 0) > L["max_drawdown_units"] * (0.6 if stage == "holdout" else 1):
+            reasons.append("تراجع %.1f وحدة" % m["max_dd"])
+        if m.get("ev", 0) < 0.01:
+            reasons.append("القيمة المتوقعة ضعيفة جدًا بعد العائد")
+        reg = c.regime_dispersion(st["spec"])
+        if reg is not None and reg > 3.0:
+            reasons.append("نتائجها متذبذبة بقوة بين الأسواق")
+        verdict = "veto" if reasons else "approve"
+        eid = c.exp_add(sid, "risk_" + stage, {"limits": dict(L)}, s.id)
+        c.exp_done(eid, {"reasons": reasons}, verdict, "؛ ".join(reasons))
+        if verdict == "veto":
+            c.strat_set(sid, status="risk_vetoed", notes="؛ ".join(reasons))
+            c.st.log("veto", "🛑 فيتو المخاطر على «%s»: %s" % (st["name"], "؛ ".join(reasons)), agent=s.id, ref=sid)
+        elif stage == "search":
+            c.submit("design", {"sid": sid, "stage": "holdout"}, 6, s.id, key="design:%d:holdout" % sid, ref=sid)
+        else:
+            c.submit("decide", {"sid": sid, "stage": "live" if stage == "live" else "forward"}, 8, s.id, key="decide:%d:%s" % (sid, stage), ref=sid)
+        return {"verdict": verdict, "reasons": reasons}
+
+    def live_review(s):
+        """مراجعة الاختبار المباشر: الاستراتيجيات اللي على الهواء — ترقية لتنفيذ لو أكدت، أو إيقاف لو انهارت."""
+        c = s.core
+        out = {"promoted": [], "suspended": []}
+        for sid, status in c.st.rows("SELECT id, status FROM strategies WHERE status IN ('forward','live')"):
+            fw = c.forward_stats(sid)
+            st = c.strat(sid)
+            if fw["n"] < 10:
+                continue
+            ho = st["metrics"].get("holdout", {})
+            collapsing = fw["n"] >= 20 and fw["ev"] < 0 and fw["p_worse"] < 0.05
+            if collapsing or (status == "live" and fw["ev"] < -0.15 and fw["n"] >= 15):
+                c.strat_set(sid, status="suspended", notes="الأداء المباشر انهار: EV=%.3f على %d صفقة" % (fw["ev"], fw["n"]))
+                c.st.log("veto", "🛑 المخاطر أوقفت «%s»: الأداء المباشر EV=%.3f (n=%d) أسوأ بوضوح من الاختبار (%.1f%%)" % (
+                    st["name"], fw["ev"], fw["n"], ho.get("wr") or 0), agent=s.id, ref=sid)
+                out["suspended"].append(sid)
+            elif status == "forward" and fw["n"] >= security.LIMITS["min_forward_trades"]:
+                ok = fw["ev"] > 0 and fw["p_worse"] >= 0.05
+                eid = c.exp_add(sid, "forward", {"min": security.LIMITS["min_forward_trades"]}, s.id)
+                c.exp_done(eid, fw, "pass" if ok else "fail", "مباشر: %d صفقة، فوز %.1f%%، EV=%.3f" % (fw["n"], fw["wr"] or 0, fw["ev"]))
+                if ok:
+                    c.st.exec("INSERT INTO experiments (ts, strategy_id, stage, design, status, result, verdict, notes, agent) VALUES (?,?,?,?,?,?,?,?,?)",
+                              (time.time(), sid, "risk_live", "{}", "done", "{}", "approve", "حدود التنفيذ محمية", s.id))
+                    c.submit("decide", {"sid": sid, "stage": "live"}, 8, s.id, key="decide:%d:live" % sid, ref=sid)
+                    out["promoted"].append(sid)
+                else:
+                    c.strat_set(sid, status="rejected", notes="فشلت بالاختبار المباشر")
+        return out
+
+    def gate(s, acc_state, sid):
+        """فحص لحظي قبل أي صفقة حقيقية (متزامن): يرجع سبب المنع أو None. الحدود من LIMITS المحمية."""
+        L = security.LIMITS
+        if L["demo_only"] and not acc_state.get("demo", False):
+            return "التنفيذ مسموح على الحساب التجريبي فقط"
+        if acc_state.get("ai_hour", 0) >= L["ai_max_trades_hour"]:
+            return "وصل حد صفقات الذكاء بالساعة"
+        if acc_state.get("open", 0) >= L["ai_max_open"]:
+            return "فيه صفقة مفتوحة"
+        if acc_state.get("pnl", 0) <= -L["ai_daily_loss_frac"] * acc_state.get("stop_loss", 50):
+            return "خسارة اليوم وصلت حد الذكاء"
+        st = s.core.strat(sid)
+        if not st or st["status"] != "live":
+            return "الاستراتيجية مو معتمدة للتنفيذ"
+        return None
+
+
+class Learner(Agent):
+    handles = ("learn",)
+
+    def run(s, task):
+        c = s.core
+        p = task["payload"]
+        sid = p["sid"]
+        st = c.strat(sid)
+        e = c.exp(p["eid"]) if p.get("eid") else None
+        v = e["verdict"] if e else st["status"]
+        res = (e or {}).get("result") or {}
+        L = c.st.kv_get("learn", {}) or {}
+        tested = v in ("promising", "rejected", "validated")
+        feats = {f["id"]: f for f in c.feats()}
+        for cd in st["spec"]["conds"]:
+            fam = (feats.get(cd["f"]) or {"meta": {}})["meta"].get("family", "?")
+            for k in ("f:" + cd["f"], "fam:" + fam):
+                d = L.setdefault(k, {"n": 0, "pos": 0, "ev": 0.0, "crit": 0})
+                if v == "fail":
+                    d["crit"] += 1
+                elif tested:
+                    d["n"] += 1
+                    d["pos"] += 1 if v in ("promising", "validated") else 0
+                    d["ev"] = round(d["ev"] + (res.get("ev") or 0), 4)
+        tfh = "tfh:%d:%d" % (st["spec"]["tf"], st["spec"]["h"])
+        if tested:
+            d = L.setdefault(tfh, {"n": 0, "pos": 0, "ev": 0.0, "crit": 0})
+            d["n"] += 1
+            d["pos"] += 1 if v in ("promising", "validated") else 0
+            d["ev"] = round(d["ev"] + (res.get("ev") or 0), 4)
+        c.st.kv_set("learn", L)
+        # المعرفة: نتيجة التجربة نفسها = معرفة تجريبية (مع الدليل)، والفرضية من مصدر تتحدّث ثقتها
+        if tested and res.get("n", 0) >= security.LIMITS["min_trades_holdout"]:
+            kind = "verified" if v == "validated" else "experimental" if v == "promising" else "refuted"
+            c.mem.add(kind, "%s: %s" % ({"verified": "مثبتة", "experimental": "واعدة", "refuted": "ما فيها أفضلية"}[kind], lab.spec_text(st["spec"], c.names())),
+                      "%s — %d صفقة، فوز %s%%، EV=%.3f، فترة ثقة [%s–%s]%%، بيانات: %s" % (
+                          e["stage"], res["n"], res.get("wr"), res["ev"], res.get("wilson_lo"), res.get("wilson_hi"),
+                          "حقيقية" if res.get("real_data") else "محاكاة/مختلطة"),
+                      source="تجربة #%d" % e["id"], source_type="experiment", confidence=0.8 if kind == "verified" else 0.5,
+                      tags=["strategy:%d" % sid, e["stage"]], evidence=[{"experiment": e["id"]}], agent=s.id)
+        if st.get("hypothesis_id") and tested:
+            h = c.st.one("SELECT knowledge_id FROM hypotheses WHERE id=?", (st["hypothesis_id"],))
+            c.st.exec("UPDATE hypotheses SET status=? WHERE id=?", ("supported" if v in ("promising", "validated") else "refuted", st["hypothesis_id"]))
+            if h and h[0]:
+                c.mem.revise(h[0], kind="experimental" if v in ("promising", "validated") else "unverified",
+                             confidence=0.5 if v in ("promising", "validated") else 0.15,
+                             evidence={"experiment": e["id"] if e else None, "verdict": v}, agent=s.id)
+        s.remember("lessons", [sid, v])
+        return {"verdict": v, "updated": True}
+
+
+class SkillCreator(Agent):
+    handles = ("skill_request",)
+    heavy = ("skill_request",)
+
+    def run(s, task):
+        c = s.core
+        why = task["payload"].get("why", "")
+        rng = random.Random()
+        existing = {r[0] for r in c.st.rows("SELECT DISTINCT id FROM skills")}
+        cands = [(t, b, n) for t in SKILL_TEMPLATES for b in SANDBOX_EXPR for n in (3, 5, 10, 20)
+                 if "gen_%s_%s_%d" % (t, b, n) not in existing]
+        code = None
+        if not cands:
+            return {"created": None, "why": "كل القوالب مستخدمة"}
+        tpl, base, n = rng.choice(cands)
+        sid = "gen_%s_%s_%d" % (tpl, base, n)
+        title, code = template_code(tpl, base, n)
+        source = "template"
+        if c.router is not None and rng.random() < 0.5:
+            got = c.router.generate("code", (
+                "Write a Python function `def feature(t, o, h, l, c):` returning a list (same length as c) of floats or None, computing a "
+                "causal technical indicator (index i may only use data up to i). Allowed helpers: ema(x,n), sma(x,n), stdev(x,n), rsi(x,n), lag(x,n), "
+                "math.*. No imports, no attributes except math. Idea: %s. Output only code.") % (why or title), want_json=False)
+            if isinstance(got, str) and "def feature" in got:
+                code = got.strip().strip("`").replace("python\n", "", 1)
+                sid, title, source = "llm_%d" % int(time.time()), "مؤشر من نموذج لغوي: %s" % (why or title)[:60], "llm"
+        passed, rep = c.skills.create(sid, title, "مهارة مولّدة (%s) — %s" % (source, why), code, s.id, source=source,
+                                      meta={"params": {}, "space": {}, "thr": (-1, 1), "family": "generated", "why": why})
+        if passed:
+            useful = c.calibrate_skill(sid)
+            s.remember("created", [sid, useful])
+            return {"created": sid, "useful": useful}
+        s.remember("failed", [sid, rep.get("checks") if isinstance(rep, dict) else rep])
+        return {"created": None, "failed": sid, "report": rep}
+
+
+class Architect(Agent):
+    handles = ("agent_need", "factory_trial")
+    heavy = ("factory_trial",)
+
+    def run(s, task):
+        f = s.core.factory
+        if task["kind"] == "agent_need":
+            return f.handle_need(task["payload"], s)
+        return f.trial(task["payload"]["agent_id"], s)
+
+
+class MemoryKeeper(Agent):
+    handles = ("memory_maint",)
+
+    def run(s, task):
+        c = s.core
+        gc = c.mem.stm_gc()
+        trimmed = c.st.trim_activity(60)
+        conf = c.mem.contradictions()
+        for a, b, title in conf[:5]:
+            c.mem.revise(a, kind="unverified", confidence=0.2, evidence={"contradicted_by": b}, agent=s.id)
+            c.st.log("conflict", "تعارض بالمعرفة: «%s» — نزّلت ثقتها لين تنحسم" % title[:80], agent=s.id, ref=a)
+        last_b = c.st.kv_get("last_backup", 0) or 0
+        bk = None
+        if time.time() - last_b > 86400:
+            bk = c.backup("auto")
+        stale = c.st.exec("UPDATE tasks SET status='failed', err='انتهى وقتها' WHERE status='running' AND started < ?", (time.time() - 3600,)).rowcount
+        c.st.exec("DELETE FROM tasks WHERE status IN ('done','failed','dup') AND finished < ? AND kind IN ('plan','market_scan','create')",
+                  (time.time() - 7 * 86400,))
+        return {"stm_gc": gc, "activity_trimmed": trimmed, "conflicts": len(conf), "backup": bk, "stale_tasks": stale}
+
+
+class Evaluator(Agent):
+    handles = ("perf_eval",)
+
+    def run(s, task):
+        c = s.core
+        ratings = {}
+        for a in c.agent_objs():
+            st = a.stats
+            tot = st.get("done", 0) + st.get("failed", 0)
+            rel = st.get("done", 0) / tot if tot else None
+            q = c.agent_quality(a)
+            r = None if rel is None else round(100 * (0.4 * rel + 0.6 * (q if q is not None else rel)), 1)
+            a.stats["rating"] = r
+            a.stats["quality"] = q
+            a.save()
+            ratings[a.id] = r
+            if a.kind == "specialist" and a.status == "active" and q is not None and st.get("done", 0) >= 10:
+                base = c.agent_quality(c.agent("creator"))
+                if base is not None and q < base * 0.5:
+                    c.factory.pause(a.id, "أداؤه أقل من نص المبتكر العام (%.2f مقابل %.2f)" % (q, base), by=s.id)
+        gaps = c.factory.detect_gaps()
+        for g in gaps:
+            if g["type"] == "skill":
+                s.propose_skill(g["why"])
+            else:
+                s.propose_agent(g)
+        return {"ratings": ratings, "gaps": [g["why"] for g in gaps]}
+
+
+class DataQuality(Agent):
+    handles = ("data_check",)
+
+    def run(s, task):
+        c = s.core
+        c.reload_datasets()
+        rep = []
+        for ds in c.datasets(all_=True):
+            q = ds.quality()
+            rep.append(dict(q, key=ds.key))
+            if not q["ok"]:
+                c.st.log("data", "⚠️ بيانات %s غير صالحة للاختبار: %s" % (ds.key, q["why"]), agent=s.id)
+        if not any(r["ok"] for r in rep):
+            c.st.log("data", "ما فيه بيانات كافية للمختبر. شغّل البوت متصل بالمنصة (يبني أرشيف) أو حمّل تاريخ (زر التعلّم من التاريخ).", agent=s.id)
+        if rep and not any(r["ok"] and r["real"] for r in rep):
+            s.say("master", "warning", "كل البيانات المتاحة محاكاة — النتائج ما تنحسب دليل على السوق الحقيقي")
+        s.remember("reports", [(r["key"], r["ok"], r.get("hours")) for r in rep])
+        return {"datasets": rep}
+
+
+AGENT_CLASSES = {"master": Master, "research": Research, "market": Market, "price_action": PriceAction, "creator": Creator, "critic": Critic,
+                 "backtest": Backtester, "stats": Statistician, "risk": Risk, "learning": Learner, "skill_creator": SkillCreator,
+                 "architect": Architect, "memory": MemoryKeeper, "evaluator": Evaluator, "data_quality": DataQuality, "designer": Designer,
+                 "specialist": Specialist}
+
+# المهام اللي ما لها وكيل (ينفّذها العقل المركزي نفسه)
+CORE_TASKS = ("evolve_system",)
+
