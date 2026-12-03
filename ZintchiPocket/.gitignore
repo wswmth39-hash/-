@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+settings.json
+*.db
+*.db-wal
+*.db-shm
+history/
+po_probe.txt
