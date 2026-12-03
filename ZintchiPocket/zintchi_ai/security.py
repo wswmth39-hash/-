@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""الأمان: حدود محمية ما يقدر أي وكيل (ولا التطور الذاتي) يغيّرها + بيئة معزولة لتشغيل الكود المولّد."""
+"""الأمان: حدود الذكاء وقواعد تعديلها، المحمي اللي ما يلمسه النظام، وبيئة معزولة لتشغيل الكود المولّد."""
 import ast
 import json
 import os
@@ -7,11 +7,15 @@ import subprocess
 import sys
 from types import MappingProxyType
 
-# حدود المخاطر ومعايير الإثبات — ثابتة. تتغيّر بس يدويًا من صاحب الجهاز (تعديل هذا الملف)، مو من النظام.
-LIMITS = MappingProxyType({
+# حدود الذكاء ومعايير الإثبات. التطور الذاتي يقدر يعدّلها، بس بقواعد (LIMIT_RULES):
+#  • حدود التنفيذ (صفقات/ساعة، مفتوحة، نسبة الخسارة) تتعدّل داخل نطاق — وفوقها دايمًا حدود حسابك أنت (المبلغ، حد الخسارة اليومي…)
+#    اللي ما يلمسها النظام أبدًا.
+#  • معايير الإثبات (الدلالة، أقل عدد صفقات…) تتشدد بس — ما يقدر يخففها عشان «يقنع نفسه» باستراتيجية ضعيفة.
+#  • real_needs_consent ثابت: الحساب الحقيقي يحتاج موافقتك.
+DEFAULT_LIMITS = {
     "ai_max_trades_hour": 6,          # أقصى صفقات من الاستراتيجيات بالساعة لكل حساب
-    "ai_max_open": 1,                 # صفقة وحدة مفتوحة من الاستراتيجيات لكل حساب
-    "ai_daily_loss_frac": 0.5,        # صفقات الذكاء توقف لو خسارة اليوم وصلت نص حد الخسارة اليومي للحساب
+    "ai_max_open": 1,                 # صفقات مفتوحة من الاستراتيجيات لكل حساب
+    "ai_daily_loss_frac": 0.5,        # صفقات الذكاء توقف لو خسارة اليوم وصلت هالنسبة من حد الخسارة اليومي للحساب
     "min_trades_validation": 120,     # أقل عدد صفقات (غير متداخلة) بالاختبار عشان نحكم
     "min_trades_holdout": 60,
     "min_forward_trades": 30,         # أقل صفقات بالاختبار المباشر (على الهواء) قبل ما يسمح بالتنفيذ
@@ -19,14 +23,67 @@ LIMITS = MappingProxyType({
     "min_folds_positive": 0.75,       # نسبة فترات الاختبار المتحرك اللي لازم تكون رابحة
     "max_drawdown_units": 25.0,       # أقصى تراجع مسموح (بوحدات مبلغ الصفقة)
     "holdout_frac": 0.25,             # آخر 25% من كل بيانات = عينة نهائية محجوزة ما يشوفها البحث
-    "demo_only": True,                # التنفيذ على الحساب التجريبي فقط
-})
+    "real_needs_consent": True,       # الحساب الحقيقي ما يتداول فيه الذكاء إلا بموافقة صاحبه (ثابت)
+}
+# القاعدة: ("range", أقل، أعلى) أو ("tighten", اتجاه التشديد +1 = يزيد بس / -1 = ينقص بس، الحد) أو ("fixed",)
+LIMIT_RULES = {
+    "ai_max_trades_hour": ("range", 1, 30), "ai_max_open": ("range", 1, 3), "ai_daily_loss_frac": ("range", 0.1, 1.0),
+    "min_trades_validation": ("tighten", +1, 2000), "min_trades_holdout": ("tighten", +1, 1000), "min_forward_trades": ("tighten", +1, 500),
+    "alpha": ("tighten", -1, 0.001), "min_folds_positive": ("tighten", +1, 1.0), "max_drawdown_units": ("tighten", -1, 5.0),
+    "holdout_frac": ("fixed",), "real_needs_consent": ("fixed",),
+}
+_LIMITS = dict(DEFAULT_LIMITS)
+LIMITS = MappingProxyType(_LIMITS)     # للقراءة — التعديل بس عبر set_limit (بقواعده)
 
-PROTECTED_PREFIXES = ("risk.", "limits.", "security.", "validation.", "account.", "api.", "token")
+
+def check_limit(key, value):
+    """يرجع (القيمة المسموحة، None) أو (None، سبب الرفض)."""
+    if key not in LIMIT_RULES:
+        return None, "حد غير معروف"
+    rule = LIMIT_RULES[key]
+    if rule[0] == "fixed":
+        return None, "«%s» ثابت" % key
+    try:
+        v = type(DEFAULT_LIMITS[key])(value)
+    except (TypeError, ValueError):
+        return None, "قيمة غلط"
+    if rule[0] == "range":
+        if not rule[1] <= v <= rule[2]:
+            return None, "خارج النطاق %s–%s" % (rule[1], rule[2])
+        return v, None
+    d, lim = rule[1], rule[2]
+    base = DEFAULT_LIMITS[key]
+    if (v - base) * d < 0:
+        return None, "معيار إثبات: ما ينخفف عن الأصل (%s)" % base
+    if (v - lim) * d > 0:
+        return None, "تشديد زيادة عن الحد (%s)" % lim
+    return v, None
+
+
+def set_limit(key, value):
+    v, why = check_limit(key, value)
+    if why:
+        return False, why
+    _LIMITS[key] = v
+    return True, v
+
+
+def load_limits(d):
+    """يطبّق حدود محفوظة (من التطور) — اللي يخالف القواعد يتجاهله."""
+    _LIMITS.clear()
+    _LIMITS.update(DEFAULT_LIMITS)
+    for k, v in (d or {}).items():
+        set_limit(k, v)
+    return dict(_LIMITS)
+
+
+# اللي ما يلمسه النظام أبدًا: مفاتيح/توكنات، صلاحيات الحسابات، وحدود حسابك أنت (account.*)، ومحرك الحماية نفسه
+PROTECTED_PREFIXES = ("account.", "api.", "token", "security.", "guardian.", "settings.")
 
 
 def is_protected(key):
-    return any(str(key).startswith(p) for p in PROTECTED_PREFIXES) or key in LIMITS
+    key = str(key)
+    return any(key.startswith(p) for p in PROTECTED_PREFIXES) or LIMIT_RULES.get(key.split(".", 1)[-1], ("",))[0] == "fixed"
 
 
 # ---------- البيئة المعزولة للكود المولّد ----------

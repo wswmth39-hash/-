@@ -2,8 +2,11 @@
 """SELF EVOLUTION ENGINE — النظام يحسّن إعدادات البحث عنده بنفسه، بأمان:
   نسخة احتياطية ← اقتراح تغيير (متغيّر واحد من قائمة مسموحة) ← تجربة معزولة (نفس البذرة ونفس البيانات للقديم والجديد)
   ← مقارنة ← قبول لو أفضل، وإلا رجوع تلقائي. وبعد القبول يراقب: لو العائد الحقيقي ساء ← رجوع تلقائي.
-ممنوع عليه: حدود المخاطر، معايير الإثبات، الأمان، المفاتيح، صلاحيات الحسابات (security.is_protected) — ولا يعدّل كود."""
+وكمان يضبط حدود الذكاء نفسها (adapt_limits) من نتائج صفقاته الفعلية: يشدّد لو خسر، ويوسّع بحذر لو ربح — بقواعد security.LIMIT_RULES
+(معايير الإثبات تتشدد بس). وتعديل الكود نفسه بـ codevo.py.
+ممنوع عليه: حدود حسابك أنت (المبلغ، حد الخسارة…)، المفاتيح والتوكنات، صلاحيات الحسابات، موافقة الحساب الحقيقي (security.is_protected)."""
 import json
+import math
 import random
 import time
 
@@ -125,6 +128,57 @@ class Evolution:
         c.st.exec("UPDATE config_versions SET status='reverted' WHERE id=?", (r[0][0],))
         c.st.log("evolution", "↩️ رجوع يدوي عن: %s" % r[0][2], agent=by)
         return True, "رجع عن: %s" % r[0][2]
+
+    def exec_stats(s, days=7):
+        """نتائج صفقات الذكاء الفعلية (التنفيذ، مو الورقية) بآخر أيام."""
+        rows = s.core.st.rows("SELECT result FROM live_signals WHERE mode='exec' AND result IN ('win','loss') AND ts > ?",
+                              (time.time() - days * 86400,))
+        pay = s.core.host.payout_ref() if s.core.host is not None else lab.DEFAULT_PAYOUT
+        w = sum(1 for r in rows if r[0] == "win")
+        n = len(rows)
+        if not n:
+            return {"n": 0}
+        ev = (w * pay - (n - w)) / n
+        be = 1 / (1 + pay)                          # نسبة الفوز اللازمة للتعادل
+        z = (w - n * be) / max(1e-9, math.sqrt(n * be * (1 - be)))
+        return {"n": n, "w": w, "ev": round(ev, 4), "z": round(z, 2)}
+
+    def adapt_limits(s, min_n=30):
+        """يضبط حدود الذكاء من نتائجه الحقيقية: خسارة واضحة ← يشدّد (أقل صفقات + إثبات أقوى)، ربح واضح ← صفقة زيادة بالساعة.
+        كل تغيير ينحفظ كإصدار (يقدر يرجع عنه) وحدود حسابك أنت تبقى فوقه دايمًا."""
+        c = s.core
+        st = s.exec_stats()
+        if st["n"] < min_n:
+            return {"skipped": "صفقات الذكاء الفعلية قليلة (%d من %d)" % (st["n"], min_n)}
+        last = c.st.kv_get("limits_adapt_n", 0) or 0
+        if st["n"] - last < min_n // 2:
+            return {"skipped": "ينتظر نتائج جديدة"}
+        L = security.LIMITS
+        ch = {}
+        if st["z"] < -1.0:          # أسوأ من التعادل بشكل واضح
+            ch = {"ai_max_trades_hour": max(1, L["ai_max_trades_hour"] - 2), "alpha": round(max(0.001, L["alpha"] * 0.5), 4),
+                  "min_forward_trades": min(500, L["min_forward_trades"] + 20), "ai_daily_loss_frac": round(max(0.1, L["ai_daily_loss_frac"] - 0.1), 2)}
+        elif st["z"] > 2.0 and st["ev"] > 0:
+            ch = {"ai_max_trades_hour": min(30, L["ai_max_trades_hour"] + 1)}
+        lim = dict(c.cfg.get("limits") or {})
+        applied = {}
+        for k, v in ch.items():
+            nv, bad = security.check_limit(k, v)
+            if bad is None and nv != L[k]:
+                applied[k] = (L[k], nv)
+                lim[k] = nv
+        c.st.kv_set("limits_adapt_n", st["n"])
+        if not applied:
+            return {"unchanged": st}
+        cfg = json.loads(json.dumps(c.cfg))
+        cfg["limits"] = lim
+        note = "حدود: " + "، ".join("%s %s→%s" % (k, a, b) for k, (a, b) in applied.items())
+        c.st.exec("INSERT INTO config_versions (ts, config, change, score_old, score_new, status, note) VALUES (?,?,?,?,?,?,?)",
+                  (time.time(), jd(cfg), note, st["z"], None, "accepted", "من نتائج %d صفقة فعلية (EV %.3f)" % (st["n"], st["ev"])))
+        c.set_cfg(cfg)
+        c.st.log("evolution", "🧬 %s — %s" % ("شدّد حدوده بعد نتائج ضعيفة" if st["z"] < 0 else "وسّع حدوده بحذر بعد نتائج قوية", note),
+                 agent="evolution", data=st)
+        return {"applied": {k: list(v) for k, v in applied.items()}, "stats": st}
 
     def history(s, limit=20):
         return s.core.st.rows("SELECT id, ts, change, score_old, score_new, status FROM config_versions ORDER BY id DESC LIMIT ?", (limit,))

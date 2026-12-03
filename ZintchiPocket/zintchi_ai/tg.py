@@ -15,7 +15,7 @@ from .store import jl
 PAGES = [("ai:ag", "🤖 الوكلاء النشطون"), ("ai:fa", "🏭 مصنع الوكلاء"), ("ai:cv", "💬 محادثات الوكلاء"), ("ai:lc", "🎓 مركز التعلّم"),
          ("ai:sk", "🧩 مكتبة المهارات"), ("ai:kb", "📚 قاعدة المعرفة"), ("ai:rs", "🔬 مركز البحث"), ("ai:sl", "⚗️ مختبر الاستراتيجيات"),
          ("ai:bt", "🧪 الاختبار التاريخي"), ("ai:lv", "💹 التداول المباشر"), ("ai:pa", "📈 تحليل الأداء"), ("ai:me", "🗂 مستكشف الذاكرة"),
-         ("ai:ev", "🧬 سجل التطور"), ("ai:hl", "🩺 صحة النظام"), ("ai:rm", "🖥 الموارد"), ("ai:log", "📜 سجل النشاط"), ("ai:se", "⚙️ الإعدادات")]
+         ("ai:ev", "🧬 سجل التطور"), ("ai:cd", "🧬💻 تطوير الكود"), ("ai:hl", "🩺 صحة النظام"), ("ai:rm", "🖥 الموارد"), ("ai:log", "📜 سجل النشاط"), ("ai:se", "⚙️ الإعدادات")]
 VERDICT = {"pass": "✅", "fail": "❌", "promising": "🟡", "validated": "🟢", "rejected": "🔴", "insufficient_data": "⚪", "approve": "✅", "veto": "🛑"}
 
 
@@ -363,8 +363,8 @@ def page_live(x, arg):
     sig = c.st.rows("SELECT ts, sym, dir, h, result, mode, uid FROM live_signals ORDER BY id DESC LIMIT 8")
     L = ["💹 <b>التداول المباشر</b>",
          "• «اختبار مباشر»: الاستراتيجية المثبتة تتابع الأسعار الحية وتسجل إشاراتها ونتائجها بدون فلوس (أقل شي %d صفقة)." % security.LIMITS["min_forward_trades"],
-         "• «تنفيذ»: لو نجحت مباشر، تدخل صفقات حقيقية على <b>الحساب التجريبي</b> للحسابات المفعّلة — بعد فحص مدير المخاطر لكل صفقة.",
-         "• حدود محمية: %d صفقة/ساعة · %d مفتوحة · توقف عند %.0f%% من حد خسارتك اليومي · ديمو فقط." % (
+         "• «تنفيذ»: لو نجحت مباشر، تدخل صفقات على <b>الحساب المربوط</b> (ديمو، أو حقيقي لو صاحبه وافق) للحسابات المفعّلة — بعد فحص مدير المخاطر لكل صفقة.",
+         "• حدود الذكاء الحالية: %d صفقة/ساعة · %d مفتوحة · توقف عند %.0f%% من حد خسارتك اليومي (يضبطها التطور من النتائج، وحدود حسابك فوقها دايمًا)." % (
              security.LIMITS["ai_max_trades_hour"], security.LIMITS["ai_max_open"], 100 * security.LIMITS["ai_daily_loss_frac"]),
          "", "حسابك: تنفيذ صفقات الذكاء %s" % ("<b>مفعّل ✅</b>" if x.acc["ai_trade"] else "مطفي"), ""]
     for i, n, s_ in rows:
@@ -376,7 +376,7 @@ def page_live(x, arg):
         L.append("\n<b>آخر الإشارات:</b>")
         L += ["%s %s %s %ds → %s [%s%s]" % (ago(ts), e(sym), "⬆️" if d == "BUY" else "⬇️", h, e(r or "⏳"), "تنفيذ" if m == "exec" else "اختبار",
                                           (" " + e(u)) if u else "") for ts, sym, d, h, r, m, u in sig]
-    kb = [[x.B("⏹ إيقاف تنفيذ الذكاء على حسابي" if x.acc["ai_trade"] else "✅ فعّل تنفيذ الذكاء على حسابي (ديمو)", "ai:lt")]]
+    kb = [[x.B("⏹ إيقاف تنفيذ الذكاء على حسابي" if x.acc["ai_trade"] else "✅ فعّل تنفيذ الذكاء على حسابي", "ai:lt")]]
     kb += [[x.B(n[:45], "ai:st:%d" % i)] for i, n, s_ in rows[:5]]
     kb.append(back(x.B))
     return "\n".join(L), kb
@@ -422,11 +422,44 @@ def page_evolution(x, arg):
     c = x.core
     rows = c.evo.history(10)
     L = ["🧬 <b>سجل التطور الذاتي</b>", "نسخة احتياطية ← تغيير متغيّر واحد مسموح ← تجربة معزولة بنفس البذرة والبيانات ← قبول لو أفضل وإلا رجوع تلقائي.",
-         "🔒 ممنوع عليه: حدود المخاطر، معايير الإثبات، الأمان، المفاتيح، صلاحيات الحسابات، والكود.",
+         "• حدود الذكاء تتضبط من نتائج صفقاته الفعلية (تتشدد لو خسر، تتوسّع بحذر لو ربح). معايير الإثبات تتشدد بس.",
+         "• تعديل الكود نفسه: صفحة «🧬💻 تطوير الكود».",
+         "🔒 ما يلمسه أبدًا: حدود حسابك أنت، المفاتيح والتوكنات، صلاحيات الحسابات، موافقة الحساب الحقيقي، والحارس.",
          "الإعداد الحالي: <code>%s</code>" % e(json.dumps(c.cfg)), ""]
     L += ["#%d %s %s: %s (%s → %s)" % (i, ago(ts), {"accepted": "✅", "rolled_back": "↩️", "auto_rollback": "↩️⚠️", "reverted": "↩️👤"}.get(s_, s_), e(ch),
                                       so, sn) for i, ts, ch, so, sn, s_ in rows] or ["لسا ما صار تطوير."]
     kb = [[x.B("🧬 جرّب تطوير الحين", "ai:ex"), x.B("↩️ تراجع عن آخر تطوير", "ai:erb")]] if x.adm else []
+    kb.append(back(x.B))
+    return "\n".join(L), kb
+
+
+def page_code(x, arg):
+    c = x.core
+    cv = c.codevo
+    stt = cv.status()
+    rows = cv.history(10)
+    llm = bool(c.router.enabled and c.router.models)
+    L = ["🧬💻 <b>تطوير الكود الذاتي</b> — %s" % ("مفعّل" if c.code_evo and c.evo_enabled else "مطفي"),
+         "اقتراح تعديل ← فحص ← نسخة معزولة من المشروع ← <b>كل اختبارات البوت</b> ← نجحت؟ نسخة احتياطية + تطبيق ← يشتغل بعد إعادة التشغيل "
+         "← لو طاح أو زادت الأخطاء ← رجوع تلقائي.",
+         "مصدر التعديلات: %s · وملفات JSON بمجلد <code>inbox/patches</code>." % (
+             "النموذج اللغوي المحلي ✓" if llm else "⚠️ ما فيه نموذج لغوي (Ollama) — فما فيه توليد كود تلقائي"),
+         "🔒 الحارس (ما يتعدّل): %s" % e("، ".join(stt["guardian"])),
+         "اليوم: %d من %d تعديل" % (stt["today"], stt["max_day"])]
+    if stt["pending"]:
+        L.append("⏳ تعديل #%d ينتظر إعادة التشغيل." % stt["pending"]["id"])
+    if stt["watch"]:
+        L.append("👀 تعديل #%d تحت المراقبة من %s." % (stt["watch"]["id"], ago(stt["watch"]["boot"])))
+    if stt["last_skip"]:
+        L.append("آخر محاولة (%s): %s" % (ago(stt["last_skip"]["ts"]), e(stt["last_skip"]["why"])))
+    L.append("")
+    icons = {"applied": "🟡", "active": "✅", "failed_tests": "❌", "refused": "🔒", "rolled_back": "↩️", "auto_rollback": "↩️⚠️"}
+    L += ["#%d %s %s %s [%s] %s" % (i, ago(ts), icons.get(s_, s_), e(f), e(src), e((w or "")[:90])) for i, ts, f, w, src, s_ in rows] or ["لسا ما صار تعديل كود."]
+    kb = []
+    if x.adm:
+        kb.append([x.B("🧬 جرّب تطوير الكود الحين", "ai:cx"), x.B("↩️ تراجع عن آخر تعديل", "ai:crb")])
+        kb.append([x.B("🔄 إعادة تشغيل (تطبيق التحديث)", "ai:rst"),
+                   x.B("💻 تطوير الكود: %s" % ("✓" if c.code_evo else "✗"), "ai:tg:AI_CODE_EVOLVE")])
     kb.append(back(x.B))
     return "\n".join(L), kb
 
@@ -473,8 +506,9 @@ def page_settings(x, arg):
     c = x.core
     L = ["⚙️ <b>إعدادات الذكاء</b>", "النظام: %s · بحث الإنترنت: %s · النموذج اللغوي: %s · التطور الذاتي: %s" % (
         "شغّال" if c.enabled else "متوقف", "مسموح" if c.online else "مقفل", "مفعّل" if c.router.enabled else "مطفي", "مفعّل" if c.evo_enabled else "مطفي"),
-         "", "🔒 <b>الحدود المحمية</b> (تتغيّر يدويًا بس من ملف <code>zintchi_ai/security.py</code> — ولا وكيل يقدر يغيّرها):"]
-    L += ["• %s = %s" % (e(k), e(v)) for k, v in security.LIMITS.items()]
+         "", "📏 <b>حدود الذكاء الحالية</b> (التطور يضبطها بقواعد: معايير الإثبات تتشدد بس، وموافقة الحقيقي ثابتة):"]
+    L += ["• %s = %s%s" % (e(k), e(v), "" if v == security.DEFAULT_LIMITS[k] else " (الأصل %s)" % e(security.DEFAULT_LIMITS[k]))
+          for k, v in security.LIMITS.items()]
     kb = []
     if x.adm:
         kb += [[x.B("⏸ إيقاف النظام" if c.enabled else "▶️ تشغيل النظام", "ai:tg:AI_ENABLED"), x.B("🌐 بحث الإنترنت: %s" % ("✓" if c.online else "✗"), "ai:tg:AI_ONLINE")],
@@ -546,6 +580,21 @@ def _erb(x, arg):
     return msg, "ev", ""
 
 
+def _cx(x, arg):
+    t = x.core.submit("evolve_code", {}, 6, "admin", key="evolve_code:admin:%d" % (time.time() // 300), heavy=True)
+    return "🧬💻 تطوير الكود بدأ (الاختبارات تاخذ دقيقة تقريبًا)" if t else "انطلب قبل شوي", "cd", ""
+
+
+def _crb(x, arg):
+    ok, msg = x.core.codevo.rollback(why="يدوي من المسؤول " + x.acc["uid"])
+    return msg + (" — اضغط «إعادة تشغيل» عشان يطبّق" if ok else ""), "cd", ""
+
+
+def _rst(x, arg):
+    ok, msg = x.host.restart()
+    return msg, "cd", ""
+
+
 def _bk(x, arg):
     zp = x.core.backup("manual")
     return "💾 %s" % zp.replace("\\", "/").split("/")[-1], "me", ""
@@ -575,7 +624,8 @@ def _tg(x, key):
     return msg, "se", ""
 
 
-ADMIN_ACTIONS = {"ap": _pause, "ar": _resume, "arb": _arb, "fx": _fx, "sx": _sx, "rx": _rx, "ex": _ex, "erb": _erb, "bk": _bk, "sf": _sf, "ss": _ss, "tg": _tg}
+ADMIN_ACTIONS = {"ap": _pause, "ar": _resume, "arb": _arb, "fx": _fx, "sx": _sx, "rx": _rx, "ex": _ex, "erb": _erb, "bk": _bk, "sf": _sf, "ss": _ss, "tg": _tg,
+                 "cx": _cx, "crb": _crb, "rst": _rst}
 PAGE_FN = {"": page_dashboard, "ag": page_agents, "a": page_agent, "fa": page_factory, "cv": page_conv, "lc": page_learning, "sk": page_skills,
            "kb": page_knowledge, "rs": page_research, "sl": page_lab, "st": page_strategy, "bt": page_backtests, "lv": page_live, "pa": page_perf,
-           "me": page_memory, "ev": page_evolution, "hl": page_health, "rm": page_resources, "log": page_log, "se": page_settings, "ks": page_search_prompt}
+           "me": page_memory, "ev": page_evolution, "cd": page_code, "hl": page_health, "rm": page_resources, "log": page_log, "se": page_settings, "ks": page_search_prompt}

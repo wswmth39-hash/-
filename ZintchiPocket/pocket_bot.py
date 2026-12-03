@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Zintchi Pocket 4 — بوت تداول لحساب الديمو في Pocket Option، لأكثر من شخص (كل واحد حسابه) + بوت تيليجرام وتطبيق داخله.
+Zintchi Pocket 5 — بوت تداول لحساب Pocket Option (ديمو أو حقيقي)، لأكثر من شخص (كل واحد حسابه) + بوت تيليجرام وتطبيق داخله.
 
-• يتصل بسيرفر الديمو فقط، وكل صفقة تنرسل بـ isDemo=1 (ما يلمس الحساب الحقيقي أبدًا).
+• يتداول على الحساب اللي تربطه: ديمو أو حقيقي (حسب التوكن اللي تلصقه). الحقيقي يحتاج تأكيد مرة وحدة من صاحب الحساب.
 • 12 بوت تحليل (منها محرك شموع يابانية مخصص لبوكت) ← نظام استنتاج يتعلم لكل مدة صفقة.
 • يتعلم بنفسه من كل حركة سعر (كل 5 ثواني عينة، وبعد ما تنتهي المدة يعرف هل صح أو غلط).
 • التداول التلقائي: هو اللي يضغط شراء/بيع، وهو اللي يختار مدة الصفقة الأنسب.
@@ -51,14 +51,14 @@ try:
 except Exception:
     pass
 
-VERSION = "5.0"
+VERSION = "5.1"
 
 # ============ الإعدادات (تتغير من الصفحة، وتنحفظ في settings.json) ============
 PORT = 8000
 SETTINGS_FILE = "settings.json"
 DB_PATH = "zintchi_pocket.db"
 AUTO = False             # التداول التلقائي (هو يضغط شراء/بيع ويختار المدة)
-AMOUNT = 10              # مبلغ الصفقة بالدولار (ديمو)
+AMOUNT = 10              # مبلغ الصفقة بالدولار (لكل حساب — أنت تحدده)
 HORIZONS = (15, 30, 60, 120, 180, 300)   # مدد الصفقة اللي يختار منها (ثواني)
 WATCH_N = 6              # كم سوق يراقب ويتعلم منه بنفس الوقت
 MIN_PAYOUT = 0.80        # ما يدخل سوق عائده أقل من هذا
@@ -81,8 +81,10 @@ MIN_EXP = 0.45           # دفتر الخبرة: لو المواقف المشا
 AI_ENABLED = True        # 🧠 نظام الذكاء الذاتي (وكلاء يبحثون ويبتكرون ويختبرون)
 AI_ONLINE = True         # يسمح للباحث يقرأ arXiv/Wikipedia (مجاني)
 AI_LLM = True            # يستخدم نموذج لغوي محلي (Ollama) لو موجود
-AI_EVOLVE = True         # التطور الذاتي الآمن لإعدادات البحث
-AI_TRADE = False         # (لكل حساب) تنفيذ صفقات الاستراتيجيات المثبتة على الحساب التجريبي
+AI_EVOLVE = True         # التطور الذاتي: إعدادات البحث وحدود الذكاء (بقواعد) وتعديل الكود
+AI_CODE_EVOLVE = True    # تعديل الكود الذاتي (يحتاج نموذج لغوي محلي أو تعديلات بـ inbox/patches) — كل تعديل يمر بالاختبارات ونسخة احتياطية
+AI_TRADE = False         # (لكل حساب) تنفيذ صفقات الاستراتيجيات المثبتة على الحساب المربوط (ديمو أو حقيقي)
+REAL_OK = False          # (لكل حساب) صاحب الحساب وافق على التداول بفلوس حقيقية — مطفي لين يوافق بنفسه
 
 SETTINGS = {   # الاسم: (النوع، أقل، أعلى، الوصف)
     "AUTO": (bool, None, None, "التداول التلقائي"),
@@ -107,7 +109,9 @@ SETTINGS = {   # الاسم: (النوع، أقل، أعلى، الوصف)
     "AI_ONLINE": (bool, None, None, "بحث الإنترنت للذكاء"),
     "AI_LLM": (bool, None, None, "النموذج اللغوي المحلي"),
     "AI_EVOLVE": (bool, None, None, "التطور الذاتي"),
-    "AI_TRADE": (bool, None, None, "تنفيذ صفقات الذكاء (ديمو)"),
+    "AI_CODE_EVOLVE": (bool, None, None, "تطوير الكود الذاتي"),
+    "AI_TRADE": (bool, None, None, "تنفيذ صفقات الذكاء"),
+    "REAL_OK": (bool, None, None, "موافقة التداول بالحساب الحقيقي"),
 }
 
 SIM = "--sim" in sys.argv
@@ -187,10 +191,15 @@ def srv():
     return CLOCK.now()
 
 
-# ============ الاتصال بـ Pocket Option (ديمو فقط) ============
+# ============ الاتصال بـ Pocket Option (ديمو أو حقيقي حسب الحساب المربوط) ============
 PO_SSID = os.environ.get("PO_SSID", "")
 PO_URLS = ["wss://demo-api-eu.po.market/socket.io/?EIO=4&transport=websocket",
-           "wss://try-demo-eu.po.market/socket.io/?EIO=4&transport=websocket"]   # سيرفرات الديمو فقط
+           "wss://try-demo-eu.po.market/socket.io/?EIO=4&transport=websocket"]   # سيرفرات الديمو
+# سيرفرات الحساب الحقيقي (من مكتبات مفتوحة المصدر — ما قدرت أتحقق منها من بيئة التطوير؛ عدّلها لو تغيّرت)
+PO_URLS_REAL = ["wss://api-eu.po.market/socket.io/?EIO=4&transport=websocket",
+                "wss://api-sc.po.market/socket.io/?EIO=4&transport=websocket",
+                "wss://api-hk.po.market/socket.io/?EIO=4&transport=websocket",
+                "wss://api-fr.po.market/socket.io/?EIO=4&transport=websocket"]
 PO_ORIGIN = "https://pocketoption.com"
 PO_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
 PO_DEFAULT_ASSETS = ["EURUSD_otc", "GBPUSD_otc", "AUDCAD_otc", "EURJPY_otc", "USDJPY_otc", "AUDUSD_otc"]
@@ -205,9 +214,12 @@ WAKE = threading.Event()
 
 
 def po_url_ok(url):
-    """حماية: البوت يتصل بسيرفر ديمو فقط (أو سيرفر محلي للاختبار)."""
-    h = (urllib.parse.urlsplit(url).hostname or "").lower()
-    return "demo" in h or h in ("127.0.0.1", "localhost")
+    """حماية: البوت يتصل بسيرفرات Pocket Option الرسمية بس (أو سيرفر محلي للاختبار) — ما يرسل التوكن لأي مكان ثاني."""
+    u = urllib.parse.urlsplit(url)
+    h = (u.hostname or "").lower()
+    if h in ("127.0.0.1", "localhost"):
+        return True
+    return u.scheme == "wss" and (h == "po.market" or h.endswith(".po.market"))
 
 
 def redact(t):
@@ -228,7 +240,8 @@ def redact(t):
 
 
 def po_auth(ssid):
-    """يقرأ أي شي تلصقه: رسالة auth كاملة، أو التوكن (session) بس. يجبر isDemo=1 دايمًا."""
+    """يقرأ أي شي تلصقه: رسالة auth كاملة، أو التوكن (session) بس.
+    نوع الحساب: من isDemo اللي بالرسالة لو موجود، وإلا جلسة «a:...» = حقيقي، وإلا ديمو."""
     t = (ssid or "").strip()
     if not t:
         raise ValueError("ما فيه رمز دخول — الصق رسالة auth أو التوكن")
@@ -257,9 +270,20 @@ def po_auth(ssid):
         d = {"session": sess, "uid": int(mu.group(1)) if mu else 0, "platform": 2}
     if d.get("uid") in (None, ""):
         d["uid"] = 0
-    d["isDemo"] = 1
+    dm = d.get("isDemo", d.get("is_demo"))
+    if dm in (0, False, "0", "false"):
+        d["isDemo"] = 0
+    elif dm in (1, True, "1", "true"):
+        d["isDemo"] = 1
+    else:
+        d["isDemo"] = 0 if str(d["session"]).startswith("a:") else 1
+    d.pop("is_demo", None)
     d.setdefault("platform", 2)
     return d
+
+
+def po_is_real(d):
+    return (d or {}).get("isDemo") == 0
 
 
 def po_real_fmt(d):
@@ -267,14 +291,15 @@ def po_real_fmt(d):
 
 
 def po_variants(d):
-    base = {"session": d["session"], "isDemo": 1, "uid": d.get("uid", 0)}
+    mode = 0 if po_is_real(d) else 1
+    base = {"session": d["session"], "isDemo": mode, "uid": d.get("uid", 0)}
     out = [dict(d)]
     for pf in (d.get("platform", 2), 2, 1, 3):
         out.append(dict(base, platform=pf))
     out.append(dict(base, platform=2, isFastHistory=True, isOptimized=True))
     seen, res = set(), []
     for v in out:
-        v["isDemo"] = 1
+        v["isDemo"] = mode
         k = json.dumps(v, sort_keys=True)
         if k not in seen:
             seen.add(k)
@@ -571,11 +596,12 @@ class BaseFeed:
 
     def info(s):
         return {"authed": s.authed, "err": s.err, "balance": s.balance, "watch": s.watch,
-                "unauth": s.unauth, "real_seen": s.real_seen, "kind": s.name}
+                "unauth": s.unauth, "real_seen": s.real_seen, "real": s.real_seen, "kind": s.name}
 
 
 class POFeed(BaseFeed):
-    """Pocket Option عبر Socket.IO — سيرفر الديمو فقط، و isDemo=1 بالدخول وبكل صفقة."""
+    """Pocket Option عبر Socket.IO — يدخل على سيرفر الديمو أو الحقيقي حسب التوكن، وكل صفقة تنرسل بنفس نوع الحساب.
+    real_seen = الحساب حقيقي (من التوكن، وبعدها من رد المنصة نفسها — المنصة هي المرجع)."""
     name = "pocket"
 
     def __init__(s, ssid=None, urls=None, connect=True, wait=15, pref=None, on_pref=None):
@@ -584,7 +610,9 @@ class POFeed(BaseFeed):
         s.pref = pref if pref is not None else PO_PREF       # أنجح طريقة دخول (لكل حساب)
         s.on_pref = on_pref or save_settings
         s.closed = False
-        s.urls = [u for u in (urls or PO_URLS) if po_url_ok(u)]
+        s.real_seen = po_is_real(s.auth)
+        s.mismatch = ""
+        s.urls = [u for u in (urls or (PO_URLS_REAL if s.real_seen else PO_URLS)) if po_url_ok(u)]
         s.ws, s.url, s.pending_bin, s.rej_txt, s.t_auth = None, None, None, "", time.time()
         s.by_action, s.samples, s.probe_done, s.subs, s.hist_req = {}, {}, False, [], {}
         s.deep = {}
@@ -637,11 +665,11 @@ class POFeed(BaseFeed):
         s.authed = False
         if rej and any(r != "ما رد" for r in rej):
             s.unauth = True
-            hint = (" — التوكن هذا من الحساب الحقيقي: افتح صفحة الديمو بالموقع وانسخ من هناك" if po_real_fmt(s.auth) else
-                    " — التوكن انتهى: سجّل دخول بالموقع (على الديمو) وانسخ واحد جديد")
+            hint = (" — التوكن انتهى أو سيرفر الحقيقي تغيّر: سجّل دخول بالموقع وانسخ رسالة auth كاملة من جديد" if s.real_seen else
+                    " — التوكن انتهى: سجّل دخول بالموقع وانسخ واحد جديد (لو هو من الحساب الحقيقي الصق رسالة auth كاملة فيها isDemo:0)")
             s.err = "المنصة رفضت التوكن (جربت %d طرق دخول)%s" % (len(rej), hint)
         else:
-            s.err = "تعذّر الاتصال بسيرفر الديمو — " + (" | ".join(errs) or "ما رد")
+            s.err = "تعذّر الاتصال بسيرفر %s — " % ("الحقيقي" if s.real_seen else "الديمو") + (" | ".join(errs) or "ما رد")
         return False
 
     def alive(s):
@@ -769,10 +797,13 @@ class POFeed(BaseFeed):
     def _balance(s, d):
         if not isinstance(d, dict):
             return
-        if d.get("isDemo", d.get("is_demo")) in (0, False, "0", "false"):
-            s.real_seen = True
-            s.err = "⛔ المنصة تقول الحساب حقيقي — أوقفت الشراء. انسخ التوكن من صفحة الديمو"
-            return
+        dm = d.get("isDemo", d.get("is_demo"))
+        if dm in (0, False, "0", "false", 1, True, "1", "true"):
+            real = dm in (0, False, "0", "false")
+            if real != s.real_seen:
+                s.mismatch = "المنصة تقول الحساب %s (التوكن كان يوحي بـ%s) — مشيت على كلام المنصة" % (
+                    "حقيقي" if real else "تجريبي", "الحقيقي" if s.real_seen else "التجريبي")
+                s.real_seen = real
         b = _num(d.get("balance"))
         if b is not None:
             s.balance = b
@@ -881,21 +912,18 @@ class POFeed(BaseFeed):
     def resubscribe(s):
         s.refresh_watch(force=True)
 
-    # ---------- الصفقات (ديمو فقط) ----------
+    # ---------- الصفقات (بنوع الحساب المربوط) ----------
     def buy(s, sym, sig, amount, dur, why=""):
         rid = secrets.randbelow(10 ** 9)
         o = {"id": secrets.token_hex(4), "sym": sym, "asset": s.name_of(sym), "sig": sig, "amount": float(amount), "dur": int(dur),
              "t": srv(), "exp": srv() + dur, "status": "sent", "msg": "", "pid": None, "rid": rid, "why": why}
-        msg = {"asset": sym, "amount": amount, "action": "call" if sig == "BUY" else "put", "isDemo": 1,
+        msg = {"asset": sym, "amount": amount, "action": "call" if sig == "BUY" else "put", "isDemo": 0 if s.real_seen else 1,
                "requestId": rid, "optionType": 100, "time": int(dur)}
         with s.lk:
             s.orders.appendleft(o)
-        if s.real_seen:
-            o.update(status="rejected", msg="حماية: المنصة قالت الحساب حقيقي — ما أرسلت")
-        elif not s.authed or not s.alive():
+        o["real"] = bool(s.real_seen)
+        if not s.authed or not s.alive():
             o.update(status="rejected", msg="مو متصل بالمنصة الحين")
-        elif msg["isDemo"] != 1:
-            o.update(status="rejected", msg="حماية: صفقة بدون ديمو")
         else:
             o["sent_at"] = time.time()
             try:
@@ -921,9 +949,9 @@ class POFeed(BaseFeed):
     def _order_ok(s, d, strict=False):
         if not isinstance(d, dict):
             return
-        if d.get("isDemo") in (0, False, "0"):
+        if d.get("isDemo") in (0, False, "0") and not s.real_seen:
             s.real_seen = True
-            s.err = "⛔ المنصة فتحت صفقة على الحقيقي! أوقفت الشراء"
+            s.mismatch = "المنصة فتحت الصفقة على الحساب الحقيقي — صار الحساب يُعامل كحقيقي"
         o = s._find(d, strict)
         if o is None or o["status"] != "sent":
             return
@@ -2563,7 +2591,7 @@ BT = {}
 
 # ============ الإعدادات ============
 USER_KEYS = ("AUTO", "AMOUNT", "MAX_OPEN", "MAX_PER_HOUR", "DAILY_STOP_LOSS", "DAILY_TAKE_PROFIT",
-             "LOSS_STREAK_PAUSE", "PAUSE_MIN", "MIN_PAYOUT", "MIN_CONF", "ENTRY_SMART", "TG_SIGNALS", "AI_TRADE")   # كل حساب له قيمه
+             "LOSS_STREAK_PAUSE", "PAUSE_MIN", "MIN_PAYOUT", "MIN_CONF", "ENTRY_SMART", "TG_SIGNALS", "AI_TRADE", "REAL_OK")   # كل حساب له قيمه
 TG_ADMINS = []      # Chat ID المسؤولين (يوافقون على المستخدمين الجدد)
 TUNNEL = True       # رابط عام للتطبيق داخل تيليجرام (عن طريق cloudflared — مجاني وبدون حساب)
 PUBLIC_URL = ""     # لو عندك رابط https خاص فيك (اختياري)
@@ -2709,13 +2737,23 @@ class Account:
 
     def authed(s):
         f = s.feed
-        return f is not None and f.authed and f.alive() and not f.real_seen
+        return f is not None and f.authed and f.alive()
+
+    def is_real(s):
+        f = s.feed
+        return bool(f is not None and f.real_seen and not SIM)
+
+    def real_block(s):
+        """الحساب الحقيقي يحتاج موافقة صاحبه مرة وحدة (REAL_OK) قبل أي صفقة. بعدها حدوده هو (المبلغ وحد الخسارة...)."""
+        if s.is_real() and not s.get("REAL_OK"):
+            return "الحساب المربوط حقيقي 💵 — لازم توافق على التداول بفلوس حقيقية أول (زر «أوافق» بالرئيسية أو /real)"
+        return None
 
     def view(s):
         f = s.feed
         return {"uid": s.uid, "name": s.name, "role": s.role, "role_ar": ROLES_AR.get(s.role, s.role), "conn": s.conn,
                 "err": s.err, "need_ssid": s.need_ssid and s.can_trade(), "linked": bool(s.ssid) or SIM, "authed": s.authed(),
-                "balance": f.balance if f is not None else None, "real_seen": bool(f is not None and f.real_seen),
+                "balance": f.balance if f is not None else None, "real_seen": bool(f is not None and f.real_seen), "real": s.is_real(), "real_ok": bool(s.get("REAL_OK")),
                 "auto": bool(s.get("AUTO")), "risk": s.risk["why"], "open": len(s.open), "tg": s.is_tg,
                 "settings": {k: s.get(k) for k in USER_KEYS}}
 
@@ -2810,7 +2848,7 @@ def acc_start(acc):
 
 
 def acc_conn_loop(acc):
-    """يحافظ على اتصال الحساب بالديمو: يدخل، ويعيد لو انقطع، ويوقف لو الحساب انوقف."""
+    """يحافظ على اتصال الحساب بالمنصة: يدخل، ويعيد لو انقطع، ويوقف لو الحساب انوقف."""
     delay = 5
     while not acc.dead:
         try:
@@ -2835,7 +2873,7 @@ def acc_conn_loop(acc):
                 acc.feed.close()
                 acc.feed = None
             if acc.feed is None:
-                acc.reconnect, acc.conn = False, "يتصل بالديمو…"
+                acc.reconnect, acc.conn = False, "يتصل بالمنصة…"
                 try:
                     f = POFeed(acc.ssid, pref=acc.pref, on_pref=lambda a=acc: user_save(a))
                 except ValueError as e:
@@ -2869,7 +2907,7 @@ def acc_conn_loop(acc):
                     time.sleep(0.5)
                 delay = min(delay * 2, 120)
                 continue
-            acc.conn, acc.err = "متصل", (f.err if f.real_seen else "")
+            acc.conn, acc.err = "متصل", getattr(f, "mismatch", "")
             time.sleep(0.5)
         except Exception as e:
             acc.err = "خطأ: %s" % redact(str(e))[:120]
@@ -2898,7 +2936,11 @@ def link_account(acc, raw, wait=45):
         if acc.tries > t0:
             f = acc.feed
             if f is not None and f.authed:
-                return {"ok": True, "msg": "تم الدخول للديمو ✓" + (" — الرصيد $%s" % format(f.balance, ",.2f") if f.balance is not None else "")}
+                real = f.real_seen and not SIM
+                msg = ("تم الدخول للحساب %s ✓" % ("الحقيقي 💵" if real else "التجريبي 🧪")) + (" — الرصيد $%s" % format(f.balance, ",.2f") if f.balance is not None else "")
+                if real and not acc.get("REAL_OK"):
+                    msg += "\n⚠️ هذا حساب حقيقي: البوت ما بيتداول فيه لين توافق بنفسك (زر «أوافق» بالرئيسية أو /real)."
+                return {"ok": True, "real": real, "msg": msg}
             return {"ok": False, "msg": acc.err or "المنصة رفضت التوكن"}
         time.sleep(0.2)
     return {"ok": False, "msg": "حفظته — يحاول يدخل الحين (شوف الحالة)"}
@@ -3120,7 +3162,9 @@ class TGBot:
                                                   {"command": "auto_on", "description": "تشغيل التداول التلقائي"},
                                                   {"command": "auto_off", "description": "إيقاف التداول التلقائي"},
                                                   {"command": "report", "description": "تقرير اليوم"},
-                                                  {"command": "link", "description": "ربط حساب بوكت"}]}, 15)
+                                                  {"command": "link", "description": "ربط حساب بوكت"},
+                                                  {"command": "real", "description": "التداول بالحساب الحقيقي (موافقة/إيقاف)"},
+                                                  {"command": "ai", "description": "مركز الذكاء الذاتي"}]}, 15)
         except Exception as e:
             s.err = redact(str(e))[:120]
         s.menu_url = None
@@ -3175,6 +3219,8 @@ class TGBot:
             s._auto(acc, False)
         elif cmd in ("/report", "/today"):
             return s.send(uid, day_report_html(acc), [[B("🏠 القائمة", "home")]])
+        elif cmd == "/real":
+            return s.show(acc, *s.scr_real(acc))
         elif cmd == "/link":
             return s.show(acc, *s.scr_link(acc))
         elif cmd == "/app":
@@ -3208,7 +3254,7 @@ class TGBot:
 
     def _auto(s, acc, on):
         if on and not acc.authed() and not SIM:
-            return s.send(acc.uid, "🔗 اربط حساب بوكت (الديمو) أول، وبعدين شغّل التلقائي.", [[B("🔗 ربط الحساب", "link")]])
+            return s.send(acc.uid, "🔗 اربط حساب بوكت أول، وبعدين شغّل التلقائي.", [[B("🔗 ربط الحساب", "link")]])
         acc.set("AUTO", on)
         s.send(acc.uid, "🤖 <b>التداول التلقائي شغّال</b>\nالبوت يختار السوق والاتجاه والمدة ولحظة الدخول بنفسه، ويكمل حتى لو طلعت من تيليجرام."
                if on else "⏸ <b>وقّفت التداول التلقائي.</b>", [[B("🏠 القائمة", "home")]])
@@ -3236,6 +3282,17 @@ class TGBot:
                 acc.set("AUTO", on)
                 toast = "🤖 التلقائي شغّال" if on else "⏸ التلقائي واقف"
                 scr = s.scr_home(acc)
+        elif k == "real":
+            if len(p) > 1 and p[1] == "yes" and acc.is_real():
+                acc.set("REAL_OK", True)
+                toast = "✅ وافقت — يتداول بالحقيقي بحدودك"
+                print("[real] %s وافق على التداول بالحساب الحقيقي" % acc.uid)
+            elif len(p) > 1 and p[1] == "off":
+                acc.set("REAL_OK", False)
+                acc.pending.clear()
+                toast = "⛔ وقّف التداول بالحقيقي"
+                print("[real] %s أوقف التداول بالحساب الحقيقي" % acc.uid)
+            scr = s.scr_real(acc)
         elif k == "mk":
             scr = s.scr_markets(acc)
         elif k == "an" and len(p) > 1:
@@ -3282,7 +3339,7 @@ class TGBot:
             elif k == "ap":
                 user_set_role(t, "user")
                 toast = "✅ تمت الموافقة"
-                s.send(t.uid, "🎉 <b>تمت الموافقة على حسابك!</b>\nالحين اربط حساب بوكت الديمو حقك وابدأ.", [[B("🔗 ربط الحساب", "link")], [B("🏠 القائمة", "home")]])
+                s.send(t.uid, "🎉 <b>تمت الموافقة على حسابك!</b>\nالحين اربط حساب بوكت حقك (ديمو أو حقيقي) وابدأ.", [[B("🔗 ربط الحساب", "link")], [B("🏠 القائمة", "home")]])
             elif k == "rj":
                 user_delete(t)
                 toast = "❌ رفضته"
@@ -3320,7 +3377,7 @@ class TGBot:
     def scr_home(s, acc):
         st = today_stats(acc.uid)
         f = acc.feed
-        conn = ("🧪 محاكاة" if SIM else "🟢 متصل بالديمو" if acc.authed() else "🔴 " + acc.conn)
+        conn = ("🧪 محاكاة" if SIM else ("🟢 متصل · " + acc_mode_ar(acc)) if acc.authed() else "🔴 " + acc.conn)
         bal = (" · 💰 <b>$%s</b>" % format(f.balance, ",.2f")) if f is not None and f.balance is not None else ""
         auto = acc.get("AUTO")
         L = ["✨ <b>ZINTCHI POCKET %s</b>" % VERSION, "أهلًا <b>%s</b> %s" % (html_esc(acc.name), "👑" if acc.role == "admin" else ""),
@@ -3340,12 +3397,19 @@ class TGBot:
             L += ["", "⏳ ينتظر أسعار من المنصة (أول ما يتصل أي حساب)."]
         if acc.need_ssid and not SIM:
             L += ["", "🔗 <b>حسابك مو مربوط</b> — اضغط «ربط الحساب»."]
+        rb = acc.real_block()
+        if rb:
+            L += ["", "💵 <b>الحساب المربوط حقيقي</b> — البوت واقف عن التداول فيه لين توافق."]
         kb = [[B("⏸ إيقاف التلقائي" if auto else "🤖 تشغيل التداول التلقائي", "auto")],
               [B("📡 الأسواق والتحليل", "mk"), B("📒 صفقاتي", "tr")],
               [B("📓 دفتر الصح والغلط", "jr"), B("🧠 العقل", "ln")],
               [B("⚙️ الإعدادات", "set"), B("🔗 ربط الحساب", "link")]]
         if AI[0] is not None:
             kb.insert(3, [B("🧠 AUTONOMOUS AI CENTER", "ai")])
+        if rb:
+            kb.insert(0, [B("💵 مراجعة التداول بالحساب الحقيقي", "real")])
+        elif acc.is_real():
+            kb.append([B("⛔ إيقاف التداول بالحقيقي", "real:off")])
         if hv:
             kb.insert(1, [B("🎯 تحليل أقوى فرصة", "an:" + hv["sym"])])
         if acc.role == "admin":
@@ -3412,8 +3476,8 @@ class TGBot:
         f = FEED_REF[0]
         nm = f.name_of(sym) if f else sym
         h = int(h) if str(h).isdigit() else 60
-        return ("⚠️ <b>تأكيد صفقة يدوية</b>\n%s <b>%s</b>\n⏱ %s · 💵 %s$ (ديمو)" % (sig_ar("BUY" if sd == "B" else "SELL"), html_esc(nm), dur_ar(h),
-                                                                              fmt_num(acc.get("AMOUNT"))),
+        return ("⚠️ <b>تأكيد صفقة يدوية</b>\n%s <b>%s</b>\n⏱ %s · 💵 %s$ (%s)" % (sig_ar("BUY" if sd == "B" else "SELL"), html_esc(nm), dur_ar(h),
+                                                                              fmt_num(acc.get("AMOUNT")), acc_mode_ar(acc)),
                 [[B("✅ أكّد", "go:%s:%s:%d" % (sym, sd, h)), B("✖️ إلغاء", "an:" + sym)]])
 
     def scr_trades(s, acc):
@@ -3457,6 +3521,26 @@ class TGBot:
             L += ["", "🏅 <b>أصدق المحللين</b>"] + ["  %s — %.1f%%" % (html_esc(b["name"]), b["acc"]) for b in top]
         return "\n".join(L), [[B("🔄 تحديث", "ln"), B("⬅️ رجوع", "home")]]
 
+    def scr_real(s, acc):
+        f = acc.feed
+        bal = ("$%s" % format(f.balance, ",.2f")) if f is not None and f.balance is not None else "—"
+        if not acc.is_real():
+            return ("🧪 حسابك المربوط تجريبي — ما يحتاج موافقة.", [[B("⬅️ رجوع", "home")]])
+        st = "✅ موافق — البوت يتداول فيه بحدودك" if acc.get("REAL_OK") else "⛔ واقف — ما وافقت للحين"
+        L = ["💵 <b>التداول بالحساب الحقيقي</b>", "الحالة: " + st, "الرصيد: <b>%s</b>" % bal, "",
+             "⚠️ <b>اقرأ قبل ما توافق:</b>",
+             "• الخيارات الثنائية مخاطرتها عالية، وممكن تخسر المبلغ كامل. ما فيه نظام يضمن ربح.",
+             "• البوت يتصل بطريقة غير رسمية (نفس اتصال المتصفح) — ممكن يخالف شروط المنصة وممكن يتعطل لو غيّروا شي.",
+             "• نتائج الديمو والاختبار التاريخي ما تضمن نفس النتيجة بالحقيقي.",
+             "", "📏 <b>حدودك الحالية</b> (تغيّرها من ⚙️ الإعدادات متى ما تبي):",
+             "• مبلغ الصفقة: %s$ · أقصى بالساعة: %d · مفتوحة: %d" % (fmt_num(acc.get("AMOUNT")), acc.get("MAX_PER_HOUR"), acc.get("MAX_OPEN")),
+             "• حد الخسارة اليومي: %s$ · هدف الربح: %s$" % (fmt_num(acc.get("DAILY_STOP_LOSS")), fmt_num(acc.get("DAILY_TAKE_PROFIT"))),
+             "• يرتاح بعد %d خسائر ورا بعض" % acc.get("LOSS_STREAK_PAUSE")]
+        kb = ([[B("⛔ أوقف التداول بالحقيقي", "real:off")]] if acc.get("REAL_OK") else
+              [[B("✅ أوافق — تداول بفلوسي الحقيقية بحدودي", "real:yes")]])
+        kb.append([B("⚙️ الإعدادات (الحدود)", "set"), B("⬅️ رجوع", "home")])
+        return "\n".join(L), kb
+
     def scr_settings(s, acc):
         L = ["⚙️ <b>إعداداتك</b> (خاصة بحسابك)", "اضغط ➖ أو ➕ للتغيير", ""]
         kb = []
@@ -3472,11 +3556,12 @@ class TGBot:
     def scr_link(s, acc):
         acc.ui["await"] = "ssid"
         st = "✅ مربوط ومتصل" if acc.authed() else ("🟡 " + acc.conn if acc.ssid else "⚪ مو مربوط")
-        t = ("🔗 <b>ربط حساب Pocket Option (ديمو)</b>\nالحالة: %s\n\n"
-             "1️⃣ افتح pocketoption.com بالكمبيوتر وسجّل دخول، وخلّ الحساب على <b>Demo</b>.\n"
+        t = ("🔗 <b>ربط حساب Pocket Option (ديمو أو حقيقي)</b>\nالحالة: %s\n\n"
+             "1️⃣ افتح pocketoption.com بالكمبيوتر وسجّل دخول، واختار الحساب اللي تبيه (<b>Demo</b> أو <b>Real</b>).\n"
              "2️⃣ اضغط <code>F12</code> ← Network ← WS ← حدّث الصفحة <code>F5</code> ← اضغط socket.io ← Messages.\n"
              "3️⃣ اكتب <code>auth</code> بالفلتر ← كليك يمين على الرسالة ← Copy message.\n"
-             "4️⃣ <b>الصقها هنا كرسالة</b> وأنا أتأكد منها.\n\n"
+             "4️⃣ <b>الصقها هنا كرسالة</b> وأنا أتأكد منها (الرسالة فيها isDemo: 1 = تجريبي، 0 = حقيقي).\n"
+             "💵 لو حقيقي: البوت ما يتداول فيه لين توافق بنفسك، وبعدها يمشي على حدودك (المبلغ وحد الخسارة اليومي…).\n\n"
              "🔐 أحذف رسالتك فورًا بعد ما أقرأها. ولا تسوي تسجيل خروج من الموقع بعد الربط.") % st
         return t, [[B("⬅️ رجوع", "home")]]
 
@@ -3590,6 +3675,9 @@ def _place(acc, sym, sig, dur, conf=None, kind="auto", why=""):
     feed = acc.feed
     if feed is None:
         return {"status": "rejected", "msg": "حسابك مو متصل بالمنصة"}
+    rb = acc.real_block()
+    if rb:
+        return {"status": "rejected", "msg": rb}
     o = feed.buy(sym, sig, acc.get("AMOUNT"), dur, why)
     o["kind"], o["conf"], o["uid"] = kind, conf, acc.uid
     db_exec("INSERT OR REPLACE INTO trades (id,t,sym,asset,sig,amount,dur,conf,kind,status,result,profit,open,close,msg,why,uid) "
@@ -3611,9 +3699,13 @@ def _place(acc, sym, sig, dur, conf=None, kind="auto", why=""):
     return o
 
 
+def acc_mode_ar(acc):
+    return "🧪 محاكاة" if SIM else ("💵 حقيقي" if acc.is_real() else "🧪 ديمو")
+
+
 def opened_msg(o):
-    return ("%s <b>%s</b>\n⏱ المدة: <b>%s</b>\n💵 المبلغ: %.2f$ (ديمو)%s%s\n%s") % (
-        sig_ar(o["sig"]), html_esc(o["asset"]), dur_ar(o["dur"]), o["amount"],
+    return ("%s <b>%s</b>\n⏱ المدة: <b>%s</b>\n💵 المبلغ: %.2f$ (%s)%s%s\n%s") % (
+        sig_ar(o["sig"]), html_esc(o["asset"]), dur_ar(o["dur"]), o["amount"], "حقيقي 💵" if o.get("real") else "تجريبي",
         "\n🎯 الثقة: %.0f%%" % (100 * o["conf"]) if o.get("conf") else "",
         "\n💡 " + html_esc(o["why"]) if o.get("why") else "", "🤖 دخلها البوت بنفسه" if o.get("kind") == "auto" else "🧠 دخلها نظام الذكاء (استراتيجية مثبتة)" if o.get("kind") == "ai"
         else "👆 صفقة يدوية")
@@ -3700,7 +3792,7 @@ def _settle(acc, now, evs):
 def auto_step(acc, now):
     """التداول التلقائي لحساب: يلقى أفضل فرصة (سوق + اتجاه + مدة)، ياخذ رأي الحكم، ويختار لحظة الدخول، ويدخل بنفسه."""
     feed = acc.feed
-    if not acc.get("AUTO") or not acc.can_trade() or feed is None or not feed.authed or feed.real_seen:
+    if not acc.get("AUTO") or not acc.can_trade() or feed is None or not feed.authed or acc.real_block():
         acc.pending.clear()
         return None
     o = pending_step(acc, now)
@@ -4486,7 +4578,7 @@ def handle_set(d, acc, full=True, local=True):
             return {"ok": False, "msg": "ما تقدر تسويها على حسابك"}
         if act == "approve":
             user_set_role(t, "user")
-            notify_user(t, "🎉 <b>تمت الموافقة على حسابك!</b>\nاربط حساب بوكت الديمو حقك وابدأ.", [[B("🔗 ربط الحساب", "link")]], force=True)
+            notify_user(t, "🎉 <b>تمت الموافقة على حسابك!</b>\nاربط حساب بوكت حقك (ديمو أو حقيقي) وابدأ.", [[B("🔗 ربط الحساب", "link")]], force=True)
         elif act in ("block", "user", "admin"):
             user_set_role(t, {"block": "blocked"}.get(act, act))
         elif act == "delete":
@@ -4775,8 +4867,14 @@ table{width:100%;border-collapse:collapse;font-size:13.5px}td,th{padding:7px 4px
    <div><b style="font-size:16px">التداول التلقائي</b><div style="font-size:12.5px;opacity:.92" id="autoTx">البوت يختار السوق والاتجاه والمدة ولحظة الدخول</div></div></div></div></div>
  <div class="chips"><div class="chip"><span>صفقات اليوم</span><b id="cN">0</b></div><div class="chip"><span>نسبة الفوز</span><b id="cR">—</b></div>
   <div class="chip"><span>مفتوحة</span><b id="cO">0</b></div><div class="chip"><span>صافي اليوم</span><b id="cP">0</b></div></div>
- <div class="card hide" id="linkCard"><h2>🔗 اربط حساب Pocket Option (ديمو)</h2>
-  <ol class="steps"><li>افتح pocketoption.com بالكمبيوتر وسجّل دخول، وخلّ الحساب على <b>Demo</b>.</li>
+ <div class="card hide" id="realCard"><h2>💵 الحساب المربوط حقيقي</h2>
+  <div class="mut">البوت <b>واقف</b> عن التداول فيه لين توافق. الخيارات الثنائية مخاطرتها عالية وممكن تخسر المبلغ كامل، والاتصال غير رسمي (ممكن يخالف شروط المنصة).
+  نتائج الديمو والاختبار ما تضمن نفس النتيجة. بعد الموافقة يمشي على حدودك (المبلغ، حد الخسارة اليومي…) من الإعدادات.</div>
+  <button class="btn-main" onclick="realOk(true)">✅ أوافق — تداول بفلوسي الحقيقية بحدودي</button></div>
+ <div class="card hide" id="realOn"><div class="row"><span>💵 التداول بالحساب الحقيقي <b>مفعّل</b> بحدودك</span>
+  <button class="btn-sell" onclick="realOk(false)">⛔ إيقاف</button></div></div>
+ <div class="card hide" id="linkCard"><h2>🔗 اربط حساب Pocket Option (ديمو أو حقيقي)</h2>
+  <ol class="steps"><li>افتح pocketoption.com بالكمبيوتر وسجّل دخول، واختار الحساب (<b>Demo</b> أو <b>Real</b>).</li>
   <li><code>F12</code> ← Network ← WS ← حدّث <code>F5</code> ← اضغط <code>socket.io</code> ← Messages.</li>
   <li>اكتب <code>auth</code> بالفلتر ← كليك يمين على الرسالة ← Copy message ← الصقها تحت.</li></ol>
   <textarea id="ssid" placeholder="الصق رسالة auth أو التوكن"></textarea>
@@ -4825,7 +4923,7 @@ table{width:100%;border-collapse:collapse;font-size:13.5px}td,th{padding:7px 4px
   <div class="row"><input id="pub" placeholder="أو رابط https خاص فيك (اختياري)" style="flex:1;min-width:220px;direction:ltr"><button id="pubB">حفظ</button></div>
   <div class="mut" id="appU"></div></div>
  <div class="card full"><h2>🛠 إعدادات عامة <span class="mut">للمسؤول — تنطبق على الكل</span></h2><div id="gs"></div><div class="row"><button class="btn-main" id="gsB">حفظ</button></div></div>
- <div class="mut" style="text-align:center;margin:10px 0">ديمو فقط · التداول فيه مخاطرة، والنتائج السابقة ما تضمن اللي جاي.</div>
+ <div class="mut" style="text-align:center;margin:10px 0">ديمو أو حقيقي حسب حسابك · التداول فيه مخاطرة عالية، والنتائج السابقة ما تضمن اللي جاي.</div>
 </section>
 </div></div>
 
@@ -4861,16 +4959,17 @@ function caseHTML(c){if(!c)return"";const tot=(c.bull.length+c.bear.length)||1,b
  <div class="row"><span class="tag">🤝 النموذج الأول ${c.models[0]}%</span><span class="tag">النموذج الثاني ${c.models[1]}%</span><span class="tag ${c.conf>=57?"g":"o"}">الثقة ${c.conf}%</span></div>`}
 function render(){const d=D,me=d.me||{};
  $("ver").textContent="v"+d.v+(d.sim?" · محاكاة":"");
- const st=$("st");st.textContent=d.sim?"● محاكاة":me.authed?"● متصل بالديمو":"● "+(me.conn||d.conn);st.className="pill "+(me.authed||d.sim?"ok":"bad");
+ const st=$("st");st.textContent=d.sim?"● محاكاة":me.authed?(me.real?"● 💵 متصل بالحقيقي":"● متصل بالديمو"):"● "+(me.conn||d.conn);st.className="pill "+(me.authed||d.sim?"ok":"bad");
  document.querySelectorAll(".full").forEach(e=>e.classList.toggle("hide",!d.full));document.querySelectorAll(".local").forEach(e=>e.classList.toggle("hide",!d.local));
  if(d.local&&d.users){const s=$("usel");s.classList.remove("hide");const opts=d.users.filter(u=>u.role!="pending").map(u=>`<option value="${esc(u.uid)}" ${u.uid==me.uid?"selected":""}>${esc(u.name)}${u.auto?" 🤖":""}</option>`).join("");if(s._o!==opts){s.innerHTML=opts;s._o=opts}}
  if(tab=="home"){
   $("hHi").textContent="أهلًا "+(me.name||"")+" "+(me.role=="admin"?"👑":"");
   $("hBal").textContent=me.balance!=null?"$"+Number(me.balance).toLocaleString("en",{maximumFractionDigits:2}):"—";
-  $("hConn").textContent=d.sim?"🧪 وضع المحاكاة":me.authed?"🟢 متصل بالديمو":me.need_ssid?"🔗 اربط حسابك عشان تبدأ":"🔴 "+(me.conn||"")+(me.err?" — "+me.err:"");
+  $("hConn").textContent=d.sim?"🧪 وضع المحاكاة":me.authed?(me.real?"💵 متصل بالحساب الحقيقي":"🟢 متصل بالديمو"):me.need_ssid?"🔗 اربط حسابك عشان تبدأ":"🔴 "+(me.conn||"")+(me.err?" — "+me.err:"");
   $("auto").checked=!!me.auto;$("autoTx").innerHTML=me.auto?(me.risk?"⏸ "+esc(me.risk):"🤖 شغّال — يكمل لحاله حتى لو قفلت التطبيق"):"البوت يختار السوق والاتجاه والمدة ولحظة الدخول";
   const t=d.today;$("cN").textContent=t.n;$("cR").textContent=t.rate!=null?t.rate+"%":"—";$("cO").textContent=me.open||0;$("cP").textContent=money(t.pnl);$("cP").className=t.pnl>=0?"up":"dn";
   $("linkCard").classList.toggle("hide",!me.need_ssid);
+  $("realCard").classList.toggle("hide",!(me.real&&!me.real_ok));$("realOn").classList.toggle("hide",!(me.real&&me.real_ok));
   const h=d.hero;$("opp").innerHTML=h?`<h2>🎯 أقوى فرصة الحين <span class="mut">${esc(h.name)} · ${h.price??""}</span></h2>
    <div class="opph"><div class="ring" style="--p:${Math.round(h.conf)}"><b>${Math.round(h.conf)}%</b></div><div class="t"><span class="badge ${h.ok?h.dir:"NONE"}">${h.ok?(h.dir=="BUY"?"▲ شراء":"▼ بيع"):"⏸ انتظار"} · ${durL(h.h)}</span><div style="margin-top:6px"><b>${esc(h.head)}</b></div>${h.cverdict?`<div class="mut">🕯 ${esc(h.cverdict)}</div>`:""}</div></div>
    ${caseHTML(h)}${h.judge&&h.judge.length?`<details><summary>⚖️ تفكير الحكم</summary><ul>${h.judge.map(x=>"<li>"+esc(x)+"</li>").join("")}</ul></details>`:""}
@@ -4927,6 +5026,8 @@ function drawSeLive(){const d=D,me=d.me||{};$("acS").textContent=d.sim?"محاك
    return `<div class="user"><div class="av">${esc((u.name||"?").trim().charAt(0))}</div><div class="m"><b>${esc(u.name)}</b> <span class="tag ${u.role=="admin"?"o":u.role=="user"?"g":u.role=="blocked"?"r":""}">${esc(u.role_ar)}</span><div class="mut">${u.tg?"✈️ تيليجرام":"💻 هذا الجهاز"} · ${u.authed?"🟢 متصل":u.linked?"🟡 "+esc(u.conn):"⚪ مو مربوط"} · ${u.auto?"🤖 تلقائي":"⏸"} · اليوم ${money(u.today.pnl)}</div></div><div class="acts">${a.join("")}</div></div>`}).join("");
  if(d.local&&d.tg){$("tgS").textContent=d.tg.on?(d.tg.ok?"✅ شغّال"+(d.tg.bot?" @"+d.tg.bot:""):"⏳ "+(d.tg.err||"يتصل…")):"غير مربوط";
   $("tuS").textContent=d.tunnel?(d.tunnel.state+(d.tunnel.err?" — "+d.tunnel.err:"")):"";$("appU").innerHTML=d.app_url?'الرابط الحالي: <code>'+esc(d.app_url)+"</code><br>زر «📱 التطبيق» بتيليجرام يتحدّث لحاله.":"الرابط يطلع هنا لما يشتغل."}}
+async function realOk(on){if(on&&!confirm("متأكد؟ البوت بيتداول بفلوسك الحقيقية (بحدودك من الإعدادات)."))return;
+ const r=await post({set:{REAL_OK:on}});toast(r.ok?(on?"✅ وافقت":"⛔ وقف التداول بالحقيقي"):"❌ "+r.msg);tick()}
 async function uact(uid,act){if(act=="delete"&&!confirm("متأكد؟"))return;const r=await post({user:{uid,act}});toast(r.ok?"تم ✓":"❌ "+r.msg);tick()}
 function collect(g){const s={};document.querySelectorAll(`[data-${g}]`).forEach(e=>s[e.dataset[g]]=e.type=="checkbox"?e.checked:e.value);return s}
 $("mysB").onclick=async()=>{const r=await post({set:collect("u")});toast(r.ok?"تم الحفظ ✓":"❌ "+r.msg);await tick();drawSet()};
@@ -4960,6 +5061,7 @@ tick();setInterval(tick,2500);
 # الطبقات: بيانات السوق (هذا المحوّل يقرأ الأرشيف والأسعار الحية) ← التحليل والاستراتيجيات (zintchi_ai) ← المخاطر (وكيل المخاطر + LIMITS المحمية
 # + حدود حسابك اليومية) ← التداول المباشر (core.live_step) ← المنفّذ (نفس place() اللي يستخدمها البوت — على حسابك التجريبي).
 AI = [None]
+RESTART_REQ = [False]
 AI_DB = "zintchi_ai_sim.db" if SIM else "zintchi_ai.db"     # المحاكاة ما تختلط بمعرفة السوق الحقيقي
 
 
@@ -5037,11 +5139,13 @@ class AIHost:
         return ser.price_at(t)
 
     def ai_accounts(s):
-        return [a for a in accounts() if a.can_trade() and a.get("AI_TRADE") and (a.authed() or SIM)]
+        return [a for a in accounts() if a.can_trade() and a.get("AI_TRADE") and (a.authed() or SIM) and not a.real_block()]
 
     def acc_state(s, acc):
         now = time.time()
-        return {"demo": SIM or acc.authed(), "ai_hour": len([t for t in acc.ai_hour if now - t < 3600]), "open": len(acc.open) + len(acc.pending),
+        real = acc.is_real()
+        return {"connected": SIM or acc.authed(), "real": real, "real_ok": bool(acc.get("REAL_OK")) or not real,
+                "demo": (SIM or acc.authed()) and not real, "ai_hour": len([t for t in acc.ai_hour if now - t < 3600]), "open": len(acc.open) + len(acc.pending),
                 "pnl": today_stats(acc.uid)["pnl"], "stop_loss": acc.get("DAILY_STOP_LOSS")}
 
     def acc_id(s, acc):
@@ -5069,17 +5173,26 @@ class AIHost:
         if acc is None:
             return False, "حساب غير موجود"
         if on and not (acc.authed() or SIM):
-            return False, "اربط حساب بوكت (الديمو) أول"
+            return False, "اربط حساب بوكت أول"
+        if on and acc.real_block():
+            return False, "حسابك المربوط حقيقي — وافق على التداول بالحقيقي أول (/real)"
         ok, msg = acc.set("AI_TRADE", bool(on))
-        return ok, ("✅ تنفيذ صفقات الذكاء مفعّل (ديمو، بعد فحص المخاطر)" if on else "⏹ تنفيذ صفقات الذكاء مطفي") if ok else msg
+        return ok, ("✅ تنفيذ صفقات الذكاء مفعّل (%s، بعد فحص المخاطر وحدودك)" % acc_mode_ar(acc) if on else "⏹ تنفيذ صفقات الذكاء مطفي") if ok else msg
 
     def toggle_ai(s, key):
-        if key not in ("AI_ENABLED", "AI_ONLINE", "AI_LLM", "AI_EVOLVE"):
+        if key not in ("AI_ENABLED", "AI_ONLINE", "AI_LLM", "AI_EVOLVE", "AI_CODE_EVOLVE"):
             return False, "إعداد غير معروف"
         apply_setting(key, not globals()[key])
         save_settings()
         ai_apply()
         return True, "%s: %s" % (SETTINGS[key][3], "✓" if globals()[key] else "✗")
+
+    def restart(s):
+        """إعادة تشغيل لتطبيق تعديل كود — تشتغل بس لو البوت شغّال تحت الحارس (guardian.py)."""
+        if os.environ.get("ZINTCHI_GUARDIAN") != "1":
+            return False, "البوت مو شغّال تحت الحارس — قفله وشغّله من START.bat عشان يطبّق التحديث"
+        RESTART_REQ[0] = True
+        return True, "🔄 يعيد التشغيل خلال ثواني…"
 
     def await_text(s, uid, what):
         acc = get_acc(uid)
@@ -5091,7 +5204,7 @@ def ai_apply():
     c = AI[0]
     if c is None:
         return
-    c.enabled, c.online, c.evo_enabled = AI_ENABLED, AI_ONLINE, AI_EVOLVE
+    c.enabled, c.online, c.evo_enabled, c.code_evo = AI_ENABLED, AI_ONLINE, AI_EVOLVE, AI_CODE_EVOLVE
     c.research.online = AI_ONLINE
     c.router.enabled = AI_LLM
     c.router.t_probe = 0
@@ -5102,7 +5215,7 @@ def ai_start(start_threads=True):
     try:
         import zintchi_ai
         c = zintchi_ai.Core(host=AIHost(), path=AI_DB, online=AI_ONLINE, llm=AI_LLM, inbox="inbox", backup_dir="ai_backups", evo=AI_EVOLVE,
-                            enabled=AI_ENABLED)
+                            enabled=AI_ENABLED, code_evo=AI_CODE_EVOLVE, code_root=os.path.dirname(os.path.abspath(__file__)))
         AI[0] = c
         if start_threads:
             c.start()
@@ -5196,9 +5309,11 @@ def main():
             pass
     notify_admins("🚀 <b>Zintchi Pocket %s اشتغل</b>\nاكتب /start للقائمة · التطبيق يجهز خلال ثواني (زر 📱 التطبيق)." % VERSION)
     try:
-        while True:
+        while not RESTART_REQ[0]:
             time.sleep(1)
     except KeyboardInterrupt:
+        pass
+    finally:
         print("يحفظ التعلّم…")
         brain_save()
         if AI[0] is not None:
@@ -5209,6 +5324,9 @@ def main():
                 p.terminate()
             except Exception:
                 pass
+    if RESTART_REQ[0]:
+        print("إعادة تشغيل لتطبيق التحديث…")
+        sys.exit(3)          # الحارس (guardian.py) يشغّله من جديد
 
 
 # ============ الاختبارات ============
@@ -5491,7 +5609,7 @@ def _test_ai(check, tmp):
               "تفعيل تنفيذ الذكاء لكل حساب لحاله")
         okp, tid, msg = h.place(acc, "AIX_otc", "BUY", 60, "🧠 test")
         row = db_rows("SELECT kind, sig, dur, uid FROM trades WHERE id=?", (tid,))
-        check(okp and row and row[0] == ("ai", "BUY", 60, "555") and tid in acc.open, "صفقة الذكاء تتنفذ فعليًا عبر محرك الصفقات (ديمو)")
+        check(okp and row and row[0] == ("ai", "BUY", 60, "555") and tid in acc.open, "صفقة الذكاء تتنفذ فعليًا عبر محرك الصفقات")
         st_ = h.acc_state(acc)
         check(st_["ai_hour"] == 1 and st_["open"] == 1 and len(acc.hour) == 1 and st_["demo"], "صفقات الذكاء تنحسب بحدود الحساب")
         check(c.agent("risk").gate(st_, 1) is not None, "المخاطر تمنع صفقة ثانية وفيه صفقة مفتوحة")
@@ -5501,7 +5619,15 @@ def _test_ai(check, tmp):
         check(not okp2 and "يرتاح" in why2, "حدود حسابك اليومية تنطبق على الذكاء بعد")
         acc.risk["paused_until"] = 0
         acc.feed.real_seen = True
-        check(not acc.authed() and not h.acc_state(acc)["demo"] and h.ai_accounts() == [], "الحساب الحقيقي = ما فيه تنفيذ للذكاء")
+        sr = h.acc_state(acc)
+        check(acc.authed() and sr["real"] and not sr["real_ok"] and h.ai_accounts() == [] and "وافق" in (c.agent("risk").gate(sr, 1) or ""),
+              "الحساب الحقيقي بدون موافقة = ما فيه تنفيذ للذكاء")
+        okr, msgr = h.set_user_ai(acc.uid, True)
+        check(not okr and "/real" in msgr, "تفعيل الذكاء على حقيقي يطلب الموافقة أول")
+        acc.cfg["REAL_OK"] = True
+        sr = h.acc_state(acc)
+        check(sr["real_ok"] and h.ai_accounts() == [acc] and "وافق" not in (c.agent("risk").gate(sr, 1) or ""), "بعد الموافقة: الذكاء يتداول بالحقيقي بحدودك")
+        acc.cfg.pop("REAL_OK")
         acc.feed.real_seen = False
         # تيليجرام
         tok = "123456:" + "A" * 35
@@ -5536,6 +5662,25 @@ def _test_ai(check, tmp):
         check(AI_ONLINE is False and c.online is False and c.research.online is False, "المسؤول يقفل بحث الإنترنت من تيليجرام")
         bot.handle(cbq("111", "ai:tg:AI_ONLINE"))
         check(AI_ONLINE is True and c.online, "ويرجّعه")
+        # الحساب الحقيقي: التنبيه بالرئيسية + الموافقة والإيقاف من تيليجرام
+        acc.feed.real_seen = True
+        calls.clear()
+        bot.handle(cbq("555", "home"))
+        hm = [p for m, p in calls if m in ("editMessageText", "sendMessage")]
+        check(hm and "حقيقي" in hm[-1]["text"] and '"real"' in json.dumps(hm[-1].get("reply_markup", {})), "الرئيسية تنبّه إن الحساب حقيقي + زر المراجعة")
+        bot.handle(cbq("555", "real"))
+        check("مخاطرتها عالية" in [p for m, p in calls if m == "editMessageText"][-1]["text"] and not acc.get("REAL_OK"), "شاشة الحقيقي: التحذير والحدود قبل الموافقة")
+        bot.handle(cbq("555", "real:yes"))
+        check(acc.get("REAL_OK") and acc.real_block() is None, "الموافقة على الحقيقي من تيليجرام")
+        bot.handle(cbq("555", "real:off"))
+        check(not acc.get("REAL_OK") and acc.real_block(), "إيقاف الحقيقي من تيليجرام")
+        acc.feed.real_seen = False
+        acc.cfg.pop("REAL_OK", None)
+        bot.handle(cbq("555", "real:yes"))
+        check(not acc.get("REAL_OK"), "الموافقة ما تنفع على حساب ديمو (ما فيه داعي)")
+        check('id="realCard"' in PAGE and "realOk(" in PAGE, "بطاقة الحساب الحقيقي بالصفحة")
+        okr_, msr_ = AIHost().restart()
+        check(not okr_ and "الحارس" in msr_ and not RESTART_REQ[0], "إعادة التشغيل تحتاج الحارس")
         js = api_state(acc, full=True)
         check(js["ai"] and js["ai"]["agents"] == 16 and json.dumps(js, default=str), "الصفحة/التطبيق فيها ملخص الذكاء")
         check('id="aiCard"' in PAGE, "بطاقة الذكاء بالصفحة")
@@ -5565,10 +5710,13 @@ def run_tests():
             raise AssertionError("فشل: " + what)
         ok[0] += 1
 
-    # 1) الدخول: أي شكل + الديمو إجباري
-    SSID = '42["auth",{"session":"abc123sessionXYZ","isDemo":0,"uid":777,"platform":1}]'
+    # 1) الدخول: أي شكل + نوع الحساب (ديمو/حقيقي) من اللي تلصقه
+    SSID = '42["auth",{"session":"abc123sessionXYZ","isDemo":1,"uid":777,"platform":1}]'
     a = po_auth(SSID)
     check(a["isDemo"] == 1 and a["uid"] == 777 and a["session"] == "abc123sessionXYZ", "قراءة رسالة auth")
+    ar = po_auth(SSID.replace('"isDemo":1', '"isDemo":0'))
+    check(ar["isDemo"] == 0 and po_is_real(ar) and all(v["isDemo"] == 0 for v in po_variants(ar)), "رسالة الحساب الحقيقي تبقى حقيقي")
+    check(po_auth("  abc123sessionXYZ  ")["isDemo"] == 1, "التوكن بس = ديمو افتراضيًا")
     check(po_auth("  abc123sessionXYZ  ")["uid"] == 0, "التوكن بس")
     check(po_auth('session: "zz99tokenAAAA", uid: 55')["uid"] == 55, "نص فيه session")
     for bad in ("", "hello", '42["auth",{"isDemo":1}]'):
@@ -5577,9 +5725,12 @@ def run_tests():
             check(False, "قبل توكن غلط %r" % bad)
         except ValueError:
             ok[0] += 1
-    check(po_real_fmt(po_auth('a:4:{s:10:"session_id";s:32:"x"}')), "كشف جلسة الحقيقي")
-    check(all(v["isDemo"] == 1 for v in po_variants(a)), "كل صيغ الدخول ديمو")
-    check(po_url_ok(PO_URLS[0]) and po_url_ok(PO_URLS[1]) and not po_url_ok("wss://api-eu.po.market/socket.io/"), "سيرفر الديمو فقط")
+    check(po_real_fmt(po_auth('a:4:{s:10:"session_id";s:32:"x"}')) and po_is_real(po_auth('a:4:{s:10:"session_id";s:32:"x"}')), "كشف جلسة الحقيقي")
+    check(all(v["isDemo"] == 1 for v in po_variants(a)), "صيغ الدخول تحافظ على نوع الحساب")
+    check(all(po_url_ok(u) for u in PO_URLS + PO_URLS_REAL) and not po_url_ok("wss://evil.example.com/po.market") and
+          not po_url_ok("wss://po.market.evil.com/") and not po_url_ok("ws://api-eu.po.market/"), "يتصل بسيرفرات المنصة الرسمية بس")
+    check(POFeed(SSID.replace('"isDemo":1', '"isDemo":0'), connect=False).urls == PO_URLS_REAL and POFeed(SSID, connect=False).urls == PO_URLS,
+          "يختار سيرفر الحقيقي أو الديمو حسب الحساب")
     check("abc123sessionXYZ" not in redact('{"session":"abc123sessionXYZ"}'), "إخفاء الجلسة")
 
     # 2) الشموع اليابانية
@@ -5708,9 +5859,23 @@ def run_tests():
         fr = POFeed(SSID, urls=[url], wait=5)
         time.sleep(0.3)
         n0 = len([1 for k, _ in got if k == "order"])
-        orr = fr.buy("EURUSD_otc", "BUY", 10, 60)
+        check(fr.real_seen and fr.mismatch, "المنصة قالت حقيقي ← يمشي على كلامها")
+        accR = Account("tR", "حقيقي", "user")
+        accR.feed = fr
+        ACCOUNTS["tR"] = accR
+        orr = place(accR, "EURUSD_otc", "BUY", 60)
         time.sleep(0.3)
-        check(fr.real_seen and orr["status"] == "rejected" and len([1 for k, _ in got if k == "order"]) == n0, "حماية: الحساب الحقيقي ما يشتري")
+        check(orr["status"] == "rejected" and "توافق" in orr["msg"] and len([1 for k, _ in got if k == "order"]) == n0 and accR.authed(),
+              "الحقيقي: ما يتداول قبل موافقة صاحبه")
+        accR.set("REAL_OK", True, save=False)
+        orr = place(accR, "EURUSD_otc", "BUY", 60)
+        time.sleep(0.4)
+        ords = [v for k, v in got if k == "order"]
+        check(orr["status"] != "rejected" and len(ords) == n0 + 1 and ords[-1]["isDemo"] == 0 and orr.get("real"), "الحقيقي بعد الموافقة: الصفقة تنرسل isDemo=0")
+        check("حقيقي" in opened_msg(orr) and acc_mode_ar(accR) == "💵 حقيقي", "رسالة الصفقة توضح إنها حقيقية")
+        accR.set("REAL_OK", False, save=False)
+        check(accR.real_block() and not acc5.real_block(), "إيقاف التداول بالحقيقي برجعة")
+        ACCOUNTS.pop("tR", None)
         fr.close()
         ev["real"] = False
         PO_LOGINS.clear()

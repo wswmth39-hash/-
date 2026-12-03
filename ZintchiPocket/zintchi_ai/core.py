@@ -3,7 +3,7 @@
   • طابور مهام بأولويات + منع التكرار (مفتاح فريد لكل مهمة) + منع التعارض (ما يشتغل وكيلين على نفس الاستراتيجية بنفس الوقت)
   • توزيع المهام على الوكلاء حسب الملاءمة، وعمّال محدودين حسب الموارد (الثقيل واحد بس، ويتأجل لو الذاكرة قليلة)
   • جدولة دورية (القائد يخطط كل 30 ثانية) + استعادة المهام بعد إعادة التشغيل
-  • طبقة التداول المباشر: إشارات الاستراتيجيات المعتمدة على الأسعار الحية ← اختبار على الهواء ← تنفيذ (ديمو) بعد فحص المخاطر
+  • طبقة التداول المباشر: إشارات الاستراتيجيات المعتمدة على الأسعار الحية ← اختبار على الهواء ← تنفيذ (على الحساب المربوط: ديمو أو حقيقي بموافقة صاحبه) بعد فحص المخاطر
 الطبقات منفصلة: بيانات (host + lab.Dataset) / تحليل (skills + agents) / استراتيجيات (lab) / مخاطر (Risk + security.LIMITS)
 / تداول مباشر (live_step) / منفّذ (host.place — نفس محرك صفقات البوت)."""
 import hashlib
@@ -15,8 +15,9 @@ import threading
 import time
 import traceback
 
-from . import lab
+from . import lab, security
 from .agents import AGENT_CLASSES, CORE_TASKS, DEFS
+from .codevo import CodeEvolution
 from .evolution import DEFAULT_CFG, Evolution
 from .factory import Factory
 from .memory import Memory
@@ -29,12 +30,12 @@ from .store import Store, jd, jl
 ACTIVE_STRAT = ("forward", "live")
 STATUS_AR = {"draft": "مسودة", "critic_rejected": "رفضها الناقد", "critic_ok": "اجتازت الناقد", "insufficient": "بيانات غير كافية",
              "rejected": "مرفوضة", "promising": "واعدة", "risk_vetoed": "فيتو المخاطر", "validated": "مثبتة", "forward": "اختبار مباشر",
-             "live": "تنفيذ (ديمو)", "suspended": "موقوفة"}
+             "live": "تنفيذ", "suspended": "موقوفة"}
 
 
 class Core:
     def __init__(s, host=None, path="zintchi_ai.db", online=True, llm=True, inbox="inbox", backup_dir="ai_backups", workers=None,
-                 fetch=None, evo=True, enabled=True):
+                 fetch=None, evo=True, enabled=True, code_evo=True, code_root=None):
         s.host = host
         s.st = Store(path)
         tot, _ = ram()
@@ -48,6 +49,9 @@ class Core:
         s.backup_dir = backup_dir
         s.online, s.evo_enabled, s.enabled = online, evo, enabled
         s.cfg = s.st.kv_get("cfg") or json.loads(json.dumps(DEFAULT_CFG))
+        security.load_limits(s.cfg.get("limits"))
+        s.code_evo = code_evo
+        s.codevo = CodeEvolution(s, root=code_root, backup_dir=os.path.join(backup_dir, "code") if code_root is None else None)
         s.lk = threading.RLock()
         s.locks = set()
         s.threads, s.stop_ev = [], threading.Event()
@@ -159,7 +163,12 @@ class Core:
         t0 = time.time()
         task = {"id": tid, "key": key, "kind": kind, "payload": p}
         try:
-            res = s.evo.run() if kind == "evolve_system" else a.run(task)
+            if kind == "evolve_system":
+                res = {"params": s.evo.run(), "limits": s.evo.adapt_limits()}
+            elif kind == "evolve_code":
+                res = s.codevo.cycle()
+            else:
+                res = a.run(task)
             s.st.exec("UPDATE tasks SET status='done', finished=?, result=? WHERE id=?", (time.time(), jd(res)[:4000], tid))
             if a:
                 a.record(True, int(1000 * (time.time() - t0)))
@@ -188,6 +197,7 @@ class Core:
         if s.threads:
             return
         s.stop_ev.clear()
+        s.codevo.on_boot()
         for i in range(s.res.max_workers):
             th = threading.Thread(target=s._worker, name="ai-worker-%d" % i, daemon=True)
             th.start()
@@ -381,6 +391,7 @@ class Core:
     def set_cfg(s, cfg):
         s.cfg = cfg
         s.st.kv_set("cfg", cfg)
+        security.load_limits(cfg.get("limits"))
 
     def backup(s, tag="manual"):
         zp = s.st.backup(s.backup_dir)
@@ -417,7 +428,7 @@ class Core:
 
     def live_step(s, now=None):
         """يتنادى من حلقة البوت: (1) يكشف إشارات الاستراتيجيات المعتمدة على الأسعار الحية (2) يسجلها كاختبار على الهواء
-        (3) لو الاستراتيجية «تنفيذ» والحساب مفعّل له تداول الذكاء ← فحص المخاطر ← صفقة حقيقية على الحساب التجريبي (4) يحسم النتائج."""
+        (3) لو الاستراتيجية «تنفيذ» والحساب مفعّل له تداول الذكاء ← فحص المخاطر ← صفقة حقيقية على الحساب المربوط (4) يحسم النتائج."""
         h = s.host
         if h is None or not s.enabled:
             return []

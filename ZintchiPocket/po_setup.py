@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
-"""ربط حساب Pocket Option (الديمو) — يحفظ الـSSID في settings.json بجانب البوت."""
+"""ربط حساب Pocket Option (ديمو أو حقيقي) — يحفظ الـSSID في settings.json بجانب البوت."""
 import json, os, re, sys
 
 HELP = """
 كيف تجيب الـSSID (مرة وحدة):
- 1) افتح pocketoption.com بالكمبيوتر، سجّل دخول، وخلّ الحساب على Demo (تجريبي).
+ 1) افتح pocketoption.com بالكمبيوتر، سجّل دخول، واختار الحساب اللي تبيه (Demo تجريبي أو Real حقيقي).
  2) اضغط F12 ← Network ← WS ← حدّث الصفحة F5.
  3) اضغط على socket.io ← Messages.
  4) اكتب auth بخانة الفلتر ← رسالة تبدأ بـ 42["auth" ← كليك يمين ← Copy message.
@@ -37,7 +37,7 @@ def main():
     cfg.setdefault("pocket", {})["ssid"] = raw
     with open(path, "w", encoding="utf-8") as f:
         json.dump(cfg, f, ensure_ascii=False, indent=1)
-    print("✅ تم الربط وحفظته. البوت يتصل بسيرفر الديمو فقط ويرسل كل صفقة على الديمو.")
+    print("✅ تم الربط وحفظته. البوت يتصل بسيرفر نوع حسابك (ديمو/حقيقي). لو حقيقي: ما يتداول لين توافق من الرئيسية أو /real.")
     print("شغّل البوت الحين (الخيار 1).")
 
 

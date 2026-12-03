@@ -8,3 +8,6 @@ history/
 po_probe.txt
 inbox/
 ai_backups/
+*.codevo_tmp
+*.manual_*
+.zintchi_payload

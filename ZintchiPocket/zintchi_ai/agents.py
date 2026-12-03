@@ -36,7 +36,7 @@ DEFS = [
      "نسبة الفوز لحالها مو دليل. صحّح للاختبارات المتعددة. لو العينة صغيرة قل «بيانات غير كافية».", ["judge"],
      ["statistical_analysis", "probability_analysis"]),
     ("risk", "RISK MANAGEMENT AGENT", "risk", "مدير المخاطر", "يحمي الحساب — قراره (الفيتو) ما يتجاوزه أي وكيل",
-     "طبّق الحدود المحمية بـ security.LIMITS. أوقف أي استراتيجية ينهار أداؤها المباشر.", ["veto", "suspend"], ["risk_management"]),
+     "طبّق حدود security.LIMITS وموافقة الحساب الحقيقي. أوقف أي استراتيجية ينهار أداؤها المباشر.", ["veto", "suspend"], ["risk_management"]),
     ("learning", "LEARNING AGENT", "learning", "المتعلّم", "يحوّل نتائج التجارب لدروس تغيّر سلوك النظام",
      "حدّث أوزان المؤشرات والعائلات والأطر من النتائج. حدّث ثقة المعرفة. لا تحذف التجارب الفاشلة.", ["write_knowledge", "update_weights"],
      ["trading_journal", "statistical_analysis"]),
@@ -145,7 +145,7 @@ class Master(Agent):
         last = c.st.kv_get("plan_last", {}) or {}
 
         def due(k, every):
-            if k not in last and k in ("evolution", "pa_mine"):
+            if k not in last and k in ("evolution", "pa_mine", "code_evolution"):
                 last[k] = now - every / 2          # أول تطوير/تعدين بعد ما يتجمّع شوية تعلّم
             if now - last.get(k, 0) >= every:
                 last[k] = now
@@ -172,6 +172,8 @@ class Master(Agent):
             done.append(c.submit("live_review", {}, 6, s.id, key="live_review:%d" % (now // 600)))
         if dsq["ok"] and c.evo_enabled and due("evolution", 3 * 3600):
             done.append(c.submit("evolve_system", {}, 2, s.id, key="evolve_system:%d" % (now // 10800), heavy=True))
+        if c.evo_enabled and c.code_evo and due("code_evolution", 6 * 3600):
+            done.append(c.submit("evolve_code", {}, 1, s.id, key="evolve_code:%d" % (now // 21600), heavy=True))
         if not dsq["ok"]:
             s.remember("blocked", dsq["why"])
         c.st.kv_set("plan_last", last)
@@ -198,7 +200,7 @@ class Master(Agent):
             return {"approved": False, "why": why, "evidence": ev}
         new = "live" if p.get("stage") == "live" else "forward"
         c.strat_set(sid, status=new)
-        c.st.log("decision", "✅ القائد اعتمد «%s» ← %s" % (st["name"], "تنفيذ على الحساب (ديمو)" if new == "live" else "اختبار مباشر على الهواء (بدون فلوس)"),
+        c.st.log("decision", "✅ القائد اعتمد «%s» ← %s" % (st["name"], "تنفيذ على الحسابات المفعّلة (ديمو/حقيقي حسب الحساب)" if new == "live" else "اختبار مباشر على الهواء (بدون فلوس)"),
                  agent=s.id, ref=sid, data=ev)
         return {"approved": True, "status": new, "evidence": ev}
 
@@ -508,8 +510,10 @@ class Risk(Agent):
     def gate(s, acc_state, sid):
         """فحص لحظي قبل أي صفقة حقيقية (متزامن): يرجع سبب المنع أو None. الحدود من LIMITS المحمية."""
         L = security.LIMITS
-        if L["demo_only"] and not acc_state.get("demo", False):
-            return "التنفيذ مسموح على الحساب التجريبي فقط"
+        if not acc_state.get("connected", acc_state.get("demo", False)):
+            return "الحساب مو متصل بالمنصة"
+        if L["real_needs_consent"] and acc_state.get("real") and not acc_state.get("real_ok"):
+            return "الحساب حقيقي وصاحبه ما وافق على التداول بالحقيقي"
         if acc_state.get("ai_hour", 0) >= L["ai_max_trades_hour"]:
             return "وصل حد صفقات الذكاء بالساعة"
         if acc_state.get("open", 0) >= L["ai_max_open"]:
@@ -696,5 +700,5 @@ AGENT_CLASSES = {"master": Master, "research": Research, "market": Market, "pric
                  "specialist": Specialist}
 
 # المهام اللي ما لها وكيل (ينفّذها العقل المركزي نفسه)
-CORE_TASKS = ("evolve_system",)
+CORE_TASKS = ("evolve_system", "evolve_code")
 

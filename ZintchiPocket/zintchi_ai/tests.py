@@ -147,7 +147,7 @@ def _run(check, tmp):
         f.write("ملاحظاتي: stochastic oversold bounce, and engulfing candles near support.")
 
     # ---------- 1) التشغيل + الوكلاء ----------
-    c = Core(host=None, path="ai.db", online=True, llm=False, inbox="inbox", backup_dir="bk", workers=1, fetch=fake_fetch)
+    c = Core(host=None, path="ai.db", online=True, llm=False, inbox="inbox", backup_dir="bk", workers=1, fetch=fake_fetch, code_evo=False)
     check(len(c.agents) == 16 and all(a.status == "active" for a in c.agents.values()), "16 وكيل أساسي نشط بهويات وأهداف وصلاحيات")
     check(all(a.goal and a.instructions and a.perms and a.skills for a in c.agents.values()), "كل وكيل له هدف وتعليمات وصلاحيات ومهارات")
     check(c.skills.stats()["approved"] >= 30, "مكتبة المهارات: المؤشرات والأدوات معتمدة بعد اختباراتها")
@@ -279,10 +279,10 @@ def _run(check, tmp):
     c.live_strats()
     c.live["strats_t"] = 0
     c.live_step(host.t)
-    check(len(host.placed) == 1 and host.placed[0][2] == "BUY" and host.placed[0][3] == 60, "تنفيذ فعلي: صفقة الذكاء انرسلت لمنفّذ الحساب (ديمو)")
+    check(len(host.placed) == 1 and host.placed[0][2] == "BUY" and host.placed[0][3] == 60, "تنفيذ فعلي: صفقة الذكاء انرسلت لمنفّذ الحساب")
     check(c.st.one("SELECT 1 FROM live_signals WHERE mode='exec' AND trade_id='T1'"), "صفقة التنفيذ تنسجّل برقمها")
     risk = c.agent("risk")
-    check(risk.gate(dict(host.state, demo=False), sid) and risk.gate(dict(host.state, ai_hour=security.LIMITS["ai_max_trades_hour"]), sid)
+    check(risk.gate(dict(host.state, demo=False, connected=False), sid) and risk.gate(dict(host.state, real=True, real_ok=False), sid) and risk.gate(dict(host.state, ai_hour=security.LIMITS["ai_max_trades_hour"]), sid)
           and risk.gate(dict(host.state, pnl=-30), sid) and risk.gate(dict(host.state, open=1), sid) and risk.gate(host.state, sid) is None,
           "فيتو المخاطر: حساب حقيقي / حد الساعة / حد الخسارة / صفقة مفتوحة = منع")
     host.state["ai_hour"] = 99
@@ -342,10 +342,16 @@ def _run(check, tmp):
     rr = c.evo.run(key="risk.max_dd")
     check(rr.get("refused") and c.st.one("SELECT 1 FROM activity WHERE kind='evolution_refused'"), "التطور ممنوع من تعديل الحدود المحمية")
     try:
-        security.LIMITS["demo_only"] = False
-        check(False, "LIMITS قابلة للتعديل!")
+        security.LIMITS["real_needs_consent"] = False
+        check(False, "LIMITS قابلة للتعديل مباشرة!")
     except TypeError:
-        check(security.LIMITS["demo_only"] is True, "الحدود المحمية ثابتة برمجيًا")
+        check(security.LIMITS["real_needs_consent"] is True, "الحدود ما تتعدل إلا عبر قواعدها")
+    check(not security.set_limit("real_needs_consent", False)[0] and not security.set_limit("alpha", 0.2)[0] and
+          not security.set_limit("min_trades_validation", 50)[0] and security.set_limit("alpha", 0.02)[0] and
+          not security.set_limit("ai_max_open", 9)[0], "قواعد الحدود: موافقة الحقيقي ثابتة، معايير الإثبات تتشدد بس")
+    security.load_limits({})
+    rr2 = c.evo.run(key="account.AMOUNT")
+    check(rr2.get("refused"), "التطور ممنوع من حدود حسابك (المبلغ وحد الخسارة) ومفاتيحه")
     before = json.dumps(c.cfg, sort_keys=True)
     rr = c.evo.run(key="max_conds", value=1, seed=3)
     row = c.st.one("SELECT status FROM config_versions ORDER BY id DESC LIMIT 1")
@@ -390,6 +396,77 @@ def _run(check, tmp):
     text, _, _ = tg.screen(c, host2, "ai", dict(adm))
     check("الوكلاء" in text and "RAM" in text and "آخر تعلّم" in text and "آخر تطور" in text, "اللوحة: العدادات والموارد وآخر تعلّم وتطور")
 
+    # ---------- 14ب) ضبط الحدود من النتائج الفعلية + تطوير الكود الذاتي ----------
+    security.load_limits({})
+    for k in range(40):
+        c.st.exec("INSERT INTO live_signals (ts, strategy_id, sym, dir, h, result, mode) VALUES (?,?,?,?,?,?,?)",
+                  (time.time(), sid, "X", "BUY", 60, "win" if k % 4 == 0 else "loss", "exec"))
+    ra = c.evo.adapt_limits()
+    check(ra.get("applied") and security.LIMITS["ai_max_trades_hour"] < 6 and security.LIMITS["alpha"] < 0.05 and c.cfg["limits"],
+          "خسارة فعلية واضحة ← يشدّد حدوده بنفسه (أقل صفقات + إثبات أقوى)")
+    check(c.evo.adapt_limits().get("skipped"), "ما يعيد الضبط بدون نتائج جديدة")
+    okr, _ = c.evo.rollback_last("test")
+    check(okr and security.LIMITS["alpha"] == 0.05, "الرجوع عن ضبط الحدود")
+    c.st.exec("DELETE FROM live_signals WHERE mode='exec' AND sym='X'")
+
+    from .codevo import CodeEvolution, boot_guard
+    proj = os.path.abspath("proj")
+    os.makedirs(os.path.join(proj, "zintchi_ai"))
+    files = {"pocket_bot.py": "import sys\nfrom zintchi_ai import mod\n\n\ndef run_tests():\n    assert mod.f(2) == 4\n"
+                              "    print('كل الاختبارات نجحت ✔')\n\n\nif '--test' in sys.argv:\n    run_tests()\n",
+             "zintchi_ai/__init__.py": "", "zintchi_ai/mod.py": "def f(x):\n    return x * 2\n", "zintchi_ai/codevo.py": "# guardian\n",
+             "zintchi_ai/tests.py": "# tests\n"}
+    for f, t in files.items():
+        with open(os.path.join(proj, f), "w", encoding="utf-8") as fh:
+            fh.write(t)
+    cv = CodeEvolution(c, root=proj, backup_dir=os.path.join(proj, "bk"), timeout=60)
+
+    def src(f):
+        return open(os.path.join(proj, f), encoding="utf-8").read()
+    check("zintchi_ai/codevo.py" not in cv.targets() and "zintchi_ai/mod.py" in cv.targets(), "الحارس مو من الملفات القابلة للتعديل")
+    r1 = cv.apply({"file": "zintchi_ai/mod.py", "old": "return x * 2", "new": "return x + x", "why": "test"}, source="test")
+    check(r1["ok"] and "x + x" in src("zintchi_ai/mod.py") and os.path.exists(r1["backup"]) and c.st.kv_get("code_pending")["id"] == r1["id"],
+          "تعديل كود نجح بالاختبارات ← نسخة احتياطية + تطبيق + ينتظر إعادة التشغيل")
+    r2 = cv.apply({"file": "zintchi_ai/mod.py", "old": "return x + x", "new": "return x * 3", "why": "bad"}, source="test")
+    check(not r2["ok"] and "x + x" in src("zintchi_ai/mod.py") and
+          c.st.val("SELECT status FROM code_versions WHERE id=?", (r2["id"],)) == "failed_tests", "تعديل يكسر الاختبارات ← ما ينطبق")
+    bad = [({"file": "zintchi_ai/mod.py", "old": "return x + x", "new": "return x +"}, "يترجم"),
+           ({"file": "zintchi_ai/codevo.py", "old": "# guardian", "new": "# x"}, "الحارس"),
+           ({"file": "zintchi_ai/tests.py", "old": "# tests", "new": "# x"}, "الحارس"),
+           ({"file": "pocket_bot.py", "old": "assert mod.f(2) == 4", "new": "pass"}, "الاختبار"),
+           ({"file": "zintchi_ai/mod.py", "old": "return x + x", "new": "return x + x  # 123456789:" + "A" * 35}, "توكن"),
+           ({"file": "../evil.py", "old": "a", "new": "b"}, "مو من المشروع"),
+           ({"file": "zintchi_ai/mod.py", "old": "not there", "new": "b"}, "مرة")]
+    check(all(bw in (cv.validate(p)[1] or "") for p, bw in bad), "يرفض: كود ما يترجم / الحارس / تعديل الاختبارات / توكن / ملف برا المشروع / نص غير موجود")
+    ok_rb, _ = cv.rollback(why="test")
+    check(ok_rb and "x * 2" in src("zintchi_ai/mod.py") and not c.st.kv_get("code_pending"), "الرجوع اليدوي عن تعديل الكود")
+    os.makedirs(os.path.join(proj, "inbox", "patches"))
+    with open(os.path.join(proj, "inbox", "patches", "p1.json"), "w", encoding="utf-8") as fh:
+        json.dump({"file": "zintchi_ai/mod.py", "old": "return x * 2", "new": "return 2 * x", "why": "من inbox"}, fh)
+    cy = cv.cycle(use_llm=False)
+    check(cy["applied"] and cy["applied"][0]["ok"] and "2 * x" in src("zintchi_ai/mod.py") and
+          not os.path.exists(os.path.join(proj, "inbox", "patches", "p1.json")), "تعديلات inbox/patches تمر بنفس الطريق")
+    check(cv.cycle(use_llm=False)["skipped"], "ما يطبّق تعديل ثاني وفيه واحد ينتظر إعادة التشغيل")
+    cv.on_boot()
+    check(c.st.kv_get("code_watch") and not c.st.kv_get("code_pending"), "بعد التشغيل: التعديل تحت المراقبة")
+    check(boot_guard(proj, os.path.abspath(c.st.path), code=0, uptime=5) is None and
+          boot_guard(proj, os.path.abspath(c.st.path), code=1, uptime=999) is None, "الحارس ما يرجّع لو الخروج طبيعي أو الطيحة متأخرة")
+    g = boot_guard(proj, os.path.abspath(c.st.path), code=1, uptime=8)
+    check(g and "x * 2" in src("zintchi_ai/mod.py") and not c.st.kv_get("code_watch") and
+          c.st.val("SELECT status FROM code_versions WHERE id=?", (g["rolled_back"],)) == "auto_rollback", "الحارس: البوت طاح بعد التعديل ← رجوع تلقائي")
+    r3 = cv.apply({"file": "zintchi_ai/mod.py", "old": "return x * 2", "new": "return x << 1", "why": "t3"}, source="test")
+    cv.on_boot()
+    c.st.kv_set("code_watch", {"id": r3["id"], "boot": time.time() - 7200})
+    for _ in range(12):
+        c.st.log("error", "خطأ تجريبي")
+    pc = cv.post_check()
+    check(pc and pc.get("auto_rollback") == r3["id"] and "x * 2" in src("zintchi_ai/mod.py"), "زادت الأخطاء بعد التعديل ← رجوع تلقائي")
+    c.st.exec("DELETE FROM activity WHERE msg='خطأ تجريبي'")
+    p_, why_ = cv.propose_llm(random.Random(1))
+    check(p_ is None and "Ollama" in why_, "بدون نموذج لغوي: يقول بوضوح إنه ما يقدر يولّد كود (ما يسوي بديل وهمي)")
+    text, _, _ = tg.screen(c, host2, "ai:cd", dict(adm))
+    check("تطوير الكود" in text and "الحارس" in text, "صفحة تطوير الكود بتيليجرام")
+
     # ---------- 15) النسخ الاحتياطي والاسترجاع ----------
     zp = c.backup("test")
     n_k = c.st.val("SELECT COUNT(*) FROM knowledge", (), 0)
@@ -414,7 +491,7 @@ def _run(check, tmp):
     c.st.exec("UPDATE tasks SET status='running' WHERE key='restart-me'")
     n_agents, n_kn = len(c.agents), c.st.val("SELECT COUNT(*) FROM knowledge", (), 0)
     c.close()
-    c2 = Core(host=None, path="ai.db", online=False, llm=False, inbox="inbox", backup_dir="bk", workers=1)
+    c2 = Core(host=None, path="ai.db", online=False, llm=False, inbox="inbox", backup_dir="bk", workers=1, code_evo=False)
     check(len(c2.agents) == n_agents and c2.agent(aid) is not None and c2.st.val("SELECT COUNT(*) FROM knowledge", (), 0) == n_kn,
           "بعد إعادة التشغيل: الوكلاء والمعرفة باقية")
     check(c2.st.val("SELECT status FROM tasks WHERE key='restart-me'") == "queued", "المهام المقطوعة ترجع للطابور")
