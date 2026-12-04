@@ -51,7 +51,7 @@ try:
 except Exception:
     pass
 
-VERSION = "5.4"
+VERSION = "5.5"
 
 # ============ الإعدادات (تتغير من الصفحة، وتنحفظ في settings.json) ============
 PORT = 8000
@@ -5820,7 +5820,7 @@ def ai_start(start_threads=True):
     """يشغّل نظام الذكاء (لو فشل لأي سبب، البوت الأساسي يكمل عادي ويظهر الخطأ)."""
     try:
         import zintchi_ai
-        c = zintchi_ai.Core(host=AIHost(), path=AI_DB, online=AI_ONLINE and not SMOKE, llm=AI_LLM and not SMOKE, inbox="inbox", backup_dir="ai_backups",
+        c = zintchi_ai.Core(host=AIHost(), path=AI_DB, online=AI_ONLINE and not SMOKE, llm=AI_LLM and not SMOKE, inbox="inbox", backup_dir="ai_backups", bench=not SMOKE,
                             evo=AI_EVOLVE and not SMOKE, enabled=AI_ENABLED, code_evo=AI_CODE_EVOLVE and not SMOKE,
                             code_root=os.path.dirname(os.path.abspath(__file__)))
         AI[0] = c
@@ -6303,6 +6303,9 @@ def _test_ai(check, tmp):
     import zintchi_ai.tests_web as web_tests
     n3 = web_tests.run(verbose=False)
     check(n3 >= 25, "اختبارات 5.4: التعلّم المستمر من الإنترنت، دراسة الوكلاء، توليد مهارات بنفسه (%d فحص)" % n3)
+    import zintchi_ai.tests_lab as lab_tests
+    n4 = lab_tests.run(verbose=False)
+    check(n4 >= 20, "اختبارات INTELLIGENCE LAB: مقياس الذكاء المستقل + المكافأة من الصمود (%d فحص)" % n4)
     old_db, old_tok, old_adm = AI_DB, TG_TOKEN, TG_ADMINS[:]
     AI_DB = os.path.join(tmp, "ai_int.db")
     cwd = os.getcwd()

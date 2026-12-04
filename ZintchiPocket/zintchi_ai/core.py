@@ -41,8 +41,9 @@ STATUS_AR = {"draft": "مسودة", "critic_rejected": "رفضها الناقد"
 
 class Core:
     def __init__(s, host=None, path="zintchi_ai.db", online=True, llm=True, inbox="inbox", backup_dir="ai_backups", workers=None,
-                 fetch=None, evo=True, enabled=True, code_evo=True, code_root=None):
+                 fetch=None, evo=True, enabled=True, code_evo=True, code_root=None, bench=True):
         s.host = host
+        s.smoke = not bench           # المقياس المستقل (عملية ثقيلة منفصلة) — مطفي بالتشغيل التجريبي المعزول
         s.st = Store(path)
         tot, _ = ram()
         s.res = Resources(max_workers=workers or (1 if (tot or 8000) < 12000 else 3 if (tot or 0) >= 14000 and (os.cpu_count() or 2) >= 8 else 2))

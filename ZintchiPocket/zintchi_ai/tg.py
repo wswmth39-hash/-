@@ -671,7 +671,7 @@ PAGE_FN = {"": page_dashboard, "ag": page_agents, "a": page_agent, "fa": page_fa
 
 
 # ================= 🧬 مركز التطور (5.3) =================
-EVO_PAGES = [("ai:wl", "📚 التعلّم المستمر"), ("ai:now", "⚡ وش يسوي الحين"), ("ai:ie", "🧬🧠 تطور الذكاء"), ("ai:rs", "🔬 البحث الذاتي"), ("ai:fa", "🏭 مصنع الوكلاء"),
+EVO_PAGES = [("ai:wl", "📚 التعلّم المستمر"), ("ai:iq", "🧪 مقياس الذكاء المستقل"), ("ai:now", "⚡ وش يسوي الحين"), ("ai:ie", "🧬🧠 تطور الذكاء"), ("ai:rs", "🔬 البحث الذاتي"), ("ai:fa", "🏭 مصنع الوكلاء"),
              ("ai:pf", "📊 أداء الوكلاء"), ("ai:db", "🗣 نقاش الوكلاء"), ("ai:sv", "📈 تطور الاستراتيجيات"), ("ai:sk", "🧩 تطور المهارات"),
              ("ai:me", "🗂 مستكشف الذاكرة"), ("ai:xc", "🧪 مركز التجارب"), ("ai:cd", "🧬💻 تطوير الكود"), ("ai:rk", "🛡 ذكاء المخاطر"),
              ("ai:rm", "🖥 الموارد"), ("ai:log", "📜 السجل المباشر")]
@@ -918,6 +918,35 @@ def page_web_learning(x, arg):
     return "\n".join(L), [[x.B("🔄 تحديث", "ai:wl")], back(x.B, "ai:ec")]
 
 
+def page_bench(x, arg):
+    """🧪 مقياس الذكاء المستقل (Z-IQ): هل النظام يكتشف أفضلية حقيقية أكثر ويغلط أقل؟ — على عوالم نعرف حقيقتها."""
+    from .bench import WORLD_AR
+    c = x.core
+    H = c.st.kv_get("bench_history", []) or []
+    L = ["🧪 <b>مقياس الذكاء المستقل (Z-IQ)</b>",
+         "عوالم سوق اصطناعية نعرف حقيقتها (بدون أفضلية · أفضلية بسيطة · مشروطة بنظام السوق · أفضلية تختفي). النظام يدوّر فيها بمساره "
+         "الحقيقي كامل، وكل اللي يعتمده ينفحص على مستقبل العالم اللي ما شافه. المقياس محمي: التطوير الذاتي ما يقدر يعدّله.",
+         "يشتغل مرة باليوم لحاله (عملية منفصلة بأولوية منخفضة).", ""]
+    if not H:
+        L.append("لسا ما انقاس — أول قياس بعد 12 ساعة تشغيل.")
+    else:
+        h = H[-1]
+        sc = h["score"]
+        L.append("<b>آخر قياس</b> %s (الكود %s · بذرة %s · %.0f دقيقة):" % (ago(h["ts"]), e(h["code"]), h["seeds"], h["sec"] / 60.0))
+        L.append("🧠 <b>Z-IQ = %.1f / 100</b>" % sc["ziq"])
+        L.append("• قوة الاكتشاف: %.0f%% (لقى الأفضلية الحقيقية بكم عالم)" % (100 * sc["power"]))
+        L.append("• الاكتشافات الكاذبة: %.0f%% (%d صح · %d كاذب)" % (100 * sc["fdr"], sc["tp"], sc["fp"]))
+        L.append("• جودة البحث: %.0f%% (%d من %d فكرة عدّت البحث أفضليتها حقيقية)" % (
+            100 * sc.get("search_quality", 0), sc.get("prom_tp", 0), sc.get("promising", 0)))
+        L.append("• الكفاءة: %.0f%%" % (100 * sc["efficiency"]))
+        for w in h.get("worlds", []):
+            L.append("  %s: اختبر %s · واعدة %s · اعتمد %s · ✅ %s · ❌ %s" % (e(WORLD_AR.get(w["world"], w["world"])), w["tested"], w["promising"],
+                                                                         w["validated"], w["tp"], w["fp"]))
+        if len(H) > 1:
+            L.append("\n<b>التطور</b> (أقدم ← أحدث): " + " ← ".join("%.0f" % z["score"]["ziq"] for z in H[-10:]))
+    return "\n".join(L), [[x.B("🔄 تحديث", "ai:iq")], back(x.B, "ai:ec")]
+
+
 LIMIT_STEP = {"ai_max_trades_hour": 1, "ai_max_open": 1, "ai_daily_loss_frac": 0.1, "ai_max_consec_losses": 1, "min_trades_validation": 20,
               "min_trades_holdout": 20, "min_forward_trades": 10, "alpha": 0.01, "min_folds_positive": 0.05, "max_drawdown_units": 5.0}
 
@@ -981,4 +1010,4 @@ def _dg(x, arg):
 PAGES.insert(0, ("ai:ec", "🧬 مركز التطور الذاتي"))
 ADMIN_ACTIONS.update({"lm": _lm, "ra": _ra, "rp": _rp, "dg": _dg})
 PAGE_FN.update({"ec": page_evo_center, "now": page_now, "ie": page_intel, "cy": page_cycle, "xc": page_xc, "db": page_debates, "dx": page_debate,
-                "sv": page_strat_evo, "ln": page_lineage, "pf": page_agent_perf, "rk": page_risk, "wl": page_web_learning})
+                "sv": page_strat_evo, "ln": page_lineage, "pf": page_agent_perf, "rk": page_risk, "wl": page_web_learning, "iq": page_bench})

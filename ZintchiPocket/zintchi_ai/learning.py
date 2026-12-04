@@ -22,11 +22,23 @@ TOP_BONUS = (60, 12, 4)   # أعلى 3 سحبات Thompson تاخذ وزن إض�
 PRIOR = (1.0, 3.0)     # الأساس الواقعي: أغلب الأفكار تفشل (~25%) — المجهول يتجرّب بس ما يغلب اللي أثبت نفسه
 
 
-def reward(verdict, ev):
-    """مكافأة ناعمة: واعدة/مثبتة = 1، موجبة بس مو كافية = 0.3، سالبة = 0."""
+REWARD_MODE = "search"      # الأساس (5.4). "survival" = المكافأة من الصمود (المرحلة 2) — يتفعّل بس لو فاز بمقياس الذكاء المستقل
+
+
+def reward(verdict, ev, stage="search", mode=None):
+    """المكافأة اللي يتعلّم منها سحب Thompson.
+    search (5.4): واعدة/مثبتة = 1، موجبة بس مو كافية = 0.3، سالبة = 0 — بأي مرحلة.
+    survival: مرحلة البحث فيها أكثر إفراط تحسين، فعدّيها = إشارة ضعيفة (0.35). الحكم الحقيقي من العينة المحجوزة
+    (بيانات ما شافها البحث): مثبتة = 1، أفضلية واضحة بس العينة ما كفت = 0.6، موجبة بسيطة = 0.3، سالبة = 0 (عدّت البحث وطاحت = إفراط تحسين)."""
+    mode = mode or REWARD_MODE
+    ev = ev or 0
+    if mode == "survival":
+        if stage == "holdout":
+            return 1.0 if verdict == "validated" else 0.6 if ev > 0.02 else 0.3 if ev > 0 else 0.0
+        return 0.35 if verdict in ("promising", "validated") else 0.1 if ev > 0 else 0.0
     if verdict in ("promising", "validated"):
         return 1.0
-    return 0.3 if (ev or 0) > 0 else 0.0
+    return 0.3 if ev > 0 else 0.0
 
 
 def cusum(results, p_ref, k=0.05, h=4.0):
@@ -111,9 +123,9 @@ class LearningEngine:
         A = s.arms()
         return "BUY" if s.sample("dir:BUY", rng, A) >= s.sample("dir:SELL", rng, A) else "SELL"
 
-    def learn(s, spec, verdict, ev, families):
+    def learn(s, spec, verdict, ev, families, stage="search"):
         """من نتيجة تجربة وحدة: يحدّث كل الأذرع المشاركة فيها."""
-        r = reward(verdict, ev)
+        r = reward(verdict, ev, stage, s.core.cfg.get("reward_mode"))
         keys = ["f:" + cd["f"] for cd in spec["conds"]] + ["fam:" + f for f in sorted(set(families))]
         keys += ["tfh:%d:%d" % (spec["tf"], spec["h"]), "dir:" + spec["dir"]]
         s.update(keys, r)

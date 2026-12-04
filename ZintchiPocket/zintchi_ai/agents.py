@@ -147,7 +147,7 @@ class Master(Agent):
         last = c.st.kv_get("plan_last", {}) or {}
 
         def due(k, every):
-            if k not in last and k in ("evolution", "pa_mine", "code_evolution"):
+            if k not in last and k in ("evolution", "pa_mine", "code_evolution", "bench"):
                 last[k] = now - every / 2          # أول تطوير/تعدين بعد ما يتجمّع شوية تعلّم
             if now - last.get(k, 0) >= every:
                 last[k] = now
@@ -184,6 +184,8 @@ class Master(Agent):
             done.append(c.submit("evolve_code", {}, 1, s.id, key="evolve_code:%d" % (now // 21600), heavy=True))
         if due("diagnose", 3600):
             done.append(c.submit("diagnose", {}, 3, s.id, key="diagnose:%d" % (now // 3600), heavy=True))
+        if not c.smoke and due("bench", 86400):           # 🧪 مقياس الذكاء المستقل مرة باليوم (أول مرة بعد 12 ساعة) — لما الجهاز فاضي
+            done.append(c.submit("bench", {}, 1, s.id, key="bench:%d" % (now // 86400), agent="evaluator", heavy=True))
         if due("risk_audit", 1800):
             done.append(c.submit("risk_audit", {}, 6, s.id, key="risk_audit:%d" % (now // 1800)))
         if not dsq["ok"]:
@@ -639,7 +641,8 @@ class Learner(Agent):
                     d["ev"] = round(d["ev"] + (res.get("ev") or 0), 4)
         tfh = "tfh:%d:%d" % (st["spec"]["tf"], st["spec"]["h"])
         if tested:          # محرك التعلّم v2 (Thompson): مكافأة ناعمة لكل ذراع شارك بالفكرة
-            c.learn.learn(st["spec"], v, res.get("ev"), [(feats.get(cd["f"]) or {"meta": {}})["meta"].get("family", "?") for cd in st["spec"]["conds"]])
+            c.learn.learn(st["spec"], v, res.get("ev"), [(feats.get(cd["f"]) or {"meta": {}})["meta"].get("family", "?") for cd in st["spec"]["conds"]],
+                          (e or {}).get("stage", "search"))
         if tested:
             d = L.setdefault(tfh, {"n": 0, "pos": 0, "ev": 0.0, "crit": 0})
             d["n"] += 1
@@ -749,10 +752,12 @@ class MemoryKeeper(Agent):
 
 
 class Evaluator(Agent):
-    handles = ("perf_eval",)
+    handles = ("perf_eval", "bench")
 
     def run(s, task):
         c = s.core
+        if task["kind"] == "bench":
+            return s.bench(task["payload"] or {})
         ratings = {}
         for a in c.agent_objs():
             st = a.stats
@@ -776,6 +781,18 @@ class Evaluator(Agent):
             else:
                 s.propose_agent(g)
         return {"ratings": ratings, "gaps": [g["why"] for g in gaps], "consolidated": cons}
+
+    def bench(s, p):
+        """🧪 مقياس الذكاء المستقل: نفس خوارزميات النظام الحالية وإعداداته، على عوالم نعرف حقيقتها، بعملية منفصلة.
+        البذرة تتغيّر كل يوم (عشان النظام ما «يحفظ» عالم واحد)."""
+        from . import bench
+        c = s.core
+        seed = int(p.get("seed") or (c.clock() // 86400) % 997 + 1)
+        runner = p.get("_runner") or bench.run_subprocess
+        out = runner(seeds=(seed,), budget=int(p.get("budget", 120)), cfg=c.cfg)
+        rec = bench.record(c, out, p.get("label", "يومي"))
+        s.remember("bench", rec["score"])
+        return {"ziq": rec["score"]["ziq"], "seed": seed}
 
 
 class DataQuality(Agent):
