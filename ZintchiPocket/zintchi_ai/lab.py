@@ -259,10 +259,79 @@ def regime_stats(trades_by_reg, payout):
     return out
 
 
+# ---------- الاكتشاف المشروط (5.6): الاستراتيجية الخاسرة إجمالًا ممكن تكون رابحة بسياق معيّن ----------
+# شروط سياق مرشّحة (نظام السوق): مستوى التقلب واتجاهية الحركة. نفس صيغة شروط الاستراتيجيات — فالابن المشروط يمر بنفس الاختبارات.
+CTX = (("atr_rank", {"n": 100}, "<", 0.4), ("atr_rank", {"n": 100}, ">", 0.6),
+       ("eff_ratio", {"n": 20}, "<", 0.3), ("eff_ratio", {"n": 20}, ">", 0.5))
+CTX_EV = 0.05          # أقل قيمة متوقعة للسياق
+CTX_GAIN = 0.05        # وأفضل من الاستراتيجية كاملة بهالفرق على الأقل
+
+
+def _ctx_of(ds, spec, skills, trades):
+    """لكل صفقة: قيم شروط السياق عند لحظة القرار (شمعة الإشارة نفسها — من الماضي بس)."""
+    t, o, h, l, c = ds.candles(spec["tf"])
+    tcl = [x + spec["tf"] for x in t]
+    vals = []
+    for f, p, _, _ in CTX:
+        try:
+            vals.append(skills.compute(f, (t, o, h, l, c), p, key=(ds.key, spec["tf"], len(t))))
+        except Exception:
+            vals.append(None)
+    out = []
+    for te, _, _ in trades:
+        i = bisect.bisect_right(tcl, te - 5) - 1
+        row = []
+        for (f, p, op, th), v in zip(CTX, vals):
+            x = v[i] if v is not None and 0 <= i < len(v) else None
+            row.append(x is not None and ((x < th) if op == "<" else (x > th)))
+        out.append(row)
+    return out
+
+
+def context_split(ctx_rows):
+    """ctx_rows: [(اسم الفترة، الصفقة، [هل كل شرط سياق متحقق])] ← أداء كل سياق (n، EV، ثبات الفترات)."""
+    out = []
+    for k, (f, p, op, th) in enumerate(CTX):
+        sel = [(fn, tr) for fn, tr, row in ctx_rows if row[k]]
+        n = len(sel)
+        if not n:
+            continue
+        byf = {}
+        for fn, tr in sel:
+            byf.setdefault(fn, []).append(tr[2])
+        evs = [sum(v) / len(v) for v in byf.values() if v]
+        out.append({"cond": {"f": f, "p": dict(p), "op": op, "th": th}, "n": n, "ev": round(sum(tr[2] for _, tr in sel) / n, 4),
+                    "fold_pos": round(sum(1 for e in evs if e > 0) / len(evs), 2) if evs else 0.0})
+    return out
+
+
+def conditional_child(spec, res, min_n=None):
+    """لو فيه سياق رابح بعينة كافية وثابت عبر الفترات ← مواصفات استراتيجية «ابن» عليها شرط السياق (ترجع None لو ما فيه).
+    الابن ما يُعتبر نتيجة: يمر بالناقد والبحث والعينة المحجوزة من جديد — والعينة المحجوزة ما شافها أحد."""
+    L = security.LIMITS
+    min_n = min_n or int(0.75 * L["min_trades_validation"])
+    if len(spec["conds"]) >= 3:
+        return None, None
+    have = {(c["f"], tuple(sorted((c.get("p") or {}).items()))) for c in spec["conds"]}
+    best = None
+    for cx in res.get("contexts") or []:
+        cd = cx["cond"]
+        if (cd["f"], tuple(sorted(cd["p"].items()))) in have:
+            continue
+        if cx["n"] >= min_n and cx["ev"] >= CTX_EV and cx["ev"] - res["ev"] >= CTX_GAIN and cx["fold_pos"] >= L["min_folds_positive"]:
+            if best is None or cx["ev"] * math.sqrt(cx["n"]) > best["ev"] * math.sqrt(best["n"]):
+                best = cx
+    if best is None:
+        return None, None
+    child = json.loads(json.dumps(spec))
+    child["conds"].append(dict(best["cond"]))
+    return child, best
+
+
 def evaluate(spec, datasets, skills, stage="search", alpha=0.05, rng_seed=1):
     """Walk-Forward على fold1..fold3 (أو holdout) لكل بيانات حقيقية + مجموعة ضابطة عشوائية بنفس عدد الصفقات."""
     rng = random.Random(rng_seed)
-    allt, ctrl, folds, used, byreg = [], [], [], [], {}
+    allt, ctrl, folds, used, byreg, ctx_rows = [], [], [], [], {}, []
     names = ("fold1", "fold2", "fold3") if stage == "search" else ("holdout",) if stage == "holdout" else ("fold0",)
     for ds in datasets:
         q = ds.quality()
@@ -276,16 +345,36 @@ def evaluate(spec, datasets, skills, stage="search", alpha=0.05, rng_seed=1):
             allt += tr
             for x in tr:
                 byreg.setdefault(regime_at(ds, x[0]) or "unknown", []).append(x)
+            if stage == "search" and tr:
+                ctx_rows += [(nm, x, row) for x, row in zip(tr, _ctx_of(ds, spec, skills, tr))]
             if tr:
                 ctrl += run_trades(spec, ds, skills, per, rng=rng, n_random=len(tr))
     pay = statistics.mean([u["payout"] for u in used]) if used else DEFAULT_PAYOUT
     res = stats(allt, pay, alpha, [{"name": f["name"], "n": f["n"], "ev": f["ev"], "wr": f["wr"]} for f in folds])
     res["control"] = stats(ctrl, pay, alpha)
     res["regimes"] = regime_stats(byreg, pay)
+    res["windows"] = {ds.key: list(ds.period(names[0] if len(names) == 1 else "search")) for ds in datasets if ds.quality()["ok"]}
+    if stage == "search":
+        res["contexts"] = context_split(ctx_rows)
     res["datasets"] = used
     res["stage"] = stage
     res["real_data"] = bool(used) and all(u["real"] for u in used)
     return res
+
+
+def overlaps(wa, wb):
+    """هل اختبارين استخدموا نفس البيانات؟ (نفس الأصل وفترات زمنية متداخلة)"""
+    for k, (a0, a1) in (wa or {}).items():
+        b = (wb or {}).get(k)
+        if b and a0 < b[1] and b[0] < a1:
+            return True
+    return False
+
+
+def family_size(cur_windows, past_windows):
+    """تصحيح الاختبارات المتعددة على «العائلة» الصحيحة (5.6): كل اختبارات العينة المحجوزة اللي استخدمت **نفس البيانات** (+ هذا الاختبار).
+    الاختبار على بيانات جديدة ما تداخلت مع القديمة ما يضخّم احتمال الصدفة عليها — فما ينحسب. وبدون نوافذ (نتائج قديمة) ينحسب احتياطًا."""
+    return 1 + sum(1 for w in past_windows if w is None or not cur_windows or overlaps(cur_windows, w))
 
 
 def verdict(res, n_tests=1, stage="search"):

@@ -102,7 +102,7 @@ def truth(spec, kind, skills, seed, n=150_000):
     return (n_all >= TP_MIN_N and ev > TP_EV), round(ev, 4), n_all
 
 
-def run_world(kind, seed, budget, cfg=None, n_bars=150_000, assets=2, log=None):
+def run_world(kind, seed, budget, cfg=None, n_bars=150_000, assets=2, log=None, warm=None):
     """يشغّل مسار النظام الحقيقي على عالم وحدة بميزانية `budget` استراتيجية تنختبر. يرجع النتائج مع الحكم المستقل."""
     from .core import Core
     tmp = tempfile.mkdtemp(prefix="zai_bench_")
@@ -118,6 +118,8 @@ def run_world(kind, seed, budget, cfg=None, n_bars=150_000, assets=2, log=None):
             c.set_cfg(dict(c.cfg, **{k: v for k, v in cfg.items() if k != "limits"}))
         c.extra = [lab.Dataset("csv:BW%d" % a, "BW%d" % a, "csv", world(kind, n_bars, seed * 100 + a), PAYOUT) for a in range(assets)]
         c.reload_datasets()
+        if warm:                                   # تقييم التعلّم: يبدأ بخبرة (توزيعات Thompson) من عالم سابق من نفس النوع
+            c.st.kv_set("learn", warm)
         rounds, tested = 0, 0
         while tested < budget and rounds < budget * 3:
             rounds += 1
@@ -146,11 +148,36 @@ def run_world(kind, seed, budget, cfg=None, n_bars=150_000, assets=2, log=None):
         return {"world": kind, "seed": seed, "tested": tested, "promising": len(prom), "prom_tp": sum(prom),
                 "validated": len(found), "tp": sum(1 for f in found if f["tp"]), "fp": sum(1 for f in found if not f["tp"]),
                 "first_tp": min([f["rank"] for f in found if f["tp"]] or [None], key=lambda x: x or 1e9), "found": found,
-                "statuses": st, "sec": round(time.time() - t_start, 1)}
+                "statuses": st, "sec": round(time.time() - t_start, 1), "arms": c.st.kv_get("learn", {}) or {},
+                "conditional": c.st.val("SELECT COUNT(*) FROM strategies WHERE origin='conditional'", (), 0)}
     finally:
         _agents.random, _learning.random = old_ar, old_lr
         os.chdir(cwd)
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+def transfer(pairs=((11, 12),), budget=60, worlds=EDGE_WORLDS, cfg=None, n_bars=150_000, log=None):
+    """📈 تقييم التعلّم (هل يتعلّم فعلًا أو بس يخزّن؟): النظام يتعلّم بعالم (بذرة A)، وبعدين يواجه عالم جديد من نفس النوع (بذرة B)
+    مرة بخبرته (دافئ) ومرة من الصفر (بارد) — بنفس الميزانية ونفس العالم. لو الخبرة ما تحسّن الاكتشاف بعالم جديد = تخزين مو تعلّم."""
+    say = log or (lambda *a: None)
+    t0 = time.time()
+    rows = []
+    for kind in worlds:
+        for a, b in pairs:
+            arms = run_world(kind, a, budget, cfg, n_bars)["arms"]
+            cold = run_world(kind, b, budget, cfg, n_bars)
+            hot = run_world(kind, b, budget, cfg, n_bars, warm=arms)
+            r = {"world": kind, "learn_seed": a, "test_seed": b}
+            for nm, x in (("cold", cold), ("warm", hot)):
+                r[nm] = {"prom_tp": x["prom_tp"], "promising": x["promising"], "tp": x["tp"], "fp": x["fp"],
+                         "rate": round(x["prom_tp"] / float(max(1, x["tested"])), 4)}
+            rows.append(r)
+            say("  %s (تعلّم %d ← اختبار %d): بارد %d اكتشاف حقيقي · دافئ %d" % (WORLD_AR[kind], a, b, r["cold"]["prom_tp"], r["warm"]["prom_tp"]))
+    gain = [r["warm"]["rate"] - r["cold"]["rate"] for r in rows]
+    wins = sum(1 for g in gain if g > 0)
+    return {"rows": rows, "gain": round(sum(gain) / len(gain), 4) if gain else 0.0, "wins": wins, "n": len(rows),
+            "verdict": "learns" if gain and wins == len(gain) and sum(gain) > 0 else "mixed" if wins else "storage",
+            "budget": budget, "code": code_hash(), "ts": time.time(), "sec": round(time.time() - t0, 1)}
 
 
 def score(results, budget):
@@ -191,6 +218,7 @@ def run(seeds=(1,), budget=120, worlds=WORLDS, cfg=None, n_bars=150_000, log=Non
     for sd in seeds:
         for w in worlds:
             r = run_world(w, sd, budget, cfg, n_bars)
+            r.pop("arms", None)
             res.append(r)
             say("  %s (بذرة %d): اختبر %d · واعدة %d (حقيقية %d) · اعتمد %d · صح %d · كاذب %d · %.0fث" % (
                 WORLD_AR[w], sd, r["tested"], r["promising"], r["prom_tp"], r["validated"], r["tp"], r["fp"], r["sec"]))
@@ -232,23 +260,35 @@ def report(out):
     return "\n".join(L)
 
 
-def run_subprocess(seeds=(1,), budget=120, cfg=None, timeout=3 * 3600, n_bars=150_000):
-    """القياس بعملية منفصلة (أولوية منخفضة): ما يلمس مجلد البوت ولا وحداته وهو شغّال، ويشتغل على نواة ثانية."""
+def _sub(args, timeout):
     import subprocess
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    args = [sys.executable, "-m", "zintchi_ai.bench", "--json", "--seeds", ",".join(str(x) for x in seeds), "--budget", str(int(budget)), "--bars", str(int(n_bars))]
-    if cfg:
-        args += ["--cfg", json.dumps({k: v for k, v in cfg.items() if k != "limits"})]
     kw = {}
     if os.name == "nt":
         kw["creationflags"] = 0x00004000 | 0x08000000        # BELOW_NORMAL_PRIORITY_CLASS | CREATE_NO_WINDOW
     else:
         kw["preexec_fn"] = lambda: os.nice(10)
-    r = subprocess.run(args, cwd=root, capture_output=True, text=True, timeout=timeout, env=dict(os.environ, PYTHONIOENCODING="utf-8"), **kw)
+    r = subprocess.run([sys.executable, "-m", "zintchi_ai.bench", "--json"] + args, cwd=root, capture_output=True, text=True, timeout=timeout,
+                       env=dict(os.environ, PYTHONIOENCODING="utf-8"), **kw)
     line = [x for x in (r.stdout or "").splitlines() if x.startswith("{")]
     if r.returncode != 0 or not line:
         raise RuntimeError("المقياس ما كمل: %s" % ((r.stderr or r.stdout or "")[-300:]))
     return json.loads(line[-1])
+
+
+def run_transfer_subprocess(pairs=((11, 12),), budget=60, cfg=None, timeout=4 * 3600, n_bars=150_000):
+    args = ["--transfer", "--pairs", ",".join("%d-%d" % (int(a), int(b)) for a, b in pairs), "--budget", str(int(budget)), "--bars", str(int(n_bars))]
+    if cfg:
+        args += ["--cfg", json.dumps({k: v for k, v in cfg.items() if k != "limits"})]
+    return _sub(args, timeout)
+
+
+def run_subprocess(seeds=(1,), budget=120, cfg=None, timeout=3 * 3600, n_bars=150_000):
+    """القياس بعملية منفصلة (أولوية منخفضة): ما يلمس مجلد البوت ولا وحداته وهو شغّال، ويشتغل على نواة ثانية."""
+    args = ["--seeds", ",".join(str(x) for x in seeds), "--budget", str(int(budget)), "--bars", str(int(n_bars))]
+    if cfg:
+        args += ["--cfg", json.dumps({k: v for k, v in cfg.items() if k != "limits"})]
+    return _sub(args, timeout)
 
 
 if __name__ == "__main__":
@@ -257,7 +297,11 @@ if __name__ == "__main__":
     budget = int(a[a.index("--budget") + 1]) if "--budget" in a else 120
     cfg = json.loads(a[a.index("--cfg") + 1]) if "--cfg" in a else None
     nb = int(a[a.index("--bars") + 1]) if "--bars" in a else 150_000
-    if "--json" in a:
+    if "--transfer" in a:
+        pr = tuple(tuple(int(y) for y in x.split("-")) for x in (a[a.index("--pairs") + 1].split(",") if "--pairs" in a else ["11-12"]))
+        o = transfer(pr, budget, cfg=cfg, n_bars=nb, log=None if "--json" in a else print)
+        print(json.dumps(o, default=str) if "--json" in a else o)
+    elif "--json" in a:
         print(json.dumps(run(seeds, budget, cfg=cfg, n_bars=nb), default=str))
     else:
         o = run(seeds, budget, cfg=cfg, n_bars=nb, log=print)

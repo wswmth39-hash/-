@@ -333,6 +333,65 @@ class Skills:
         p["useful"] = p.get("useful", 0) + (1 if useful else 0)
         s.st.exec("UPDATE skills SET perf=? WHERE id=? AND version=?", (jd(p), sid, sk["version"]))
 
+    # ---------- منظومة المهارات (5.6): كشف التكرار وعديمة الفائدة ----------
+    def redundancy(s, bars, thr=0.95, min_pts=200):
+        """أزواج المؤشرات اللي تعطي نفس المعلومة تقريبًا (|ارتباط| ≥ thr على نفس الشموع). العدد مو مقياس ذكاء — التكرار يشتت البحث."""
+        vals = {}
+        for f in s.features():
+            try:
+                vals[f["id"]] = (f, s.compute(f["id"], bars, None))
+            except Exception:
+                continue
+        ids = sorted(vals)
+        out = []
+        for i, a in enumerate(ids):
+            for b in ids[i + 1:]:
+                xa, xb = vals[a][1], vals[b][1]
+                pts = [(x, y) for x, y in zip(xa, xb) if x is not None and y is not None]
+                if len(pts) < min_pts:
+                    continue
+                n = len(pts)
+                ma = sum(p[0] for p in pts) / n
+                mb_ = sum(p[1] for p in pts) / n
+                va = sum((p[0] - ma) ** 2 for p in pts)
+                vb = sum((p[1] - mb_) ** 2 for p in pts)
+                if va <= 0 or vb <= 0:
+                    continue
+                r = sum((p[0] - ma) * (p[1] - mb_) for p in pts) / (va * vb) ** 0.5
+                if abs(r) >= thr:
+                    out.append({"a": a, "b": b, "r": round(r, 4), "src_a": vals[a][0]["source"], "src_b": vals[b][0]["source"]})
+        return out
+
+    def prune(s, bars, by="skill_creator", min_uses=30):
+        """المولّدة المكررة لمؤشر موجود ← «merged» (ما تنحذف — تنحفظ مع السبب). المولّدة المستخدمة كثير بدون أي فائدة ← «retired».
+        المهارات الأساسية (builtin) ما تنلمس."""
+        done = {"merged": [], "retired": []}
+        for p in s.redundancy(bars):
+            gen = [x for x in (("a", p["src_a"]), ("b", p["src_b"])) if x[1] != "builtin"]
+            if not gen:
+                continue
+            victim = p[gen[-1][0]]                     # لو الاثنين مولّدين: الأحدث بالترتيب الأبجدي
+            keep = p["b" if victim == p["a"] else "a"]
+            if victim in done["merged"]:
+                continue
+            sk = s.get(victim)
+            if sk:
+                s._set_status(victim, sk["version"], "merged", dict(sk["tests"], merged_into=keep, corr=p["r"]))
+                s.st.log("skill_merged", "🔗 مهارة «%s» تعطي نفس معلومة «%s» (ارتباط %.2f) ← دمج (تبقى الأصلية)" % (victim, keep, p["r"]),
+                         agent=by, ref=victim)
+                done["merged"].append(victim)
+        for f in s.features():
+            if f["source"] == "builtin":
+                continue
+            pf = f["perf"]
+            if pf.get("n", 0) >= min_uses and pf.get("useful", 0) == 0:
+                s._set_status(f["id"], f["version"], "retired", dict(f["tests"], retired="%d استخدام بدون أي فائدة" % pf["n"]))
+                s.st.log("skill_retired", "🏁 مهارة «%s» تقاعدت: %d استخدام وولا مرة طلعت فكرة واعدة" % (f["id"], pf["n"]), agent=by, ref=f["id"])
+                done["retired"].append(f["id"])
+        if done["merged"] or done["retired"]:
+            s.cache.clear()
+        return done
+
     def stats(s):
         return {"approved": s.st.val("SELECT COUNT(DISTINCT id) FROM skills WHERE status='approved'", (), 0),
                 "generated": s.st.val("SELECT COUNT(DISTINCT id) FROM skills WHERE source!='builtin' AND status='approved'", (), 0),

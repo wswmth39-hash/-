@@ -8,7 +8,7 @@ import time
 
 from . import lab, security
 from .learning import crossover
-from .skills import SKILL_TEMPLATES, SANDBOX_EXPR, template_code
+from .skills import SKILL_TEMPLATES, SANDBOX_EXPR, synth_bars, template_code
 from .webintel import INDICATOR_LIB
 from .store import jd, jl
 
@@ -137,17 +137,41 @@ class Master(Agent):
     def run(s, task):
         return s.plan(task) if task["kind"] == "plan" else s.decide(task["payload"])
 
+    def yields(s, days=14, min_n=30):
+        """🧠 Meta-Intelligence (5.6): أي مصدر أفكار يستاهل وقت المعالج؟ نسبة الأفكار اللي عدّت البحث لكل مصدر (آخر أسبوعين)
+        ← معامل لفاصل جدولته (0.5×–2×): المصدر المنتج يتكرر أكثر، والضعيف أقل. بدون عينة كافية = 1× (ما نغيّر على صدفة)."""
+        c = s.core
+        rows = c.st.rows("SELECT st.origin, COUNT(*), SUM(CASE WHEN e.verdict='promising' THEN 1 ELSE 0 END) FROM experiments e "
+                         "JOIN strategies st ON st.id=e.strategy_id WHERE e.stage='search' AND e.sandbox=0 AND e.status='done' AND e.ts > ? "
+                         "GROUP BY st.origin", (c.clock() - days * 86400,))
+        by = {o: (n or 0, p or 0) for o, n, p in rows}
+        g = by.get("generated", (0, 0))
+        out = {"by_origin": by}
+        for key, origins in (("research", ("hypothesis",)), ("evolve", ("mutation", "crossover", "conditional"))):
+            n = sum(by.get(o, (0, 0))[0] for o in origins)
+            p = sum(by.get(o, (0, 0))[1] for o in origins)
+            if n >= min_n and g[0] >= min_n:
+                ratio = ((p + 1.0) / (n + 2.0)) / ((g[1] + 1.0) / (g[0] + 2.0))
+                out[key] = round(min(2.0, max(0.5, 1.0 / ratio)), 2)
+            else:
+                out[key] = 1.0
+        return out
+
     def plan(s, task):
-        """خطة الدورة: حسب حالة الطابور والبيانات والموارد والوقت من آخر كل نشاط."""
+        """خطة الدورة: حسب حالة الطابور والبيانات والموارد والوقت من آخر كل نشاط + عائد كل مصدر أفكار (يتعلّم الجدولة)."""
         c = s.core
         now = c.clock()
+        Y = c.st.kv_get("sched") or {}
+        if now - Y.get("ts", 0) > 3600:                   # يعيد حساب العائد كل ساعة
+            Y = dict(s.yields(), ts=now)
+            c.st.kv_set("sched", Y)
         done = []
         dsq = c.data_status()
         backlog = c.st.val("SELECT COUNT(*) FROM tasks WHERE status='queued' AND kind IN ('create','critique','design','backtest','stats')", (), 0)
         last = c.st.kv_get("plan_last", {}) or {}
 
         def due(k, every):
-            if k not in last and k in ("evolution", "pa_mine", "code_evolution", "bench"):
+            if k not in last and k in ("evolution", "pa_mine", "code_evolution", "bench", "matrix", "learn_eval", "world_model"):
                 last[k] = now - every / 2          # أول تطوير/تعدين بعد ما يتجمّع شوية تعلّم
             if now - last.get(k, 0) >= every:
                 last[k] = now
@@ -155,7 +179,7 @@ class Master(Agent):
             return False
         if due("data_check", 1800):
             done.append(c.submit("data_check", {}, 7, s.id, key="data_check:%d" % (now // 1800)))
-        if due("research", 900 if c.online else 600):
+        if due("research", (900 if c.online else 600) * Y.get("research", 1.0)):
             done.append(c.submit("research", {}, 3, s.id, key="research:%d" % (now // 600)))
         if c.online and due("agent_study", 300):        # 📚 كل 5 دقايق وكيل يدرس من الإنترنت (بالدور) — بدون أي زر
             done.append(c.submit("agent_study", {}, 3, s.id, key="agent_study:%d" % (now // 300)))
@@ -168,12 +192,16 @@ class Master(Agent):
         if dsq["ok"] and backlog < c.res.max_workers * 2:
             hyp = c.st.val("SELECT COUNT(*) FROM hypotheses WHERE status='new'", (), 0)
             done.append(c.submit("create", {"n": 3, "from_hyp": bool(hyp)}, 5, s.id, key="create:%d" % (now // 30)))
-        if dsq["ok"] and due("evolve", 1200) and c.st.val("SELECT COUNT(*) FROM strategies WHERE status IN ('promising','validated','forward','live')", (), 0):
+        if dsq["ok"] and due("evolve", 1200 * Y.get("evolve", 1.0)) and c.st.val("SELECT COUNT(*) FROM strategies WHERE status IN ('promising','validated','forward','live')", (), 0):
             done.append(c.submit("evolve_strats", {}, 4, s.id, key="evolve:%d" % (now // 1200)))
         if dsq["ok"] and due("reflect", 7200):
             done.append(c.submit("reflect", {}, 3, s.id, key="reflect:%d" % (now // 7200), agent="learning"))
+        if dsq["ok"] and due("world_model", 6 * 3600):    # 🌍 نموذج العالم: يتعلّم ديناميكيات السوق وينقاس مقابل خط أساس
+            done.append(c.submit("world_model", {}, 3, s.id, key="world_model:%d" % (now // 21600), agent="market", heavy=True))
         if due("perf_eval", 900):
             done.append(c.submit("perf_eval", {}, 3, s.id, key="perf_eval:%d" % (now // 900)))
+        if due("skill_maint", 86400):                    # 🧩 مرة باليوم: كشف المهارات المكررة وعديمة الفائدة
+            done.append(c.submit("skill_maint", {}, 2, s.id, key="skill_maint:%d" % (now // 86400), agent="skill_creator"))
         if due("memory_maint", 1800):
             done.append(c.submit("memory_maint", {}, 2, s.id, key="memory_maint:%d" % (now // 1800)))
         if due("live_review", 600):
@@ -186,6 +214,10 @@ class Master(Agent):
             done.append(c.submit("diagnose", {}, 3, s.id, key="diagnose:%d" % (now // 3600), heavy=True))
         if not c.smoke and due("bench", 86400):           # 🧪 مقياس الذكاء المستقل مرة باليوم (أول مرة بعد 12 ساعة) — لما الجهاز فاضي
             done.append(c.submit("bench", {}, 1, s.id, key="bench:%d" % (now // 86400), agent="evaluator", heavy=True))
+        if not c.smoke and due("matrix", 3 * 86400):      # 🧬 مصفوفة التطور كل 3 أيام (نسخ مرشّحة يحكم عليها المقياس المستقل)
+            done.append(c.submit("matrix", {}, 1, s.id, key="matrix:%d" % (now // 259200), agent="evaluator", heavy=True))
+        if not c.smoke and due("learn_eval", 7 * 86400):  # 📈 تقييم التعلّم الحقيقي مرة بالأسبوع
+            done.append(c.submit("learn_eval", {}, 1, s.id, key="learn_eval:%d" % (now // 604800), agent="evaluator", heavy=True))
         if due("risk_audit", 1800):
             done.append(c.submit("risk_audit", {}, 6, s.id, key="risk_audit:%d" % (now // 1800)))
         if not dsq["ok"]:
@@ -239,10 +271,15 @@ class Research(Agent):
 
 
 class Market(Agent):
-    handles = ("market_scan",)
+    handles = ("market_scan", "world_model")
+    heavy = ("world_model",)
 
     def run(s, task):
         c = s.core
+        if task["kind"] == "world_model":
+            m = c.world.update()
+            s.remember("world", {k: m.get(k) for k in ("skill", "brier_model", "brier_persist", "n_test", "vol_mae_ratio")})
+            return {k: m.get(k) for k in ("skill", "n_test", "sec")}
         out = []
         for ds in c.datasets(live_first=True)[:8]:
             m = lab.market_scan(ds)
@@ -465,7 +502,9 @@ class Statistician(Agent):
         sid, eid = p["sid"], p["eid"]
         e = c.exp(eid)
         res = e["result"]
-        n_tests = c.st.val("SELECT COUNT(*) FROM experiments WHERE stage='holdout' AND sandbox=0 AND status IN ('measured','done')", (), 1) or 1
+        past = [(jl(r, {}) or {}).get("windows") for r, in c.st.rows(
+            "SELECT result FROM experiments WHERE stage='holdout' AND sandbox=0 AND status IN ('measured','done') AND id != ? ORDER BY id DESC LIMIT 5000", (eid,))]
+        n_tests = lab.family_size(res.get("windows"), past) if e["stage"] == "holdout" else 1
         v, why = lab.verdict(res, n_tests, e["stage"])
         c.exp_done(eid, res, v, why)
         st = c.strat(sid)
@@ -481,10 +520,28 @@ class Statistician(Agent):
         if v == "insufficient_data":
             s.remember("insufficient", sid)
         c.strat_set(sid, **upd)
+        if e["stage"] == "search" and v == "rejected" and st["origin"] != "conditional" and c.cfg.get("conditional", True):
+            s.conditional(c, st, res)
         c.submit("learn", {"sid": sid, "eid": eid}, 3, s.id, key="learn:%d:%s" % (sid, e["stage"]), ref=sid)
         c.st.log("verdict", "%s «%s» [%s]: %s" % ({"promising": "🟡", "validated": "🟢", "rejected": "🔴"}.get(v, "⚪"), st["name"], e["stage"], why),
                  agent=s.id, ref=sid)
         return {"verdict": v, "why": why}
+
+
+    def conditional(s, c, st, res):
+        """🧭 الاكتشاف المشروط: الاستراتيجية انرفضت إجمالًا، بس صفقاتها بسياق معيّن (تقلب منخفض/عالي، ترند/تذبذب) رابحة وثابتة
+        ← فرضية جديدة: نفس الاستراتيجية + شرط السياق. تمر بكل الاختبارات من البداية (ما تنعتبر نتيجة)."""
+        child, cx = lab.conditional_child(st["spec"], res)
+        if not child:
+            return None
+        cd = cx["cond"]
+        nm = "%s | %s %s %s" % (st["name"][:50], c.names().get(cd["f"], cd["f"]), cd["op"], cd["th"])
+        cid = c.strat_add(child, "conditional", s.id, parent=st["id"], name="🧭 " + nm)
+        if cid:
+            c.submit("critique", {"sid": cid}, 5, s.id, key="critique:%d" % cid, ref=cid)
+            c.st.log("discovery", "🧭 اكتشاف مشروط: «%s» خاسرة إجمالًا (EV %.3f) لكن رابحة بسياق %s %s %s (EV %.3f، n=%d) ← فرضية جديدة #%d" % (
+                st["name"][:50], res["ev"], cd["f"], cd["op"], cd["th"], cx["ev"], cx["n"], cid), agent=s.id, ref=cid, data=cx)
+        return cid
 
 
 class Risk(Agent):
@@ -670,11 +727,17 @@ class Learner(Agent):
 
 
 class SkillCreator(Agent):
-    handles = ("skill_request",)
+    handles = ("skill_request", "skill_maint")
     heavy = ("skill_request",)
 
     def run(s, task):
         c = s.core
+        if task["kind"] == "skill_maint":                 # 🧩 صيانة المنظومة: دمج المكرر وتقاعد عديم الفائدة
+            ds = next(iter(d for d in c.datasets() if d.quality()["ok"]), None)
+            bars = ds.candles(60) if ds else synth_bars(3000)
+            r = c.skills.prune(bars, by=s.id)
+            s.remember("maint", r)
+            return r
         why = task["payload"].get("why", "")
         rng = random.Random()
         existing = {r[0] for r in c.st.rows("SELECT DISTINCT id FROM skills")}
@@ -752,12 +815,17 @@ class MemoryKeeper(Agent):
 
 
 class Evaluator(Agent):
-    handles = ("perf_eval", "bench")
+    handles = ("perf_eval", "bench", "matrix", "learn_eval")
+    heavy = ("bench", "matrix", "learn_eval")
 
     def run(s, task):
         c = s.core
         if task["kind"] == "bench":
             return s.bench(task["payload"] or {})
+        if task["kind"] == "matrix":
+            return s.matrix(task["payload"] or {})
+        if task["kind"] == "learn_eval":
+            return s.learn_eval(task["payload"] or {})
         ratings = {}
         for a in c.agent_objs():
             st = a.stats
@@ -793,6 +861,33 @@ class Evaluator(Agent):
         rec = bench.record(c, out, p.get("label", "يومي"))
         s.remember("bench", rec["score"])
         return {"ziq": rec["score"]["ziq"], "seed": seed}
+
+    def matrix(s, p):
+        """🧬 مصفوفة التطور: الحالية ضد نسخ مرشّحة على المقياس المستقل (نفس البذرة)."""
+        from .matrix import Matrix
+        c = s.core
+        seed = int(p.get("seed") or (c.clock() // 86400) % 991 + 3)
+        e = Matrix(c, runner=p.get("_runner")).run(seed=seed, budget=int(p.get("budget", 80)), k=int(p.get("k", 2)))
+        s.remember("matrix", {"adopted": (e.get("adopted") or {}).get("change"), "base": e["base"]["score"]["ziq"]})
+        return {"adopted": (e.get("adopted") or {}).get("change"), "base": e["base"]["score"]["ziq"],
+                "variants": [(v["change"], v["score"]["ziq"]) for v in e["variants"]]}
+
+    def learn_eval(s, p):
+        """📈 تقييم التعلّم: هل خبرة عالم سابق تحسّن الاكتشاف بعالم جديد؟ (دافئ مقابل بارد) — بعملية منفصلة."""
+        from . import bench
+        c = s.core
+        d = int(c.clock() // 86400) % 400
+        pairs = p.get("pairs") or [[1000 + 2 * d, 1001 + 2 * d]]
+        runner = p.get("_runner") or bench.run_transfer_subprocess
+        out = runner(pairs=pairs, budget=int(p.get("budget", 60)), cfg=c.cfg)
+        hist = c.st.kv_get("learn_eval", []) or []
+        hist.append(out)
+        c.st.kv_set("learn_eval", hist[-50:])
+        c.st.log("learn_eval", "📈 تقييم التعلّم: الخبرة السابقة %s معدّل الاكتشاف الحقيقي بعالم جديد بـ %+.1f%% (%d من %d) — %s" % (
+            "رفعت" if out["gain"] > 0 else "ما رفعت", 100 * out["gain"], out["wins"], out["n"],
+            {"learns": "تعلّم فعلي", "mixed": "مختلط", "storage": "تخزين بدون تعلّم"}[out["verdict"]]), agent=s.id)
+        s.remember("learn_eval", {"gain": out["gain"], "verdict": out["verdict"]})
+        return {"gain": out["gain"], "verdict": out["verdict"]}
 
 
 class DataQuality(Agent):

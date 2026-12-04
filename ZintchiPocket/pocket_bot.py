@@ -51,7 +51,7 @@ try:
 except Exception:
     pass
 
-VERSION = "5.5"
+VERSION = "5.6"
 
 # ============ الإعدادات (تتغير من الصفحة، وتنحفظ في settings.json) ============
 PORT = 8000
@@ -6306,6 +6306,9 @@ def _test_ai(check, tmp):
     import zintchi_ai.tests_lab as lab_tests
     n4 = lab_tests.run(verbose=False)
     check(n4 >= 20, "اختبارات INTELLIGENCE LAB: مقياس الذكاء المستقل + المكافأة من الصمود (%d فحص)" % n4)
+    import zintchi_ai.tests_v56 as v56_tests
+    n5 = v56_tests.run(verbose=False)
+    check(n5 >= 40, "اختبارات 5.6: نموذج العالم، الاكتشاف المشروط، مصفوفة التطور، تقييم التعلّم، منظومة المهارات، الجدولة المتعلّمة (%d فحص)" % n5)
     old_db, old_tok, old_adm = AI_DB, TG_TOKEN, TG_ADMINS[:]
     AI_DB = os.path.join(tmp, "ai_int.db")
     cwd = os.getcwd()

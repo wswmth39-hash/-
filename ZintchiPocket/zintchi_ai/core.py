@@ -21,6 +21,7 @@ from .codevo import CodeEvolution
 from .learning import LearningEngine
 from .analytics import Analytics
 from .debate import Debate
+from .world_model import WorldModel
 from .diagnostics import Diagnostics
 from .webintel import WebIntel
 from .evolution import DEFAULT_CFG, Evolution
@@ -61,6 +62,7 @@ class Core:
         s.learn = LearningEngine(s)
         s.xlab = ExperimentLab(s)
         s.debate = Debate(s)
+        s.world = WorldModel(s)
         s.analytics = Analytics(s)
         s.diag = Diagnostics(s)
         s.web = WebIntel(s)

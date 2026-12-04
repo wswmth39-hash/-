@@ -671,7 +671,7 @@ PAGE_FN = {"": page_dashboard, "ag": page_agents, "a": page_agent, "fa": page_fa
 
 
 # ================= 🧬 مركز التطور (5.3) =================
-EVO_PAGES = [("ai:wl", "📚 التعلّم المستمر"), ("ai:iq", "🧪 مقياس الذكاء المستقل"), ("ai:now", "⚡ وش يسوي الحين"), ("ai:ie", "🧬🧠 تطور الذكاء"), ("ai:rs", "🔬 البحث الذاتي"), ("ai:fa", "🏭 مصنع الوكلاء"),
+EVO_PAGES = [("ai:wl", "📚 التعلّم المستمر"), ("ai:iq", "🧪 مقياس الذكاء المستقل"), ("ai:wm", "🌍 نموذج العالم"), ("ai:mx", "🧬 مصفوفة التطور"), ("ai:now", "⚡ وش يسوي الحين"), ("ai:ie", "🧬🧠 تطور الذكاء"), ("ai:rs", "🔬 البحث الذاتي"), ("ai:fa", "🏭 مصنع الوكلاء"),
              ("ai:pf", "📊 أداء الوكلاء"), ("ai:db", "🗣 نقاش الوكلاء"), ("ai:sv", "📈 تطور الاستراتيجيات"), ("ai:sk", "🧩 تطور المهارات"),
              ("ai:me", "🗂 مستكشف الذاكرة"), ("ai:xc", "🧪 مركز التجارب"), ("ai:cd", "🧬💻 تطوير الكود"), ("ai:rk", "🛡 ذكاء المخاطر"),
              ("ai:rm", "🖥 الموارد"), ("ai:log", "📜 السجل المباشر")]
@@ -737,6 +737,18 @@ def page_now(x, arg):
     lc = c.st.one("SELECT id, file, status, ts FROM code_versions ORDER BY id DESC LIMIT 1")
     if lc:
         L.append("💻 آخر تعديل كود: #%d %s ← %s (%s)" % (lc[0], e(lc[1]), e(lc[2]), ago(lc[3])))
+    Y = c.st.kv_get("sched") or {}
+    if Y:
+        L.append("🧠 <b>الجدولة المتعلّمة</b> (عائد كل مصدر أفكار ← فاصله): البحث ×%s · التطوير ×%s %s" % (
+            Y.get("research", 1.0), Y.get("evolve", 1.0), "(أقل من 1 = يتكرر أكثر لأنه منتج)"))
+        bo = Y.get("by_origin") or {}
+        if bo:
+            L.append("   " + " · ".join("%s %d/%d" % (e(o), v[1], v[0]) for o, v in sorted(bo.items(), key=lambda z: -z[1][0])[:6]))
+    led = c.st.rows("SELECT kind, COUNT(*), SUM(finished-started), SUM(CASE WHEN status='failed' THEN 1 ELSE 0 END) FROM tasks "
+                    "WHERE finished > ? AND started IS NOT NULL GROUP BY kind ORDER BY 3 DESC LIMIT 6", (time.time() - 86400,))
+    if led:
+        L.append("⏱ <b>وين راح وقت المعالج</b> (24 ساعة): " + " · ".join(
+            "%s %d× %.0fث%s" % (e(k), n, t or 0, (" ❗%d" % f) if f else "") for k, n, t, f in led))
     ag = [a for a in c.agent_objs() if a.kind == "specialist" and a.status in ("active", "trial")]
     L.append("🏭 متخصصين نشطين: %d من حد %d (حسب الموارد)" % (len(ag), c.factory.cap()))
     L.append("\n📜 <b>السجل المباشر:</b>")
@@ -947,6 +959,114 @@ def page_bench(x, arg):
     return "\n".join(L), [[x.B("🔄 تحديث", "ai:iq")], back(x.B, "ai:ec")]
 
 
+def page_world(x, arg):
+    """🌍 نموذج العالم (5.6): حالة السوق، توقعها مقابل خط أساس، والمحاكاة المضادة."""
+    from .world_model import state_ar
+    c = x.core
+    m = c.world.latest()
+    L = ["🌍 <b>نموذج العالم</b>", "نموذج تجريبي لحالة السوق (التقلب × الترند). ما يدّعي يعرف المستقبل: كل توقع ينقاس على بيانات ما شافها "
+         "مقابل خط أساس بسيط — ولو ما تفوّق ينكتب كذا.", ""]
+    if not m.get("ts"):
+        L.append("لسا ما اشتغل (كل 6 ساعات لما فيه بيانات صالحة).")
+    else:
+        L.append("آخر تحديث %s (%.1fث)" % (ago(m["ts"]), m.get("sec", 0)))
+        if m.get("n_test"):
+            sk = m["skill"]
+            L.append("📐 <b>توقع الحالة بعد 30 دقيقة</b> (n=%d على بيانات ما شافها):" % m["n_test"])
+            L.append("• Brier النموذج %.3f · «تبقى كما هي» %.3f · «التوزيع العام» %.3f" % (m["brier_model"], m["brier_persist"], m["brier_clim"]))
+            L.append("• الدقة: النموذج %.0f%% مقابل «تبقى كما هي» %.0f%%" % (100 * m["acc_model"], 100 * m["acc_persist"]))
+            L.append("• %s مهارة %+.0f%% على أفضل خط أساس" % ("✅" if sk > 0.02 else "⚪", 100 * sk))
+            if m.get("vol_mae_ratio") is not None:
+                L.append("• توقع التقلب: خطأ %.2f× من «نفس الحالي» %s" % (m["vol_mae_ratio"], "✅" if m["vol_mae_ratio"] < 0.97 else "(ما يتفوق)"))
+            L.append("\n📍 <b>الحالة الآن</b>:")
+            for sym, n in list((m.get("now") or {}).items())[:6]:
+                L.append("• %s: %s · يبقى %.0f%% · الأرجح بعدها: %s" % (e(sym), state_ar(n["state"]), 100 * n["stay"],
+                                                                        "، ".join("%s %.0f%%" % (state_ar(a), 100 * p) for a, p in n["next"][:2])))
+        g = m.get("gate") or {}
+        if g:
+            t, k = g.get("take", {}), g.get("skip", {})
+            L.append("\n🔀 <b>محاكاة مضادة: هل نقاش الوكلاء يضيف قيمة؟</b>")
+            L.append("• نفّذ: n=%s · فوز %s%% · EV %s" % (t.get("n"), e(t.get("wr")), e(t.get("ev"))))
+            L.append("• رفض (لو نفّذها): n=%s · فوز %s%% · EV %s" % (k.get("n"), e(k.get("wr")), e(k.get("ev"))))
+            L.append("• الحكم: %s" % {"adds": "✅ النقاش يحسّن النتيجة", "hurts": "⚠️ النقاش يرفض صفقات أفضل من اللي ينفّذها",
+                                     "neutral": "⚪ ما فيه فرق واضح", "insufficient": "⚪ عينة صغيرة (20 لكل جهة على الأقل)"}[g.get("verdict", "insufficient")])
+        rs = [r for r in m.get("restrict") or [] if r.get("best")]
+        if rs:
+            L.append("\n🧭 <b>ماذا لو كل استراتيجية اشتغلت بس بأفضل حالة سوق؟</b>")
+            for r in rs[:5]:
+                b = r["best"]
+                L.append("• #%s: الكل EV %.3f (n=%d) ← %s EV %.3f (n=%d)" % (r["sid"], r["ev_all"], r["n"], e(b[0]), b[1], b[2]))
+        if m.get("stressed"):
+            L.append("\n🧯 <b>سيناريوهات الضغط</b> (تأخير 10ث + عائد أقل 10%%): " + " · ".join(
+                "#%s %s" % (z["sid"], "✅ تصمد" if z["robust"] else "⚠️ تنهار") for z in m["stressed"]))
+    disc = c.st.rows("SELECT ts, msg FROM activity WHERE kind='discovery' ORDER BY id DESC LIMIT 4")
+    if disc:
+        L.append("\n🧭 <b>آخر الاكتشافات المشروطة</b>:")
+        L += ["• %s %s" % (ago(ts), e(msg[:200])) for ts, msg in disc]
+    kb = [[x.B("🔄 تحديث", "ai:wm")] + ([x.B("🌍 شغّله الحين", "ai:wr")] if x.adm else []), back(x.B, "ai:ec")]
+    return "\n".join(L), kb
+
+
+def page_matrix(x, arg):
+    """🧬 مصفوفة التطور + 📈 تقييم التعلّم (5.6): التطوير يحكم عليه المقياس المستقل، مو النظام نفسه."""
+    from .matrix import MARGIN
+    c = x.core
+    H = c.st.kv_get("matrix_history", []) or []
+    L = ["🧬 <b>مصفوفة التطور</b>", "الإعداد الحالي ضد نسخ مرشّحة (كل وحدة تغيّر شي واحد) على نفس عوالم المقياس المستقل ونفس البذرة. "
+         "التبنّي بس لو Z-IQ أعلى بـ %.0f+ وما زاد الكاذب وصفر كاذب بالعالم العشوائي. كل 3 أيام لما الجهاز فاضي." % MARGIN, ""]
+    if not H:
+        L.append("لسا ما اشتغلت (أول مرة بعد يوم ونص تشغيل).")
+    for h in H[-3:][::-1]:
+        L.append("<b>%s</b> (بذرة %s · %.0f دقيقة): الحالية Z-IQ %.1f" % (ago(h["ts"]), h["seed"], h["sec"] / 60.0, h["base"]["score"]["ziq"]))
+        for v in h["variants"]:
+            L.append("  • %s ← %.1f %s" % (e(v["change"]), v["score"]["ziq"], "✅ مؤهلة" if v["eligible"] else ""))
+        a = h.get("adopted")
+        L.append("  ⇐ %s" % (("تبنّت «%s»: %s%s" % (e(a["change"]), e(a["why"]), " · ↩️ رجعنا عنها" if a.get("rolled_back") else ""))
+                              if a else "الحالية بقت الأفضل"))
+    E = c.st.kv_get("learn_eval", []) or []
+    L.append("\n📈 <b>تقييم التعلّم الحقيقي</b> (هل يتعلّم أو بس يخزّن؟)")
+    L.append("يتعلّم بعالم، وبعدين يواجه عالم جديد من نفس النوع مرة بخبرته ومرة من الصفر — بنفس الميزانية. مرة بالأسبوع.")
+    if not E:
+        L.append("لسا ما انقاس.")
+    for o in E[-3:][::-1]:
+        L.append("• %s: الفرق %+.1f%% بمعدل الاكتشاف الحقيقي (%d من %d) ← %s" % (
+            ago(o["ts"]), 100 * o["gain"], o["wins"], o["n"], {"learns": "✅ تعلّم فعلي", "mixed": "⚪ مختلط", "storage": "⚠️ تخزين بدون تعلّم"}[o["verdict"]]))
+        for r in o["rows"][:2]:
+            L.append("   %s: بارد %d · دافئ %d" % (e(r["world"]), r["cold"]["prom_tp"], r["warm"]["prom_tp"]))
+    sm = c.st.rows("SELECT ts, msg FROM activity WHERE kind IN ('skill_merged','skill_retired') ORDER BY id DESC LIMIT 3")
+    if sm:
+        L.append("\n🧩 <b>صيانة المهارات</b>:")
+        L += ["• %s %s" % (ago(ts), e(m[:160])) for ts, m in sm]
+    kb = [[x.B("🔄 تحديث", "ai:mx")]]
+    if x.adm:
+        kb.append([x.B("🧬 شغّل المصفوفة", "ai:mxr"), x.B("📈 قيّم التعلّم", "ai:lre")])
+        if any(h.get("adopted") and not h["adopted"].get("rolled_back") for h in H):
+            kb.append([x.B("↩️ ارجع عن آخر تبنّي", "ai:mxb")])
+    kb.append(back(x.B, "ai:ec"))
+    return "\n".join(L), kb
+
+
+def _mx_run(x, arg):
+    t = x.core.submit("matrix", {}, 6, "admin", key="matrix:admin:%d" % (time.time() // 600), agent="evaluator", heavy=True)
+    return "🧬 المصفوفة بدأت (تاخذ وقت — بعملية منفصلة)" if t else "انطلبت قبل شوي", "mx", ""
+
+
+def _lre_run(x, arg):
+    t = x.core.submit("learn_eval", {}, 6, "admin", key="learn_eval:admin:%d" % (time.time() // 600), agent="evaluator", heavy=True)
+    return "📈 التقييم بدأ (بعملية منفصلة)" if t else "انطلب قبل شوي", "mx", ""
+
+
+def _mx_back(x, arg):
+    from .matrix import Matrix
+    r = Matrix(x.core).rollback(by="admin:" + x.acc["uid"])
+    return ("↩️ رجعنا عن «%s»" % r["change"]) if r["ok"] else r["why"], "mx", ""
+
+
+def _wm_run(x, arg):
+    t = x.core.submit("world_model", {}, 7, "admin", key="world_model:admin:%d" % (time.time() // 120), agent="market", heavy=True)
+    return "🌍 نموذج العالم بدأ" if t else "انطلب قبل شوي", "wm", ""
+
+
 LIMIT_STEP = {"ai_max_trades_hour": 1, "ai_max_open": 1, "ai_daily_loss_frac": 0.1, "ai_max_consec_losses": 1, "min_trades_validation": 20,
               "min_trades_holdout": 20, "min_forward_trades": 10, "alpha": 0.01, "min_folds_positive": 0.05, "max_drawdown_units": 5.0}
 
@@ -1008,6 +1128,6 @@ def _dg(x, arg):
 
 
 PAGES.insert(0, ("ai:ec", "🧬 مركز التطور الذاتي"))
-ADMIN_ACTIONS.update({"lm": _lm, "ra": _ra, "rp": _rp, "dg": _dg})
+ADMIN_ACTIONS.update({"lm": _lm, "ra": _ra, "rp": _rp, "dg": _dg, "wr": _wm_run, "mxr": _mx_run, "lre": _lre_run, "mxb": _mx_back})
 PAGE_FN.update({"ec": page_evo_center, "now": page_now, "ie": page_intel, "cy": page_cycle, "xc": page_xc, "db": page_debates, "dx": page_debate,
-                "sv": page_strat_evo, "ln": page_lineage, "pf": page_agent_perf, "rk": page_risk, "wl": page_web_learning, "iq": page_bench})
+                "sv": page_strat_evo, "ln": page_lineage, "pf": page_agent_perf, "rk": page_risk, "wl": page_web_learning, "iq": page_bench, "wm": page_world, "mx": page_matrix})
