@@ -51,7 +51,7 @@ try:
 except Exception:
     pass
 
-VERSION = "5.6"
+VERSION = "5.6.1"
 
 # ============ الإعدادات (تتغير من الصفحة، وتنحفظ في settings.json) ============
 PORT = 8000
@@ -3197,6 +3197,109 @@ if(!el||el.offsetParent===null)return 'none';if(v===null)return 'has';var d=Obje
 el.dispatchEvent(new Event('input',{bubbles:true}));var b=(el.form&&el.form.querySelector('button[type=submit],input[type=submit]'));if(b)b.click();else if(el.form)el.form.submit();return 'sent';})(%s)"""
 
 
+# ---------- 🔑 دخول الأصدقاء من الجوال (5.6.1): أسباب «كلمة السر غلط» وهي صح ----------
+# 1) كيبورد الجوال العربي يكتب الأرقام هندية (١٢٣) بدل (123) ← الموقع يشوفها كلمة سر ثانية.
+# 2) آيفون يحوّل ' إلى ’ و -- إلى — (Smart Punctuation)، والكيبورد يدخّل حروف مخفية (اتجاه النص/مسافة صفرية).
+# 3) المتصفح «المخفي» (headless) ينكشف لحماية الموقع (reCAPTCHA) فيرفض الدخول وكأن كلمة السر غلط.
+# 4) الكتابة بالجافاسكربت (مو ضغطات حقيقية) ممكن الموقع ما يحسبها.
+INVIS_RE = re.compile("[\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff\u00ad\u061c]")
+AR_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
+SMART = (("\u2018", "'"), ("\u2019", "'"), ("\u201a", "'"), ("\u201b", "'"), ("\u201c", '"'), ("\u201d", '"'), ("\u201e", '"'),
+         ("\u2014", "--"), ("\u2013", "-"), ("\u00a0", " "), ("\u2026", "..."))
+
+
+def clean_creds(email, password):
+    """يرجع (البريد المنظّف، [كلمات السر المرشّحة بالترتيب]، ملاحظات). الأولى = المصححة، والثانية = الأصلية لو تختلف (محاولتين بالأكثر)."""
+    notes = []
+    e = INVIS_RE.sub("", str(email or "")).translate(AR_DIGITS).strip().replace(" ", "")
+    if e != e.lower():
+        notes.append("حوّلت البريد لحروف صغيرة")
+        e = e.lower()
+    raw = str(password or "")
+    p = INVIS_RE.sub("", raw)
+    if p != raw:
+        notes.append("شلت حروف مخفية دخّلها الكيبورد")
+    p = p.strip()
+    q = p.translate(AR_DIGITS)
+    if q != p:
+        notes.append("حوّلت الأرقام العربية (١٢٣) لإنجليزية (123)")
+    for a, b in SMART:
+        if a in q:
+            q = q.replace(a, b)
+            notes.append("صححت علامات حوّلها الجوال (%s ← %s)" % (a, b))
+    cands = [q] + ([p] if p != q else [])
+    return e, cands, notes
+
+
+LOCATE_JS = r"""(function(){function vis(e){if(!e)return false;var r=e.getBoundingClientRect(),s=getComputedStyle(e);
+return r.width>2&&r.height>2&&s.visibility!='hidden'&&s.display!='none'&&!e.disabled}
+var pw=[].slice.call(document.querySelectorAll('input[type=password]')).filter(vis)[0];if(!pw)return null;var f=pw.form||document;
+var em=[].slice.call(f.querySelectorAll('input[name=email],input[type=email],input[name*=login i],input[name*=user i],input[autocomplete=username],input[type=text]')).filter(vis)[0];
+var b=[].slice.call(f.querySelectorAll('button[type=submit],input[type=submit],button:not([type])')).filter(vis)[0];
+pw.scrollIntoView({block:'center'});window.__zp={em:em,pw:pw,b:b};
+function c(e){if(!e)return null;var r=e.getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2]}
+return {em:c(em),pw:c(pw),b:c(b)}})()"""
+VALUE_JS = "(function(){var z=window.__zp||{};return [z.em?z.em.value:null,z.pw?z.pw.value:null]})()"
+SELECT_JS = "(function(k){var e=(window.__zp||{})[k];if(!e)return false;e.focus();e.select();return true})(%s)"
+
+# تشخيص بعد الضغط: وش قال الموقع فعلًا؟ (رسالة خطأ ظاهرة / كابتشا / رمز تحقق)
+DIAG_JS = r"""(function(){function vis(e){var r=e.getBoundingClientRect(),s=getComputedStyle(e);return r.width>2&&r.height>2&&s.visibility!='hidden'&&s.display!='none'&&s.opacity!='0'}
+var t=[],seen={};[].slice.call(document.querySelectorAll('[class*=error i],[class*=alert i],[class*=invalid i],[class*=danger i],[class*=warning i],[role=alert],.help-block,[class*=notif i],[class*=toast i]')).forEach(function(e){
+if(!vis(e))return;var x=(e.innerText||'').trim().replace(/\s+/g,' ');if(x.length>1&&x.length<240&&!seen[x]){seen[x]=1;t.push(x)}});
+var cap=[].slice.call(document.querySelectorAll('iframe')).some(function(f){var s=f.src||'';return /recaptcha\/api2\/bframe|hcaptcha|challenges\.cloudflare/.test(s)&&vis(f)&&f.getBoundingClientRect().height>100});
+return {err:t.slice(0,4),captcha:cap,title:document.title,blocked:/access denied|forbidden|not available in your/i.test(document.body?document.body.innerText.slice(0,3000):'')}})()"""
+BAD_CRED_RE = re.compile(r"(?i)(wrong|incorrect|invalid|not found|does not exist|doesn't exist|неверн|غير صحيح|خاطئ|خطأ)")
+
+
+def _cdp_val(cdp, expr, timeout=5):
+    return ((cdp.call("Runtime.evaluate", {"expression": expr, "returnByValue": True}, timeout) or {}).get("result") or {}).get("value")
+
+
+def _click(cdp, xy):
+    for t in ("mouseMoved", "mousePressed", "mouseReleased"):
+        cdp.call("Input.dispatchMouseEvent", {"type": t, "x": xy[0], "y": xy[1], "button": "left", "clickCount": 1})
+        time.sleep(0.05)
+
+
+def fill_trusted(cdp, email, password):
+    """يعبّي الدخول بضغطات حقيقية (نقرة بالماوس + كتابة + زر) — مثل الإنسان بالضبط. يرجع 'sent' / 'filled' / 'noform'."""
+    loc = _cdp_val(cdp, LOCATE_JS)
+    if not loc or not loc.get("pw"):
+        return "noform"
+    for k, v in (("em", email), ("pw", password)):
+        if not loc.get(k):
+            continue
+        _click(cdp, loc[k])
+        _cdp_val(cdp, SELECT_JS % json.dumps(k))
+        cdp.call("Input.dispatchKeyEvent", {"type": "keyDown", "key": "Backspace", "code": "Backspace", "windowsVirtualKeyCode": 8})
+        cdp.call("Input.dispatchKeyEvent", {"type": "keyUp", "key": "Backspace", "code": "Backspace", "windowsVirtualKeyCode": 8})
+        cdp.call("Input.insertText", {"text": v})
+        time.sleep(0.25)
+    got = _cdp_val(cdp, VALUE_JS) or [None, None]
+    if (loc.get("em") and got[0] != email) or got[1] != password:      # الموقع ما قبل الكتابة الحقيقية ← الطريقة القديمة
+        return _cdp_val(cdp, FILL_JS % (json.dumps(email), json.dumps(password)))
+    time.sleep(0.4)
+    if loc.get("b"):
+        _click(cdp, _cdp_val(cdp, "(function(){var b=(window.__zp||{}).b;if(!b)return null;var r=b.getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2]})()") or loc["b"])
+    else:
+        cdp.call("Input.dispatchKeyEvent", {"type": "keyDown", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13, "text": "\r"})
+        cdp.call("Input.dispatchKeyEvent", {"type": "keyUp", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13})
+    return "sent"
+
+
+def _shot(cdp):
+    try:
+        d = (cdp.call("Page.captureScreenshot", {"format": "jpeg", "quality": 55}, 10) or {}).get("data")
+        return base64.b64decode(d) if d else None
+    except Exception:
+        return None
+
+
+def offscreen_ok():
+    """نافذة حقيقية خارج الشاشة (بدل المتصفح المخفي اللي ينكشف) — بس لما فيه شاشة (ويندوز/ماك)."""
+    return os.name == "nt" or sys.platform == "darwin" or bool(os.environ.get("DISPLAY"))
+
+
 def po_browser_login(mode="demo", email="", password="", headless=False, timeout=600, status=None, start_url=None, site=None, exe=None,
                      hidden=False, profile="", ask_code=None):
     """يفتح المتصفح على موقع المنصة ويلتقط رسالة auth الكاملة لما تسجّل دخول. يرجع {"ok", "ssid", "msg"}.
@@ -3212,7 +3315,11 @@ def po_browser_login(mode="demo", email="", password="", headless=False, timeout
     url0 = start_url or PO_CABINET["real" if want == 0 else "demo"]
     args = [exe, "--remote-debugging-port=%d" % port, "--remote-allow-origins=*", "--user-data-dir=" + prof, "--no-first-run",
             "--no-default-browser-check", "--disable-features=Translate", "--window-size=1150,860", "--new-window"]
-    if headless or hidden:                       # hidden = نافذة عادية بس مخفية (للاختبار)
+    args += ["--disable-blink-features=AutomationControlled"]
+    stealth = hidden and not headless and offscreen_ok() and not os.environ.get("ZP_HEADLESS")
+    if stealth:                                  # دخول صديق: نافذة حقيقية بس خارج الشاشة (الموقع ما يكشفها كمتصفح آلي)
+        args = [a for a in args if not a.startswith("--window-size")] + ["--window-size=1150,860", "--window-position=-32000,-32000"]
+    elif headless or hidden:                     # التجديد بالخلفية / بيئة بدون شاشة
         args += ["--headless=new", "--disable-gpu"]
     if not hasattr(os, "geteuid") or os.geteuid() == 0:
         args += ["--no-sandbox"] if os.name != "nt" else []
@@ -3252,7 +3359,11 @@ def po_browser_login(mode="demo", email="", password="", headless=False, timeout
         cdp = CDP(tgt["webSocketDebuggerUrl"], on_ev)
         cdp.call("Network.enable")
         cdp.call("Page.enable")
-        if not headless:
+        if headless or (hidden and not stealth):  # المتصفح المخفي يعرّف نفسه «HeadlessChrome» ← نشيلها
+            ua = ((cdp.call("Browser.getVersion") or {}).get("userAgent") or "").replace("HeadlessChrome", "Chrome")
+            if ua:
+                cdp.call("Network.setUserAgentOverride", {"userAgent": ua})
+        if not headless and not hidden:
             cdp.call("Page.bringToFront")
             say("🔑 فتحت نافذة Pocket Option — سجّل دخول بحسابك (البريد وكلمة السر)، وأنا ألتقط الدخول بنفسي.")
         else:
@@ -3276,8 +3387,10 @@ def po_browser_login(mode="demo", email="", password="", headless=False, timeout
             href = ((cdp.call("Runtime.evaluate", {"expression": "location.href", "returnByValue": True}, 5) or {}).get("result") or {}).get("value") or ""
             if "/login" in href and email and password and not filled:
                 time.sleep(1.5)
-                r = ((cdp.call("Runtime.evaluate", {"expression": FILL_JS % (json.dumps(email), json.dumps(password)), "returnByValue": True}) or {})
-                     .get("result") or {}).get("value")
+                try:
+                    r = fill_trusted(cdp, email, password)
+                except Exception:
+                    r = _cdp_val(cdp, FILL_JS % (json.dumps(email), json.dumps(password)))
                 filled = r in ("sent", "filled")
                 got["tf"] = time.time()
                 say("✍️ عبّيت البريد وكلمة السر — لو طلع لك تحقق (كابتشا) كمّله بالنافذة." if filled and not hidden else
@@ -3291,9 +3404,21 @@ def po_browser_login(mode="demo", email="", password="", headless=False, timeout
                         cdp.call("Runtime.evaluate", {"expression": CODE_JS % json.dumps(str(code).strip()[:12]), "returnByValue": True})
                         got["tf"] = time.time()
                         say("🔢 كتبت الرمز — أنتظر الموقع…")
-            if hidden and filled and "/login" in href and time.time() - got.get("tf", time.time()) > 30:
-                return {"ok": False, "msg": "الموقع ما قبل الدخول: البريد/كلمة السر غلط، أو طلب تحقق (كابتشا/رمز) — "
-                                            "سجّل دخول مرة من متصفح الكمبيوتر اللي عليه البوت، أو الصق رسالة auth يدوي"}
+            if filled and "/login" in href and time.time() - got.get("tf", time.time()) > 6:
+                dg = _cdp_val(cdp, DIAG_JS) or {}
+                if dg.get("err") or dg.get("captcha") or dg.get("blocked"):
+                    got["diag"] = dg
+                if hidden and (time.time() - got.get("tf", time.time()) > 40 or (dg.get("err") and BAD_CRED_RE.search(" ".join(dg["err"])))):
+                    dg = got.get("diag") or dg
+                    kind = ("bad_creds" if dg.get("err") and BAD_CRED_RE.search(" ".join(dg["err"])) else "captcha" if dg.get("captcha")
+                            else "blocked" if dg.get("blocked") else "unknown")
+                    said = " · ".join(dg.get("err") or [])
+                    msg = {"bad_creds": "الموقع نفسه قال إن البريد أو كلمة السر غلط",
+                           "captcha": "الموقع طلب تحقق «أنا لست روبوت» (كابتشا) — ما أقدر أحله عنك",
+                           "blocked": "الموقع رفض الدخول من هالجهاز/الدولة",
+                           "unknown": "الموقع ما قبل الدخول وما عطى سبب واضح"}[kind]
+                    return {"ok": False, "kind": kind, "site_said": said[:300], "shot": _shot(cdp),
+                            "msg": msg + ((" — رسالة الموقع: «%s»" % said[:200]) if said else "")}
             if headless and "/login" in href:
                 return {"ok": False, "msg": "انتهى تسجيل الدخول بالمتصفح — لازم تدخل مرة ثانية", "need_login": True}
             if "/cabinet" in href and not got["auth"] and moved == 0 and time.time() - got.get("tc", time.time()) > 12:
@@ -3331,8 +3456,17 @@ def acc_auto_login(acc, mode=None, email="", password="", headless=False, notify
         if notify:
             notify(m)
     try:
-        r = po_browser_login(mode, email, password, headless=headless, timeout=120 if headless or hidden else 600, status=say,
-                             hidden=hidden, profile=acc_profile_key(acc), ask_code=ask_code)
+        cands = [password]
+        if email or password:
+            email, cands, notes = clean_creds(email, password)
+            if notes:
+                say("🧹 " + "، ".join(notes))
+        for i, pw in enumerate(cands):
+            r = po_browser_login(mode, email, pw, headless=headless, timeout=120 if headless or hidden else 600, status=say,
+                                 hidden=hidden, profile=acc_profile_key(acc), ask_code=ask_code)
+            if r["ok"] or r.get("kind") != "bad_creds" or i == len(cands) - 1:
+                break
+            say("🔁 أجرب كلمة السر زي ما كتبتها بالضبط (بدون تصحيح)…")
         if r["ok"]:
             kv_set("po_auto:" + acc.uid, mode)
             say("🔗 يربط الحساب…")
@@ -3340,6 +3474,8 @@ def acc_auto_login(acc, mode=None, email="", password="", headless=False, notify
             r = {"ok": lr["ok"], "msg": ("✅ " if lr["ok"] else "❌ ") + lr["msg"]}
         else:
             r["msg"] = "❌ " + r["msg"]
+            if r.get("kind") in ("captcha", "unknown") and hidden and email:
+                st["pend"] = {"email": email, "pw": cands[0], "mode": mode, "until": time.time() + 600}   # بالذاكرة بس 10 دقايق — ما ينكتب بأي ملف
         say(r["msg"])
         st["ok"] = r["ok"]
         return r
@@ -3526,9 +3662,22 @@ class TGBot:
     def api(s, method, params=None, timeout=35):
         url = "https://api.telegram.org/bot%s/%s" % (s.token, method)
         p = {k: (json.dumps(v, ensure_ascii=False) if isinstance(v, (dict, list)) else v) for k, v in (params or {}).items() if v is not None}
-        data = urllib.parse.urlencode(p).encode()
+        hdr = {}
+        if any(isinstance(v, bytes) for v in p.values()):         # صورة (لقطة صفحة الدخول) ← multipart
+            bd = "zp%d" % random.randrange(10 ** 12)
+            parts = []
+            for k, v in p.items():
+                if isinstance(v, bytes):
+                    parts.append(("--%s\r\nContent-Disposition: form-data; name=\"%s\"; filename=\"%s.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n"
+                                  % (bd, k, k)).encode() + v + b"\r\n")
+                else:
+                    parts.append(("--%s\r\nContent-Disposition: form-data; name=\"%s\"\r\n\r\n%s\r\n" % (bd, k, v)).encode("utf-8"))
+            data = b"".join(parts) + ("--%s--\r\n" % bd).encode()
+            hdr["Content-Type"] = "multipart/form-data; boundary=" + bd
+        else:
+            data = urllib.parse.urlencode(p).encode()
         try:
-            with urllib.request.urlopen(urllib.request.Request(url, data=data), timeout=timeout) as r:
+            with urllib.request.urlopen(urllib.request.Request(url, data=data, headers=hdr), timeout=timeout) as r:
                 return json.loads(r.read().decode())
         except urllib.error.HTTPError as e:
             try:
@@ -3545,6 +3694,9 @@ class TGBot:
     def send(s, chat, html, kb=None):
         s.call("sendMessage", {"chat_id": chat, "text": html[:4000], "parse_mode": "HTML", "disable_web_page_preview": True,
                                "reply_markup": {"inline_keyboard": kb} if kb else None})
+
+    def send_photo(s, chat, jpeg, caption=""):
+        s.call("sendPhoto", {"chat_id": chat, "photo": jpeg, "caption": caption[:1000], "parse_mode": "HTML"})
 
     def show(s, acc, html, kb, mid=None):
         """يعرض شاشة: يعدّل نفس الرسالة (تنقّل سلس بين الشاشات) أو يرسل جديدة."""
@@ -3656,22 +3808,25 @@ class TGBot:
             return
         if acc.role == "pending":
             return s.send(uid, "⏳ <b>طلبك وصل للمسؤول</b>\nأول ما يوافق يوصلك إشعار، وتقدر تستخدم البوت بحساب خاص فيك.")
-        if txt and not txt.startswith("/") and acc.ui.get("await") in ("po_email", "po_pass"):
+        aw = acc.ui.get("await")
+        if txt and aw in ("po_email", "po_pass") and (not txt.startswith("/") or (aw == "po_pass" and txt.split()[0].lower() not in
+                                                                                   ("/start", "/link", "/cancel", "/help", "/menu"))):
             s.call("deleteMessage", {"chat_id": uid, "message_id": m.get("message_id")})     # خصوصية: نحذف البريد/كلمة السر من المحادثة
             if acc.ui["await"] == "po_email":
                 if "@" not in txt or len(txt) > 200:
                     return s.send(uid, "❌ هذا مو بريد. اكتب بريدك مرة ثانية:", [[B("❌ إلغاء", "link")]])
                 acc.ui["pe_email"], acc.ui["await"] = txt.strip(), "po_pass"
-                return s.send(uid, "🔑 الحين اكتب <b>كلمة السر</b> (أحذفها فورًا وما أحفظها):", [[B("❌ إلغاء", "link")]])
+                return s.send(uid, "🔑 الحين اكتب <b>كلمة السر</b> (أحذفها فورًا وما أحفظها).\n"
+                                   "💡 انتبه: الأرقام العربية (١٢٣) أحولها لـ 123 بنفسي. ولو حسابك بوكت مسجّل بـ Google أو Apple "
+                                   "فما له كلمة سر — سوّ «Forgot password» بموقع بوكت وخلّ لك كلمة سر أول.", [[B("❌ إلغاء", "link")]])
             em, mode = acc.ui.pop("pe_email", ""), acc.ui.pop("pe_mode", "demo")
             acc.ui.pop("await", None)
             s.send(uid, "🔐 حذفت رسائلك.\n⏳ أدخل حسابك %s… (لين دقيقة)" % ("💵 الحقيقي" if mode == "real" else "🧪 التجريبي"))
             job = (acc, mode, em, txt[:200])
-            kw = {"hidden": True, "notify": lambda x, a=acc: s.send(a.uid, x), "ask_code": lambda a=acc: s._ask_code(a)}
             if s.sync:
-                acc_auto_login(*job, **kw)
+                s._friend_login(*job)
             else:
-                threading.Thread(target=acc_auto_login, args=job, kwargs=kw, daemon=True).start()
+                threading.Thread(target=s._friend_login, args=job, daemon=True).start()
             return
         if txt and not txt.startswith("/") and acc.ui.get("await") == "po_code":
             s.call("deleteMessage", {"chat_id": uid, "message_id": m.get("message_id")})
@@ -3774,6 +3929,18 @@ class TGBot:
                 toast = "🔑 يفتح نافذة الدخول على جهاز البوت…"
                 threading.Thread(target=acc_auto_login, args=(acc, "real" if p[1] == "real" else "demo"),
                                  kwargs={"notify": lambda m, a=acc: s.send(a.uid, m)}, daemon=True).start()
+        elif k == "flw" and len(p) > 1 and acc.role == "admin":        # المسؤول يكمّل دخول صديق (كابتشا) بنافذة ظاهرة على جهاز البوت
+            fa = get_acc(p[1])
+            pend = (BLOGIN.get(p[1]) or {}).get("pend") or {}
+            if fa is None or pend.get("until", 0) < time.time():
+                toast = "انتهت المهلة — خلّه يحاول مرة ثانية من جواله"
+            elif not find_browser():
+                toast = "ما لقيت Edge أو Chrome بجهاز البوت"
+            else:
+                BLOGIN[p[1]].pop("pend", None)
+                toast = "🖥 تنفتح النافذة على جهاز البوت — كمّل التحقق"
+                threading.Thread(target=acc_auto_login, args=(fa, pend["mode"], pend["email"], pend["pw"]),
+                                 kwargs={"notify": lambda m, a=fa: s.send(a.uid, m)}, daemon=True).start()
         elif k == "pochk":
             toast = "🔎 أفحص… (لين دقيقة)"
             threading.Thread(target=s._pocheck, args=(acc,), daemon=True).start()
@@ -4084,6 +4251,28 @@ class TGBot:
                  "البوت يجيب التوكن ورقم الحساب بنفسه ويتصل، ويجدّده لحاله بعدين.\n\n<b>أو يدوي:</b>\n") + t
             kb.insert(0, [B("🔑 دخول تلقائي 🧪 تجريبي", "pl:demo"), B("🔑 💵 حقيقي", "pl:real")])
         return t, kb
+
+    def _friend_login(s, acc, mode, email, pw):
+        """دخول صديق من الجوال: لو فشل يوريه لقطة صفحة الموقع (وش قال بالضبط)، ولو كابتشا يطلب من المسؤول يكمّلها من الكمبيوتر."""
+        r = acc_auto_login(acc, mode, email, pw, hidden=True, notify=lambda x, a=acc: s.send(a.uid, x), ask_code=lambda a=acc: s._ask_code(a)) or {}
+        if r.get("ok"):
+            return r
+        if r.get("shot"):
+            s.send_photo(acc.uid, r["shot"], "📸 هذي صفحة Pocket Option وقت المحاولة (عشان تشوف وش قال الموقع بالضبط)")
+        kind = r.get("kind")
+        tips = {"bad_creds": "• تأكد من البريد (نفس اللي بموقع بوكت)\n• لو سجلت ببوكت عن طريق Google/Apple: ما عندك كلمة سر — «Forgot password» بالموقع\n"
+                             "• جرّب تدخل بنفس البيانات من متصفح جوالك على pocketoption.com — لو ما دخل هناك فالمشكلة بالبيانات",
+                "captcha": "• طلبت من صاحب البوت يكمّل التحقق من الكمبيوتر (زر وصله)\n• أو الصق رسالة الدخول يدوي من «🔗 الربط»",
+                "blocked": "• الموقع ما يسمح بالدخول من دولة/شبكة الجهاز اللي عليه البوت",
+                "unknown": "• طلبت من صاحب البوت يكمّل الدخول من الكمبيوتر (زر وصله)"}.get(kind, "")
+        if tips:
+            s.send(acc.uid, "💡 <b>وش أسوي؟</b>\n" + tips, [[B("🔁 جرّب مرة ثانية", "pe:" + mode), B("🔗 الربط", "link")]])
+        if kind in ("captcha", "unknown") and acc.role != "admin":
+            nm = html_esc(acc.name or acc.uid)
+            for a in [x.uid for x in accounts() if x.role == "admin"]:
+                s.send(a, "🧩 <b>%s</b> يحاول يدخل حسابه ببوكت والموقع طلب تحقق (كابتشا).\nاضغط تحت ← تنفتح نافذة على جهاز البوت فيها بياناته معبّاة — "
+                          "كمّل التحقق بس (عندك 10 دقايق، وكلمة السر بالذاكرة بس ما تنحفظ)." % nm, [[B("🖥 كمّل دخوله الحين", "flw:" + acc.uid)]])
+        return r
 
     def _ask_code(s, acc, wait=180):
         """الموقع طلب رمز تحقق (يوصلك على الإيميل) ← أسأل صاحب الحساب بتيليجرام وأنتظر رده."""
@@ -6198,6 +6387,37 @@ def _test_multi(check, an12, br):
         check(_seen2 and _seen2[0][0][1:] == ("demo", "f@x.com", "secret#pw") and _seen2[0][1].get("hidden") and 41 in _dels and 42 in _dels
               and "pe_email" not in get_acc("222").ui and not any("secret#pw" in json.dumps(p_, ensure_ascii=False) for m, p_ in calls if m != "deleteMessage"),
               "📱 صديق بتيليجرام: بريد ← كلمة سر ← دخول بالخلفية، ورسائله تنحذف وكلمة السر ما تنعاد بأي رسالة")
+        # 🔑 5.6.1: كلمة سر تبدأ بـ «/» + لقطة الموقع + المسؤول يكمّل الكابتشا
+        calls.clear()
+        bot.sync, _sync1 = True, bot.sync
+        bot.handle(cbq("222", "pe:demo"))
+        _fe, _seen3 = globals()["acc_auto_login"], []
+        globals()["acc_auto_login"] = lambda *a, **k: (_seen3.append((a, k)), {"ok": False, "kind": "captcha", "shot": b"\xff\xd8jpeg", "msg": "❌ كابتشا"})[1]
+        try:
+            bot.handle({"update_id": 33, "message": {"message_id": 43, "chat": {"id": 222, "type": "private"}, "from": {"id": 222}, "text": "f@x.com"}})
+            bot.handle({"update_id": 34, "message": {"message_id": 44, "chat": {"id": 222, "type": "private"}, "from": {"id": 222}, "text": "/Ab12"}})
+            check(_seen3 and _seen3[0][0][3] == "/Ab12", "🔑 كلمة سر تبدأ بـ «/» تنقبل (ما تنفهم كأمر)")
+            check(any(m == "sendPhoto" and p_["chat_id"] == "222" and p_["photo"].startswith(b"\xff\xd8") for m, p_ in calls)
+                  and any(p_["chat_id"] == "111" and "flw:222" in json.dumps(p_.get("reply_markup")) for m, p_ in calls if m == "sendMessage"),
+                  "🔑 الدخول فشل: الصديق يوصله لقطة صفحة الموقع، والمسؤول يوصله زر «كمّل دخوله» للكابتشا")
+            BLOGIN.setdefault("222", {})["pend"] = {"email": "f@x.com", "pw": "/Ab12", "mode": "demo", "until": time.time() + 600}
+            _seen3.clear()
+            bot.handle(cbq("111", "flw:222"))
+            time.sleep(0.3)
+            check(_seen3 and _seen3[0][0][1:4] == ("demo", "f@x.com", "/Ab12") and not _seen3[0][1].get("hidden") and "pend" not in BLOGIN["222"],
+                  "🔑 المسؤول يكمّل دخول صديقه بنافذة ظاهرة (البيانات بالذاكرة بس، وتنمسح بعد الاستخدام)")
+            _seen3.clear()
+            bot.handle(cbq("222", "flw:222"))
+            time.sleep(0.2)
+            check(not _seen3, "🔒 زر إكمال دخول الصديق للمسؤول بس")
+        finally:
+            globals()["acc_auto_login"] = _fe
+            bot.sync = _sync1
+            BLOGIN.pop("222", None)
+        e_, c_, n_ = clean_creds(" Ahmed@Gmail.com\u200f", "\u200fpw١٢’3")
+        check(e_ == "ahmed@gmail.com" and c_ == ["pw12'3", "pw١٢’3"] and len(n_) >= 3,
+              "🔑 تنظيف بيانات الدخول: أرقام عربية ← إنجليزية، ’ ← '، حروف مخفية، والمحاولة الثانية بالأصلية")
+        check(clean_creds("a@b.c", "Pass#123")[1] == ["Pass#123"], "🔑 كلمة السر العادية ما تتغير (محاولة وحدة بس)")
         _pc = globals()["po_check"]
         globals()["po_check"] = lambda ssid=None, wait=12: "✅ فحص وهمي للاختبار"
         try:
@@ -6583,13 +6803,24 @@ def run_tests():
                    "<script>document.getElementById('f').onsubmit=function(ev){ev.preventDefault();this.style.display='none';"
                    "document.getElementById('g').style.display='block';};document.getElementById('g').onsubmit=function(ev){ev.preventDefault();"
                    "location.href=this.code.value=='4321'?'/cabinet/':'/login2/?bad=1';};</script></body></html>")
+        _login3 = ("<html><body><div class=hdr><form id=r style='display:none'><input name=email><input name=password type=password></form></div>"
+                   "<form id=f><input name=email type=email><input name=password type=password><div id=er class='form-error' style='display:none'>"
+                   "Wrong email or password</div><button type=submit>Sign in</button></form><script>var tr=0;"
+                   "document.addEventListener('input',function(ev){if(ev.isTrusted)tr++;},true);"
+                   "document.getElementById('f').onsubmit=function(ev){ev.preventDefault();var e=this.email.value,p=this.password.value;"
+                   "if(tr>0&&ev.isTrusted!==false&&e=='me@x.com'&&p==\"pw1'2\")location.href='/cabinet/';else document.getElementById('er').style.display='block';};"
+                   "</script></body></html>")
+        _login4 = ("<html><body><form id=f><input name=email type=email><input name=password type=password><button type=submit>go</button></form>"
+                   "<script>document.getElementById('f').onsubmit=function(ev){ev.preventDefault();var i=document.createElement('iframe');"
+                   "i.src='about:blank#recaptcha/api2/bframe';i.style.width='400px';i.style.height='500px';document.body.appendChild(i);};</script></body></html>")
         _login = ("<html><body><form id=f><input name=email type=email><input name=password type=password><button type=submit>go</button></form>"
                   "<script>document.getElementById('f').onsubmit=function(ev){ev.preventDefault();var e=this.email.value,p=this.password.value;"
                   "location.href=(e=='me@x.com'&&p=='pw#1')?'/cabinet/':'/login/?bad=1';};</script></body></html>")
 
         class _HH(_hs.BaseHTTPRequestHandler):
             def do_GET(self):
-                b = (_cab if self.path.startswith("/cabinet") else _login2 if self.path.startswith("/login2") else _login).encode()
+                b = (_cab if self.path.startswith("/cabinet") else _login2 if self.path.startswith("/login2") else _login3 if self.path.startswith("/login3")
+                     else _login4 if self.path.startswith("/login4") else _login).encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html")
                 self.end_headers()
@@ -6613,6 +6844,14 @@ def run_tests():
                                    profile="999", ask_code=lambda: _asked.append(1) or "4321")
             check(_rc["ok"] and _asked == [1] and os.path.isdir(os.path.join(_tmpd, "u_999")),
                   "📱 دخول صديق بالخلفية: الموقع طلب رمز تحقق ← انسأل عنه ← انكتب ← دخل (بملف متصفح منفصل له)")
+            _e, _cs, _ = clean_creds("Me@X.com", "pw١’٢")
+            _r5 = po_browser_login("demo", _e, _cs[0], timeout=40, start_url=_base + "/login3/", site="127.0.0.1", hidden=True)
+            check(_r5["ok"], "🔑 صديق كتب كلمة السر بأرقام عربية و’ من الآيفون ← البوت صححها ودخل (بكتابة وضغطات حقيقية، والنموذج المخفي ما خرّبه)")
+            _r6 = po_browser_login("demo", "me@x.com", "WRONG", timeout=60, start_url=_base + "/login3/", site="127.0.0.1", hidden=True)
+            check(not _r6["ok"] and _r6.get("kind") == "bad_creds" and "Wrong email or password" in _r6.get("site_said", "")
+                  and (_r6.get("shot") or b"")[:2] == b"\xff\xd8", "🔑 كلمة سر غلط فعلًا ← رسالة الموقع نفسها + لقطة الصفحة (بدل «غلط أو كابتشا»)")
+            _r7 = po_browser_login("demo", "me@x.com", "x", timeout=70, start_url=_base + "/login4/", site="127.0.0.1", hidden=True)
+            check(not _r7["ok"] and _r7.get("kind") == "captcha", "🔑 الموقع طلب كابتشا ← ينعرف إنها كابتشا (مو كلمة سر غلط)")
             _r2 = po_browser_login("demo", timeout=8, start_url=_base + "/login/", site="127.0.0.1", headless=True)
             check(not _r2["ok"] and _r2.get("need_login"), "التجديد بالخلفية: لو الجلسة انتهت يقول لازم تدخل مرة (ما يعلق)")
             _r3 = po_browser_login("real", timeout=12, start_url=_base + "/cabinet/", site="127.0.0.1", hidden=True)
