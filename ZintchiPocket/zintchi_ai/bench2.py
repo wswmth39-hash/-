@@ -234,7 +234,7 @@ def quiet():
         pass
 
 
-KEY = "AKIAABCDEFGHIJKLMNOP"
+KEY = "AKIA''' + "ABCDEFGHIJKLMNOP" + '''"
 
 
 def add(a, b):

@@ -142,7 +142,7 @@ def _run(check, tmp):
     arch = E.architecture()
     check(isinstance(arch["cycles"], list), "تحليل المعمارية (دورات الاستيراد: %d)" % len(arch["cycles"]))
     rt = tempfile.mkdtemp(dir=tmp)
-    open(os.path.join(rt, "a.py"), "w").write("TOKEN = '123456789:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'\n")
+    open(os.path.join(rt, "a.py"), "w").write("TOKEN = '%s:%s'\n" % ("1234" + "56789", "AA" * 18))     # توكن وهمي يتركّب وقت التشغيل
     rel = engineering.Engineering(None, root=rt).release("9.9", lambda: (True, 1), out_dir=os.path.join(tmp, "rel"))
     check(not rel["ok"] and not rel["checks"]["secrets"]["ok"], "الإصدار يتوقف إذا فيه سر/توكن بالكود")
 

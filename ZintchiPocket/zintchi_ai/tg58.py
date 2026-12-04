@@ -338,4 +338,4 @@ PAGE_FN.update({"uc": page_hub, "ach": page_ach, "dy": page_daily, "br": page_br
                 "sci": page_science, "m2": page_mem2, "tl": page_tools, "en": page_eng, "tw": page_twin, "gn": page_genome, "zc": page_zcap,
                 "r2": page_res2, "dl": page_decisions})
 if ("ai:uc", "🌌 مركز قيادة 5.8") not in EVO_PAGES:
-    EVO_PAGES.insert(0, ("ai:uc", "🌌 مركز قيادة 5.8"))
+    EVO_PAGES.append(("ai:uc", "🌌 مركز قيادة 5.8"))
