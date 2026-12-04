@@ -132,6 +132,24 @@ def f_hour(t, o, h, l, c):
     return [float(int(x) // 3600 % 24) for x in t]
 
 
+def f_eff_ratio(t, o, h, l, c, n=20):
+    """نظام السوق: نسبة الكفاءة (Kaufman) — قريب من 1 = ترند نظيف، قريب من 0 = تذبذب."""
+    out = []
+    for i in range(len(c)):
+        if i < n:
+            out.append(None)
+            continue
+        noise = sum(abs(c[j] - c[j - 1]) for j in range(i - n + 1, i + 1))
+        out.append(abs(c[i] - c[i - n]) / noise if noise > 0 else 0.0)
+    return out
+
+
+def f_regime(t, o, h, l, c, n=20):
+    """نظام السوق باتجاه: نسبة الكفاءة × اتجاه الحركة (موجب = ترند صاعد، سالب = هابط، قرب الصفر = تذبذب)."""
+    er = f_eff_ratio(t, o, h, l, c, n)
+    return [None if v is None else (v if c[i] >= c[i - n] else -v) for i, v in enumerate(er)]
+
+
 BUILTIN_FEATURES = {
     # id: (fn, params الافتراضية, مجال كل باراميتر, مجال العتبة، الاسم، الوصف، العائلة)
     "rsi": (f_rsi, {"n": 14}, {"n": [7, 14, 21]}, (10, 90), "RSI", "مؤشر القوة النسبية (تشبع شراء/بيع)", "oscillator"),
@@ -149,6 +167,8 @@ BUILTIN_FEATURES = {
     "stoch": (f_stoch, {"n": 14}, {"n": [9, 14]}, (5, 95), "ستوكاستك", "%K", "oscillator"),
     "engulf": (f_engulf, {}, {}, (-1, 1), "الابتلاع", "1 ابتلاع شرائي، -1 بيعي", "candles"),
     "hour": (f_hour, {}, {}, (0, 23), "الساعة", "ساعة اليوم (UTC) — لاختبار أثر التوقيت", "time"),
+    "eff_ratio": (f_eff_ratio, {"n": 20}, {"n": [10, 20, 40]}, (0, 1), "نظام السوق (ترند/تذبذب)", "نسبة الكفاءة: 1 ترند نظيف، 0 تذبذب", "regime"),
+    "regime": (f_regime, {"n": 20}, {"n": [10, 20, 40]}, (-1, 1), "نظام السوق باتجاه", "ترند صاعد (+) / هابط (-) / تذبذب (≈0)", "regime"),
 }
 
 TOOLS = [  # المهارات التحليلية (أدوات النظام) — id، الاسم، الهدف

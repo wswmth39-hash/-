@@ -18,6 +18,7 @@ import traceback
 from . import lab, security
 from .agents import AGENT_CLASSES, CORE_TASKS, DEFS
 from .codevo import CodeEvolution
+from .learning import LearningEngine
 from .evolution import DEFAULT_CFG, Evolution
 from .factory import Factory
 from .memory import Memory
@@ -51,6 +52,7 @@ class Core:
         s.cfg = s.st.kv_get("cfg") or json.loads(json.dumps(DEFAULT_CFG))
         security.load_limits(s.cfg.get("limits"))
         s.code_evo = code_evo
+        s.learn = LearningEngine(s)
         s.codevo = CodeEvolution(s, root=code_root, backup_dir=os.path.join(backup_dir, "code") if code_root is None else None)
         s.lk = threading.RLock()
         s.locks = set()
@@ -279,6 +281,8 @@ class Core:
         L = s.st.kv_get("learn", {}) or {}
         ex = float(cfg.get("explore", 0.3))
         pool = [f for f in s.feats() if family is None or f["meta"].get("family") == family] or s.feats()
+        if s.learn.arms():                   # محرك التعلّم v2: سحب Thompson من توزيعات الأدلة (مع النسيان)
+            return s.learn.feat_weights(rng, pool, ex)
         out = []
         for f in pool:
             d = L.get("f:" + f["id"])

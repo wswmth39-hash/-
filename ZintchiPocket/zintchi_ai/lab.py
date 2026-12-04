@@ -283,7 +283,7 @@ def random_spec(rng, feats, cfg, focus=None):
     tfw = cfg.get("tf_weights") or {str(t): 1 for t in TFS}
     tf = focus.get("tf") or int(rng.choices(list(tfw), weights=list(tfw.values()))[0])
     h = focus.get("h") or rng.choice([x for x in HS if x >= tf // 2] or HS)
-    return {"tf": tf, "h": h, "dir": rng.choice(("BUY", "SELL")), "conds": [random_cond(rng, feats, focus.get("family")) for _ in range(k)]}
+    return {"tf": tf, "h": h, "dir": focus.get("dir") or rng.choice(("BUY", "SELL")), "conds": [random_cond(rng, feats, focus.get("family")) for _ in range(k)]}
 
 
 def mutate(spec, rng, feats):

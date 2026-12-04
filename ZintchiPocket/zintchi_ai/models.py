@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 """MODEL ROUTER — يختار النموذج المناسب لكل مهمة.
-• نماذج محلية مجانية عبر Ollama (لو مثبّت) — مناسبة لـ RTX 5060 (8GB): نماذج 1.5B–8B بضغط q4.
+• نماذج محلية مجانية عبر Ollama (لو مثبّت). النموذج الأساسي: Qwen 3.5 (qwen3.5:9b ~6.6GB يناسب RTX 5060 8GB، و qwen3.5:4b للمهام السريعة).
+• لو Ollama شغّال وما فيه Qwen 3.5: ينزّله بنفسه بالخلفية مرة وحدة (auto_pull) — البوت ما ينتظره.
+• Qwen 3.5 «يفكّر» قبل ما يرد افتراضيًا — نطفي التفكير (think=false) عشان الرد يكون سريع و JSON نظيف.
 • لو ما فيه نموذج (أو بدون إنترنت/Ollama): بديل محلي بدون نموذج لغوي (قواعد + إحصاء) — النظام يشتغل كامل بدونه.
 • ما يفترض إن الأكبر أفضل: يقيس نجاح وسرعة كل نموذج لكل نوع مهمة ويفضّل الأنجح."""
 import json
@@ -11,8 +13,19 @@ import urllib.request
 
 # نوع المهمة ← (الحد الأقصى لحجم النموذج بالمليار، يحتاج JSON؟)
 TASKS = {"classify": (4, True), "extract": (8, True), "summarize": (4, False), "plan": (9, True), "code": (9, False), "critique": (9, True)}
-RECOMMENDED = [("qwen2.5:7b-instruct", "تحليل وتخطيط وكتابة كود — ~4.7GB VRAM"), ("llama3.2:3b", "مهام سريعة وتصنيف — ~2GB"),
-               ("qwen2.5:1.5b-instruct", "تصنيف خفيف — ~1GB"), ("nomic-embed-text", "Embedding للبحث الدلالي — ~0.3GB")]
+RECOMMENDED = [("qwen3.5:9b", "Qwen 3.5 — التحليل والتخطيط وكتابة الكود (الأساسي) — ~6.6GB"),
+               ("qwen3.5:4b", "Qwen 3.5 — المهام السريعة والتصنيف — ~3.4GB"),
+               ("nomic-embed-text", "Embedding للبحث الدلالي — ~0.3GB")]
+PREFERRED_FAMILY = "qwen3.5"
+
+
+def default_model(vram_gb):
+    """النموذج اللي ينزّله تلقائيًا: 9B لو كرت الشاشة 7GB+ وإلا 4B."""
+    return "qwen3.5:9b" if (vram_gb or 0) >= 7 else "qwen3.5:4b"
+
+
+def strip_think(t):
+    return re.sub(r"<think>.*?</think>", "", t or "", flags=re.S).strip()
 
 
 def _size_b(name, size_bytes):
@@ -28,6 +41,7 @@ class ModelRouter:
         s.models, s.embed_model, s.t_probe, s.err = [], None, 0.0, ""
         s.stats = store.kv_get("model_stats", {}) or {}
         s.lk = threading.Lock()
+        s.pull = {"state": "", "model": "", "err": "", "t": 0.0}
         s.sem = threading.Semaphore(1)       # نموذج ثقيل واحد بنفس الوقت (16GB RAM)
 
     def _http(s, path, body=None, timeout=60):
@@ -69,7 +83,8 @@ class ModelRouter:
 
         def score(m):
             st = s.stats.get("%s|%s" % (m["name"], task), {"ok": 1, "n": 2, "ms": 3000})
-            return (st["ok"] + 1) / (st["n"] + 2) - 0.00002 * st["ms"] - (0.02 * m["b"] if task in ("classify", "summarize") else 0)
+            fam = 0.15 if m["name"].startswith(PREFERRED_FAMILY) else 0.0     # Qwen 3.5 مفضّل (لين تثبت القياسات غير كذا)
+            return (st["ok"] + 1) / (st["n"] + 2) + fam - 0.00002 * st["ms"] - (0.02 * m["b"] if task in ("classify", "summarize") else 0)
         return max(cands, key=score)["name"]
 
     def _record(s, model, task, ok, ms):
@@ -91,10 +106,11 @@ class ModelRouter:
             return None
         t0 = time.time()
         try:
-            body = {"model": model, "prompt": prompt, "system": system, "stream": False, "options": {"temperature": 0.2, "num_ctx": 4096}}
+            body = {"model": model, "prompt": prompt, "system": system, "stream": False, "think": False,
+                    "options": {"temperature": 0.2, "num_ctx": 8192 if task in ("code", "plan") else 4096}}
             if want_json:
                 body["format"] = "json"
-            out = s._http("/api/generate", body, timeout).get("response", "")
+            out = strip_think(s._http("/api/generate", body, timeout).get("response", ""))
             res = json.loads(out) if want_json else out
             s._record(model, task, True, int(1000 * (time.time() - t0)))
             return res
@@ -115,7 +131,44 @@ class ModelRouter:
         except Exception:
             return None
 
+    def has_preferred(s):
+        return any(m["name"].startswith(PREFERRED_FAMILY) for m in s.models)
+
+    def auto_pull(s, model=None, block=False):
+        """لو Ollama شغّال وما فيه Qwen 3.5 ← ينزّله بالخلفية (مرة وحدة لكل تشغيل). يرجع حالة التنزيل."""
+        if not s.enabled or s.pull["state"] in ("pulling", "done"):
+            return s.pull
+        s.probe(force=True)
+        if s.err and not s.models and "غير متاح" in s.err:
+            s.pull.update(state="no_ollama", err=s.err)
+            return s.pull
+        if s.has_preferred():
+            s.pull.update(state="done", model=next(m["name"] for m in s.models if m["name"].startswith(PREFERRED_FAMILY)))
+            return s.pull
+        model = model or default_model(s.vram_gb)
+        s.pull.update(state="pulling", model=model, err="", t=time.time())
+
+        def run():
+            try:
+                r = s._http("/api/pull", {"model": model, "stream": False}, timeout=6 * 3600)
+                ok = (r or {}).get("status") == "success"
+                s.pull.update(state="done" if ok else "failed", err="" if ok else str(r)[:200])
+                if ok and s.embed_model is None:
+                    try:
+                        s._http("/api/pull", {"model": "nomic-embed-text", "stream": False}, timeout=3600)
+                    except Exception:
+                        pass
+            except Exception as e:
+                s.pull.update(state="failed", err="%s: %s" % (type(e).__name__, e))
+            s.t_probe = 0
+            s.store.log("system", "🤖 تنزيل %s: %s" % (model, "تم ✅" if s.pull["state"] == "done" else "فشل — " + s.pull["err"]))
+        if block:
+            run()
+        else:
+            threading.Thread(target=run, name="ollama-pull", daemon=True).start()
+        return s.pull
+
     def status(s):
         s.probe()
         return {"enabled": s.enabled, "models": s.models, "embed": s.embed_model, "err": s.err, "fallback": not s.models,
-                "stats": s.stats, "recommended": RECOMMENDED}
+                "stats": s.stats, "recommended": RECOMMENDED, "pull": dict(s.pull), "preferred": PREFERRED_FAMILY}

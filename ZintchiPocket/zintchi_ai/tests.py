@@ -396,6 +396,97 @@ def _run(check, tmp):
     text, _, _ = tg.screen(c, host2, "ai", dict(adm))
     check("الوكلاء" in text and "RAM" in text and "آخر تعلّم" in text and "آخر تطور" in text, "اللوحة: العدادات والموارد وآخر تعلّم وتطور")
 
+    # ---------- 14أ) محرك التعلّم v2 ----------
+    from .learning import LearningEngine, cusum, crossover, reward
+    le = c.learn
+    check(isinstance(le, LearningEngine) and reward("promising", -1) == 1 and reward("rejected", 0.1) == 0.3 and reward("rejected", -0.1) == 0,
+          "التعلّم v2: مكافأة ناعمة (واعدة 1، موجبة غير كافية 0.3، سالبة 0)")
+    c.st.kv_set("bandit", {})
+    for _ in range(30):
+        le.update(["f:rsi", "fam:oscillator"], 1.0)
+        le.update(["f:hour", "fam:time"], 0.0)
+    rng_ = random.Random(5)
+    pool = [f for f in c.feats() if f["id"] in ("rsi", "hour")]
+    wts = le.feat_weights(rng_, pool, 0.1)
+    check(sum(1 for f in wts if f["id"] == "rsi") > 2 * sum(1 for f in wts if f["id"] == "hour"), "Thompson: المؤشر اللي ينجح ينختار أكثر بوضوح")
+    wf = c.weighted_feats(random.Random(6))
+    check(sum(1 for f in wf if f["id"] == "rsi") > sum(1 for f in wf if f["id"] == "hour"), "المبتكر يستخدم محرك التعلّم v2 فعليًا")
+    a0 = le.arms()["f:rsi"]
+    for _ in range(200):
+        le.update(["f:rsi"], 0.0)
+    check(le.mean("f:rsi") < 0.3 and a0[0] > le.arms()["f:rsi"][0], "النسيان: لو السوق تغيّر، الأدلة القديمة تضعف ويتكيّف")
+    for _ in range(25):
+        le.update(["tfh:300:300", "dir:SELL"], 1.0)
+        le.update(["tfh:15:15", "dir:BUY"], 0.0)
+    picks = [le.pick_tfh(random.Random(k), c.cfg) for k in range(40)]
+    check(picks.count((300, 300)) > 25 and sum(le.pick_dir(random.Random(k)) == "SELL" for k in range(40)) > 30, "يختار الإطار/المدة/الاتجاه من الأدلة")
+    sp1 = {"tf": 60, "h": 60, "dir": "BUY", "conds": [{"f": "rsi", "p": {"n": 14}, "op": "<", "th": 30}]}
+    sp2 = {"tf": 30, "h": 30, "dir": "SELL", "conds": [{"f": "zscore", "p": {"n": 20}, "op": ">", "th": 2}]}
+    ch = crossover(sp1, sp2, random.Random(1))
+    check(len(ch["conds"]) == 2 and {x["f"] for x in ch["conds"]} == {"rsi", "zscore"} and (ch["tf"], ch["dir"]) in ((60, "BUY"), (30, "SELL")),
+          "التهجين الجيني يدمج شروط أبوين")
+    al, at, _ = cusum(["win"] * 20 + ["loss"] * 15, 0.6)
+    check(al and at >= 20 and not cusum(["win", "loss", "win"] * 20, 0.6)[0], "CUSUM يكشف التدهور ويتجاهل التذبذب العادي")
+    check(c.skills.compute("eff_ratio", c.datasets()[0].candles(60))[-1] is not None if c.datasets() else True, "مؤشرات نظام السوق (ترند/تذبذب)")
+    c.st.kv_set("calib", {"n": 4, "shrink": -0.2})
+    check(le.projected_ev(0.1) < 0, "المعايرة: EV المتوقع مباشرة = الاختبار × معامل الانكماش")
+    c.st.kv_set("calib", None)
+    rfl = le.reflect(seed=3)
+    check(rfl["lessons"] and rfl["hypotheses"] >= 1 and c.st.one("SELECT 1 FROM hypotheses WHERE origin='تأمل ذاتي'") and
+          c.st.one("SELECT 1 FROM knowledge WHERE title LIKE 'درس:%'"), "التأمل: دروس بالذاكرة + فرضيات جديدة من الأدلة (بدون نموذج لغوي)")
+    c.st.kv_set("bandit", {})
+
+    # Qwen 3.5 عبر Ollama وهمي: التفضيل، think=false، التنزيل التلقائي، وفرضيات Qwen تتحقق قبل ما تنقبل
+    import http.server
+    import threading as _th
+    from .models import ModelRouter, strip_think
+    seen = {"pull": [], "gen": []}
+    have = {"models": [{"name": "llama3.2:3b", "size": 2e9}]}
+
+    class OH(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def _j(self, o):
+            b_ = json.dumps(o).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(b_)))
+            self.end_headers()
+            self.wfile.write(b_)
+
+        def do_GET(self):
+            self._j(have)
+
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            if self.path == "/api/pull":
+                seen["pull"].append(body["model"])
+                if body["model"].startswith("qwen3.5"):
+                    have["models"].append({"name": body["model"], "size": 6.6e9})
+                return self._j({"status": "success"})
+            seen["gen"].append(body)
+            ideas = {"ideas": [{"why": "rsi oversold in chop", "tf": 60, "h": 60, "dir": "BUY", "conds": [{"f": "rsi", "op": "<", "th": 25}]},
+                               {"why": "bad feature", "tf": 60, "h": 60, "dir": "BUY", "conds": [{"f": "nope", "op": "<", "th": 1}]},
+                               {"why": "bad threshold", "tf": 60, "h": 60, "dir": "BUY", "conds": [{"f": "rsi", "op": "<", "th": 999}]}]}
+            self._j({"response": "<think>hmm</think>" + json.dumps(ideas)})
+    srv_o = http.server.ThreadingHTTPServer(("127.0.0.1", 0), OH)
+    _th.Thread(target=srv_o.serve_forever, daemon=True).start()
+    rt = ModelRouter(c.st, url="http://127.0.0.1:%d" % srv_o.server_address[1], vram_gb=8)
+    pl = rt.auto_pull(block=True)
+    check(pl["state"] == "done" and seen["pull"][0] == "qwen3.5:9b" and rt.probe(force=True) and rt.has_preferred(),
+          "Ollama بدون Qwen 3.5 ← ينزّل qwen3.5:9b تلقائي (كرت 8GB)")
+    check(rt.pick("plan").startswith("qwen3.5"), "Qwen 3.5 هو المختار للمهام")
+    old_router = c.router
+    c.router = rt
+    hy = c.learn.hypotheses_llm(["الأقوى: RSI"], [], random.Random(1))
+    c.router = old_router
+    check(hy and len(hy) == 1 and hy[0][1]["conds"][0]["f"] == "rsi" and seen["gen"][-1]["think"] is False,
+          "فرضيات Qwen: يرفض المؤشر غير الموجود والعتبة برا المجال، والتفكير مطفي (think=false)")
+    check(strip_think("<think>x</think>{}") == "{}" and ModelRouter(c.st, url="http://127.0.0.1:9", vram_gb=8).auto_pull()["state"] == "no_ollama",
+          "بدون Ollama: يقول بوضوح إنه مو موجود")
+    srv_o.shutdown()
+
     # ---------- 14ب) ضبط الحدود من النتائج الفعلية + تطوير الكود الذاتي ----------
     security.load_limits({})
     for k in range(40):

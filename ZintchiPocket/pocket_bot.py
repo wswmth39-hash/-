@@ -51,7 +51,7 @@ try:
 except Exception:
     pass
 
-VERSION = "5.1"
+VERSION = "5.2"
 
 # ============ الإعدادات (تتغير من الصفحة، وتنحفظ في settings.json) ============
 PORT = 8000
@@ -4727,6 +4727,8 @@ class Handler(BaseHTTPRequestHandler):
             return s._send(403, '{"err":"host"}')
         if path == "/":
             return s._page(False)
+        if path == "/ping":
+            return s._send(200, '{"app":"zintchi","v":"%s"}' % VERSION)
         if path == "/api":
             if not hmac.compare_digest(s.headers.get("X-Token") or "", API_TOKEN):
                 return s._send(403, '{"err":"token"}')
@@ -5210,6 +5212,21 @@ def ai_apply():
     c.router.t_probe = 0
 
 
+def qwen_setup_loop(c):
+    """Qwen 3.5: لو Ollama موجود وما فيه النموذج ← ينزّله بالخلفية. ولو Ollama لسا يتثبّت (أول تشغيل) يعيد المحاولة كل 5 دقايق."""
+    while AI[0] is c:
+        try:
+            if AI_LLM and c.router.auto_pull()["state"] in ("done", "pulling"):
+                if c.router.pull["state"] == "done":
+                    return
+        except Exception:
+            pass
+        for _ in range(300):
+            if AI[0] is not c:
+                return
+            time.sleep(1)
+
+
 def ai_start(start_threads=True):
     """يشغّل نظام الذكاء (لو فشل لأي سبب، البوت الأساسي يكمل عادي ويظهر الخطأ)."""
     try:
@@ -5219,6 +5236,7 @@ def ai_start(start_threads=True):
         AI[0] = c
         if start_threads:
             c.start()
+            threading.Thread(target=qwen_setup_loop, args=(c,), name="qwen-setup", daemon=True).start()
         return c
     except Exception as e:
         import traceback
@@ -5258,6 +5276,18 @@ def serve():
     raise SystemExit("كل المنافذ 8000-8003 مشغولة — سكّر النسخة القديمة من البوت")
 
 
+def running_instance(port=None):
+    """لو البوت شغّال أصلاً (ضغطت الملف مرتين) ← رقم المنفذ حقه، عشان نفتح صفحته بدل ما نشغّل نسخة ثانية."""
+    for p in ([port] if port else (PORT, PORT + 1, PORT + 2, PORT + 3)):
+        try:
+            with urllib.request.urlopen("http://127.0.0.1:%d/ping" % p, timeout=0.6) as r:
+                if b"zintchi" in r.read(200):
+                    return p
+        except Exception:
+            continue
+    return None
+
+
 def start_tg():
     global TGBOT
     TGBOT = TGBot(TG_TOKEN) if TG_TOKEN else None
@@ -5291,22 +5321,28 @@ def main():
         print("يتعلّم من آخر %d يوم (أول مرة ياخذ وقت للتحميل)…" % days)
         pretrain(days)
         return
+    old = running_instance()
+    if old:                      # البوت شغّال من قبل ← نفتح صفحته بس (ما نشغّل نسخة ثانية تتعارض معه)
+        print("البوت شغّال أصلاً — فتحت صفحته: http://localhost:%d" % old)
+        if "--no-browser" not in sys.argv:
+            webbrowser.open("http://localhost:%d" % old)
+        return
+    t_start = time.time()
     users_load()
     port = serve()
     url = "http://localhost:%d" % port
-    print("Zintchi Pocket %s — الصفحة: %s %s" % (VERSION, url, "(محاكاة)" if SIM else ""))
+    if "--no-browser" not in sys.argv:          # الصفحة أول شي — والباقي يحمّل وراها
+        threading.Thread(target=webbrowser.open, args=(url,), daemon=True).start()
+    print("✅ Zintchi Pocket %s جاهز خلال %.1f ثانية — الصفحة: %s %s" % (VERSION, time.time() - t_start, url, "(محاكاة)" if SIM else ""))
     print("الحسابات: %d · تيليجرام: %s" % (len(ACCOUNTS), "شغّال" if TG_TOKEN else "غير مربوط (من الصفحة ← الإعدادات)"))
-    if AI_ENABLED and "--no-ai" not in sys.argv:
-        c = ai_start()
-        print("🧠 نظام الذكاء: %s" % ("شغّال — %d وكيل" % len(c.agents) if c else "ما اشتغل (شوف الخطأ فوق) — البوت يكمل بدونه"))
     start_tg()
-    threading.Thread(target=tunnel_loop, args=(port,), daemon=True).start()
     threading.Thread(target=loop, daemon=True).start()
-    if "--no-browser" not in sys.argv:
-        try:
-            webbrowser.open(url)
-        except Exception:
-            pass
+    threading.Thread(target=tunnel_loop, args=(port,), daemon=True).start()
+    if AI_ENABLED and "--no-ai" not in sys.argv:
+        def _ai_bg():
+            c = ai_start()
+            print("🧠 نظام الذكاء: %s" % ("شغّال — %d وكيل" % len(c.agents) if c else "ما اشتغل (شوف الخطأ فوق) — البوت يكمل بدونه"))
+        threading.Thread(target=_ai_bg, name="ai-boot", daemon=True).start()
     notify_admins("🚀 <b>Zintchi Pocket %s اشتغل</b>\nاكتب /start للقائمة · التطبيق يجهز خلال ثواني (زر 📱 التطبيق)." % VERSION)
     try:
         while not RESTART_REQ[0]:

@@ -212,13 +212,30 @@ def page_learning(x, arg):
     if fs:
         L.append("\n<b>أفضل المؤشرات حسب الأدلة:</b>")
         L += ["• %s: %d/%d واعدة" % (e(names.get(f, f)), v["pos"], v["n"]) for f, v in fs[:6]]
-    les = c.st.rows("SELECT ts, msg FROM activity WHERE kind='knowledge' ORDER BY id DESC LIMIT 5")
+    sn = c.learn.snapshot()
+    L.append("\n🧠 <b>محرك التعلّم v2</b> (Thompson Sampling + نسيان تدريجي — %d ذراع):" % sn["arms"])
+    if sn["best"]:
+        L.append("🟢 الأقوى احتمالًا: " + "، ".join("%s %.0f%%" % (e(names.get(f, f)), 100 * m) for f, m, n in sn["best"][:4]))
+    if sn["worst"]:
+        L.append("🔴 الأضعف: " + "، ".join("%s %.0f%%" % (e(names.get(f, f)), 100 * m) for f, m, n in sn["worst"][:3]))
+    if sn["tfh"]:
+        L.append("⏱ أفضل إطار/مدة: " + "، ".join("%sث←%sث %.0f%%" % (k.split(":")[0], k.split(":")[1], 100 * m) for k, m, n in sn["tfh"]))
+    cal = sn["calib"]
+    L.append("📐 المعايرة الذاتية: %s" % ("المباشر يعطي %.0f%% من EV الاختبار (على %d استراتيجية) — يُستخدم بقرار الانتقال للمباشر"
+                                         % (100 * cal["shrink"], cal["n"]) if cal["n"] else "تنتظر استراتيجيات تخلص اختبار مباشر"))
+    if sn["curve"]:
+        L.append("📈 منحنى التعلّم (نسبة الواعدة يوميًا): " + " → ".join("%s%%" % round(100 * d["yield"]) for d in sn["curve"]))
+    L.append("🔎 كشف التدهور (CUSUM) يراقب كل استراتيجية على الهواء · 🧬 تهجين جيني + طفرات · 🪞 تأمل ودروس كل ساعتين%s"
+             % (" (بـ Qwen 3.5)" if c.router.enabled and c.router.models else ""))
+    les = c.st.rows("SELECT ts, msg FROM activity WHERE kind IN ('knowledge','learning') ORDER BY id DESC LIMIT 5")
     if les:
         L.append("\n<b>آخر الدروس:</b>")
         L += ["• %s" % e(m[:150]) for _, m in les]
     if not fam:
         L.append("\nلسا ما فيه نتائج — يتعلّم بعد أول تجارب (يحتاج بيانات كافية).")
-    return "\n".join(L), [back(x.B)]
+    kb = [[x.B("🪞 تأمل الحين (دروس + فرضيات)", "ai:rf")]] if x.adm else []
+    kb.append(back(x.B))
+    return "\n".join(L), kb
 
 
 def page_skills(x, arg):
@@ -489,7 +506,11 @@ def page_resources(x, arg):
          "المعالج: %d أنوية · عمّال الذكاء: %d · مهمة ثقيلة وحدة بنفس الوقت · نموذج لغوي واحد بنفس الوقت" % (r["cpu"], r["workers"]),
          "المهام الثقيلة تتأجل لو الذاكرة المتاحة أقل من %s (والنموذج أقل من %s)." % (mb(c.res.min_free_mb), mb(c.res.min_free_llm_mb)),
          "", "🤖 <b>النماذج المحلية (Ollama):</b> %s" % ("، ".join("%s (%sB)" % (e(a["name"]), a["b"]) for a in m["models"]) or "ما فيه — " + e(m["err"] or "مطفي")),
-         "Embedding: %s" % e(m["embed"] or "—"), "<b>المقترح لجهازك (RTX 5060 + 16GB):</b>"]
+         "Embedding: %s" % e(m["embed"] or "—"),
+         "النموذج المفضّل: <b>Qwen 3.5</b> · التنزيل التلقائي: %s" % e({"pulling": "⏬ ينزّل %s (يكمل بالخلفية)" % m["pull"]["model"],
+                                                                     "done": "✅ جاهز", "failed": "❌ " + m["pull"]["err"][:80],
+                                                                     "no_ollama": "Ollama مو مثبّت/مو شغّال"}.get(m["pull"]["state"], "—")),
+         "<b>المقترح لجهازك (RTX 5060 + 16GB):</b>"]
     L += ["• <code>ollama pull %s</code> — %s" % (e(n), e(w)) for n, w in RECOMMENDED]
     return "\n".join(L), [back(x.B)]
 
@@ -595,6 +616,11 @@ def _rst(x, arg):
     return msg, "cd", ""
 
 
+def _rf(x, arg):
+    t = x.core.submit("reflect", {}, 6, "admin", key="reflect:admin:%d" % (time.time() // 120), agent="learning")
+    return "🪞 التأمل بدأ" if t else "انطلب قبل شوي", "lc", ""
+
+
 def _bk(x, arg):
     zp = x.core.backup("manual")
     return "💾 %s" % zp.replace("\\", "/").split("/")[-1], "me", ""
@@ -625,7 +651,7 @@ def _tg(x, key):
 
 
 ADMIN_ACTIONS = {"ap": _pause, "ar": _resume, "arb": _arb, "fx": _fx, "sx": _sx, "rx": _rx, "ex": _ex, "erb": _erb, "bk": _bk, "sf": _sf, "ss": _ss, "tg": _tg,
-                 "cx": _cx, "crb": _crb, "rst": _rst}
+                 "cx": _cx, "crb": _crb, "rst": _rst, "rf": _rf}
 PAGE_FN = {"": page_dashboard, "ag": page_agents, "a": page_agent, "fa": page_factory, "cv": page_conv, "lc": page_learning, "sk": page_skills,
            "kb": page_knowledge, "rs": page_research, "sl": page_lab, "st": page_strategy, "bt": page_backtests, "lv": page_live, "pa": page_perf,
            "me": page_memory, "ev": page_evolution, "cd": page_code, "hl": page_health, "rm": page_resources, "log": page_log, "se": page_settings, "ks": page_search_prompt}

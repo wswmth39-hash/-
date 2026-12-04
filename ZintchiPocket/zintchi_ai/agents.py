@@ -7,6 +7,7 @@ import random
 import time
 
 from . import lab, security
+from .learning import crossover
 from .skills import SKILL_TEMPLATES, SANDBOX_EXPR, template_code
 from .store import jd, jl
 
@@ -164,6 +165,8 @@ class Master(Agent):
             done.append(c.submit("create", {"n": 3, "from_hyp": bool(hyp)}, 5, s.id, key="create:%d" % (now // 30)))
         if dsq["ok"] and due("evolve", 1200) and c.st.val("SELECT COUNT(*) FROM strategies WHERE status IN ('promising','validated','forward','live')", (), 0):
             done.append(c.submit("evolve_strats", {}, 4, s.id, key="evolve:%d" % (now // 1200)))
+        if dsq["ok"] and due("reflect", 7200):
+            done.append(c.submit("reflect", {}, 3, s.id, key="reflect:%d" % (now // 7200), agent="learning"))
         if due("perf_eval", 900):
             done.append(c.submit("perf_eval", {}, 3, s.id, key="perf_eval:%d" % (now // 900)))
         if due("memory_maint", 1800):
@@ -199,6 +202,12 @@ class Master(Agent):
             c.st.log("decision", "❌ القائد رفض «%s»: %s" % (st["name"], why), agent=s.id, ref=sid, data=ev)
             return {"approved": False, "why": why, "evidence": ev}
         new = "live" if p.get("stage") == "live" else "forward"
+        cal = c.learn.calib()
+        hev = ((st.get("metrics") or {}).get("holdout") or {}).get("ev")
+        if new == "forward" and cal["n"] >= 3 and hev is not None and c.learn.projected_ev(hev) <= 0:
+            why = "المعايرة الذاتية: EV المتوقع مباشرة = %.3f (الاختبار %.3f × %.2f) — ما يستاهل" % (c.learn.projected_ev(hev), hev, cal["shrink"])
+            c.st.log("decision", "⏸ القائد ما نقل «%s» للمباشر: %s" % (st["name"], why), agent=s.id, ref=sid)
+            return {"approved": False, "why": why, "evidence": ev}
         c.strat_set(sid, status=new)
         c.st.log("decision", "✅ القائد اعتمد «%s» ← %s" % (st["name"], "تنفيذ على الحسابات المفعّلة (ديمو/حقيقي حسب الحساب)" if new == "live" else "اختبار مباشر على الهواء (بدون فلوس)"),
                  agent=s.id, ref=sid, data=ev)
@@ -275,6 +284,7 @@ class Creator(Agent):
         c = s.core
         rng = random.Random()
         feats = c.weighted_feats(rng, s.focus().get("family"))
+        focus = dict(s.focus())
         made = []
         if p.get("from_hyp"):
             for hid, text, spec in c.st.rows("SELECT id, text, spec FROM hypotheses WHERE status='new' ORDER BY id LIMIT 3"):
@@ -283,8 +293,14 @@ class Creator(Agent):
                 c.st.exec("UPDATE hypotheses SET status=? WHERE id=?", ("testing" if sid else "duplicate", hid))
                 if sid:
                     made.append(sid)
+        ex = float(c.cfg.get("explore", 0.3))
         for _ in range(int(p.get("n", 3))):
-            spec = lab.random_spec(rng, feats, c.cfg, s.focus())
+            fx = dict(focus)
+            if c.learn.arms() and rng.random() > ex:          # استغلال: الإطار/المدة/الاتجاه من سحب Thompson
+                if not fx.get("tf"):
+                    fx["tf"], fx["h"] = c.learn.pick_tfh(rng, c.cfg)
+                fx.setdefault("dir", c.learn.pick_dir(rng))
+            spec = lab.random_spec(rng, feats, c.cfg, fx)
             sid = c.strat_add(spec, "generated", s.id)
             if sid:
                 made.append(sid)
@@ -294,11 +310,18 @@ class Creator(Agent):
         return {"strategies": made}
 
     def evolve(s):
-        """يطوّر الواعدة: يغيّر متغيّر واحد بس ويسجّل وش تغيّر (عشان نعرف سبب أي تحسن)."""
+        """يطوّر الواعدة: طفرة (متغيّر واحد بس ويسجّل وش تغيّر) + تهجين بين واعدتين (يدمج شروطهم)."""
         c = s.core
         rng = random.Random()
         rows = c.st.rows("SELECT id FROM strategies WHERE status IN ('promising','validated','forward','live') ORDER BY RANDOM() LIMIT 3")
         made = []
+        if len(rows) >= 2:
+            pa, pb = c.strat(rows[0][0]), c.strat(rows[1][0])
+            child = crossover(pa["spec"], pb["spec"], rng, int(c.cfg.get("max_conds", 2)) + 1)
+            sid = c.strat_add(child, "crossover", s.id, parent=pa["id"], name="تهجين #%d × #%d" % (pa["id"], pb["id"]))
+            if sid:
+                made.append(sid)
+                c.submit("critique", {"sid": sid}, 5, s.id, key="critique:%d" % sid, ref=sid)
         for (pid,) in rows:
             par = c.strat(pid)
             spec, what = lab.mutate(par["spec"], rng, c.feats())
@@ -488,6 +511,14 @@ class Risk(Agent):
             if fw["n"] < 10:
                 continue
             ho = st["metrics"].get("holdout", {})
+            alarm, at, S = c.learn.drift(sid)         # كشف التدهور بدري (CUSUM)
+            if alarm and fw["ev"] < 0:
+                c.strat_set(sid, status="suspended", notes="كشف تدهور (CUSUM=%.1f عند الصفقة %d): السوق تغيّر عليها" % (S, at + 1))
+                c.st.log("veto", "📉 كشف تدهور مبكر «%s»: نسبة الفوز نزلت بوضوح عن الاختبار (CUSUM %.1f بعد %d صفقة) — وقفت وراح للبحث" % (
+                    st["name"], S, at + 1), agent=s.id, ref=sid)
+                c.submit("research", {"why": "تدهور استراتيجية #%d" % sid}, 5, s.id, key="research:drift:%d" % sid)
+                out["suspended"].append(sid)
+                continue
             collapsing = fw["n"] >= 20 and fw["ev"] < 0 and fw["p_worse"] < 0.05
             if collapsing or (status == "live" and fw["ev"] < -0.15 and fw["n"] >= 15):
                 c.strat_set(sid, status="suspended", notes="الأداء المباشر انهار: EV=%.3f على %d صفقة" % (fw["ev"], fw["n"]))
@@ -527,10 +558,12 @@ class Risk(Agent):
 
 
 class Learner(Agent):
-    handles = ("learn",)
+    handles = ("learn", "reflect")
 
     def run(s, task):
         c = s.core
+        if task["kind"] == "reflect":
+            return c.learn.reflect()
         p = task["payload"]
         sid = p["sid"]
         st = c.strat(sid)
@@ -551,6 +584,8 @@ class Learner(Agent):
                     d["pos"] += 1 if v in ("promising", "validated") else 0
                     d["ev"] = round(d["ev"] + (res.get("ev") or 0), 4)
         tfh = "tfh:%d:%d" % (st["spec"]["tf"], st["spec"]["h"])
+        if tested:          # محرك التعلّم v2 (Thompson): مكافأة ناعمة لكل ذراع شارك بالفكرة
+            c.learn.learn(st["spec"], v, res.get("ev"), [(feats.get(cd["f"]) or {"meta": {}})["meta"].get("family", "?") for cd in st["spec"]["conds"]])
         if tested:
             d = L.setdefault(tfh, {"n": 0, "pos": 0, "ev": 0.0, "crit": 0})
             d["n"] += 1
