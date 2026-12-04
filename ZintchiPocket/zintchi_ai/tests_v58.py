@@ -241,6 +241,31 @@ def _run(check, tmp):
     check(r1["running"] and 1 <= r1["step"] < 12, "الدورة تتقدّم على دفعات وتحفظ مكانها (خطوة %d/12)" % r1["step"])
     ach = c.u.achievements(3600)
     check(ach["tasks_failed"] >= 3 and ach["tools"] >= 1, "«وش أنجز تلقائيًا» يقرا من السجل الفعلي")
+    # ---------- 16) مركز القيادة بتيليجرام ----------
+    from . import tg, tg58
+    from .tests import FakeHost
+    host = FakeHost([[1, 1.0, 1.0, 1.0, 1.0]])
+    adm = {"uid": "1", "admin": True, "ai_trade": False}
+    cbs = []
+    for p_ in ["ai:uc"] + [cb for cb, _ in tg58.U_PAGES] + ["ai:pj:%d" % pa, "ai:ach:w"]:
+        text, kb, _ = tg.screen(c, host, p_, dict(adm))
+        check(text and len(text) <= 4000 and kb, "تيليجرام 5.8: صفحة %s" % p_)
+        cbs += [b_["callback_data"] for row in kb for b_ in row]
+    check(all(len(z.encode()) <= 64 for z in cbs) and all(z in ("ai", "home") or z.split(":")[1] in tg.PAGE_FN or z.split(":")[1] in tg.ADMIN_ACTIONS
+                                                         for z in cbs), "كل أزرار مركز القيادة توصل لصفحة موجودة وضمن حد 64 بايت")
+    _, _, toast = tg.screen(c, host, "ai:dyp", {"uid": "2", "admin": False, "ai_trade": False})
+    check(toast == "للمسؤول بس" and not (c.st.kv_get("daily") or {}).get("paused"), "إيقاف الدورة اليومية للمسؤول بس")
+    tg.screen(c, host, "ai:dyp", dict(adm))
+    check((c.st.kv_get("daily") or {}).get("paused"), "المسؤول يوقف الدورة من تيليجرام")
+    tg.screen(c, host, "ai:dyp", dict(adm))
+    check(not (c.st.kv_get("daily") or {}).get("paused"), "والمسؤول يستأنفها")
+    n_p = len(c.pm.list(100))
+    text, _, toast = tg.screen(c, host, "ai:pjn:website", dict(adm))
+    pw = c.pm.list(1)[0]["id"]
+    check(len(c.pm.list(100)) == n_p + 1 and "#%d" % pw in toast and "مشروع #%d" % pw in text, "المسؤول يبدأ مشروع من تيليجرام")
+    for _ in range(4):
+        c.pm.tick(pw, 120)
+    check(c.pm.get(pw)["status"] == "delivered", "مشروع الموقع (من تيليجرام) انسلّم بعد ما عدّت اختباراته")
     c.close()
 
     c2 = _core()

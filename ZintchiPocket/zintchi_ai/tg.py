@@ -1138,3 +1138,6 @@ PAGES.insert(0, ("ai:ec", "🧬 مركز التطور الذاتي"))
 ADMIN_ACTIONS.update({"lm": _lm, "ra": _ra, "rp": _rp, "dg": _dg, "wr": _wm_run, "mxr": _mx_run, "lre": _lre_run, "mxb": _mx_back})
 PAGE_FN.update({"ec": page_evo_center, "now": page_now, "ie": page_intel, "cy": page_cycle, "xc": page_xc, "db": page_debates, "dx": page_debate,
                 "sv": page_strat_evo, "ln": page_lineage, "pf": page_agent_perf, "rk": page_risk, "wl": page_web_learning, "iq": page_bench, "wm": page_world, "mx": page_matrix})
+
+from . import tg58  # noqa: E402,F401 — مركز قيادة 5.8 (يسجّل صفحاته بـ PAGE_FN/EVO_PAGES)
+PAGES.insert(0, ("ai:uc", "🌌 مركز قيادة 5.8"))

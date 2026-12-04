@@ -22,7 +22,7 @@ import tempfile
 import time
 
 GUARDIAN = {"zintchi_ai/codevo.py", "guardian.py", "zintchi_ai/tests.py", "zintchi_ai/tests_intel.py", "zintchi_ai/tests_web.py", "zintchi_ai/bench.py", "zintchi_ai/tests_lab.py", "zintchi_ai/matrix.py",
-            "zintchi_ai/tests_v56.py", "settings.json"}
+            "zintchi_ai/tests_v56.py", "zintchi_ai/bench2.py", "zintchi_ai/tests_v58.py", "settings.json"}
 # تعديل يضيف حذف لسجلات التطور (عشان يخفي فشل) = مرفوض. ومحرك حماية السجلات بـ store.py ما ينشال.
 HISTORY_RE = re.compile(r"(?i)\bdrop\s+(table|trigger)\b|\bdelete\s+from\s+(code_versions|config_versions|limit_changes|improvements|dev_cycles|"
                         r"diagnostics|debates)\b|trim_activity\s*\(\s*0|PRAGMA\s+writable_schema|\brecursive_triggers\b")
@@ -84,7 +84,7 @@ class CodeEvolution:
             return None, "صيغة غلط"
         rel = str(patch.get("file", "")).replace("\\", "/").lstrip("./")
         old, new = patch.get("old"), patch.get("new")
-        if rel in GUARDIAN or rel.split("/")[-1] in ("codevo.py", "guardian.py", "settings.json", "tests.py", "tests_intel.py", "tests_web.py", "bench.py", "tests_lab.py", "matrix.py", "tests_v56.py"):
+        if rel in GUARDIAN or rel.split("/")[-1] in ("codevo.py", "guardian.py", "settings.json", "tests.py", "tests_intel.py", "tests_web.py", "bench.py", "tests_lab.py", "matrix.py", "tests_v56.py", "bench2.py", "tests_v58.py"):
             return None, "🔒 «%s» من الحارس — ما يتعدّل (عشان الرجوع يبقى ممكن دايمًا)" % rel
         if patch.get("create"):                      # ملف جديد (وحدة/أداة جديدة) داخل zintchi_ai بس
             if not NEW_FILE_RE.match(rel):

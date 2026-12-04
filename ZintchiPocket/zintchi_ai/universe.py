@@ -159,6 +159,8 @@ class Universe:
         if due("twin_eval", 12 * 3600):
             n += bool(submit("twin_eval", {}, 2, key="twin_eval:%d" % (now // 43200)))
         s.core.res2.breakers()
+        if due("unload_idle", 600):
+            s.core.res2.unload_idle()                         # يرجع فورًا لو ما فيه كرت شاشة أو الذاكرة تكفي
         return n
 
     # ---------------- تنفيذ المهام ----------------
