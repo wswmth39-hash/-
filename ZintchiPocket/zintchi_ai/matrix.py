@@ -14,7 +14,7 @@ from . import bench
 from .evolution import Evolution, WHITELIST
 
 MARGIN = 2.0                 # أقل تحسّن بـ Z-IQ عشان نتبنّى (أقل من كذا = ضوضاء)
-COMPONENTS = {"conditional": (True, False), "freq_fit": (True, False), "reward_mode": ("search", "survival")}
+COMPONENTS = {"conditional": (True, False), "freq_fit": (False, True), "reward_mode": ("search", "survival")}
 
 
 def _key(cfg):

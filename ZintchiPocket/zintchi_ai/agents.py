@@ -466,7 +466,7 @@ class Designer(Agent):
             return {"waiting": "no data"}
         if stage == "holdout" and c.st.one("SELECT 1 FROM experiments WHERE strategy_id=? AND stage='holdout' AND sandbox=0", (sid,)):
             return {"skipped": "العينة المحجوزة انفتحت لهالاستراتيجية قبل — ما تنعاد"}
-        if stage == "search" and c.cfg.get("freq_fit", True):
+        if stage == "search" and c.cfg.get("freq_fit", False):   # 5.7: انقاس ← Z-IQ 71.0 مقابل 80.5 بدونه (يخفف الأفضلية المشروطة) ← مطفي افتراضيًا
             spec, info = lab.fit_frequency(st["spec"], dsets, c.skills, design["min_trades"], {f["id"]: f for f in c.feats()})
             if info:
                 c.strat_set(sid, spec=spec)
