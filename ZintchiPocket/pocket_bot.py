@@ -51,7 +51,7 @@ try:
 except Exception:
     pass
 
-VERSION = "5.5"
+VERSION = "5.4"
 
 # ============ الإعدادات (تتغير من الصفحة، وتنحفظ في settings.json) ============
 PORT = 8000
@@ -196,8 +196,6 @@ def srv():
 
 # ============ الاتصال بـ Pocket Option (ديمو أو حقيقي حسب الحساب المربوط) ============
 PO_SSID = os.environ.get("PO_SSID", "")
-# المنصة: pocket = Pocket Option · expert = Expert Option (نفس البوت بالضبط، بس طبقة الاتصال تتغيّر)
-PLATFORM = ["expert" if "--expert" in sys.argv else "pocket" if "--pocket" in sys.argv else (os.environ.get("ZP_PLATFORM") or "pocket")]
 PO_URLS = ["wss://demo-api-eu.po.market/socket.io/?EIO=4&transport=websocket",
            "wss://try-demo-eu.po.market/socket.io/?EIO=4&transport=websocket"]   # سيرفرات الديمو
 # سيرفرات الحساب الحقيقي (من مكتبات مفتوحة المصدر محدّثة — المتصفح يختار واحد منها حسب المنطقة، فنجربها كلها)
@@ -226,14 +224,14 @@ def po_url_ok(url):
 
 
 def redact(t):
-    t = re.sub(r'("(?:session|token)"\s*:\s*")[^"]+(")', r"\1***\2", str(t))
+    t = re.sub(r'("session"\s*:\s*")[^"]+(")', r"\1***\2", str(t))
     secs = [PO_SSID] + [a.ssid for a in list(globals().get("ACCOUNTS", {}).values())]
     for sec in secs + [TG_TOKEN]:
         if sec and len(sec) > 8:
             t = t.replace(sec, "***")
     for sec in secs:
         try:
-            ss = (eo_auth(sec)["token"] if PLATFORM[0] == "expert" else po_auth(sec)["session"]) if sec else ""
+            ss = po_auth(sec)["session"] if sec else ""
             if len(ss) > 8:
                 t = t.replace(ss, "***")
         except ValueError:
@@ -414,8 +412,6 @@ def net_connect(host, port, timeout=15):
 
 def po_check(ssid=None, wait=12):
     """🔎 فحص الاتصال بالمنصة خطوة بخطوة — يقول وين المشكلة بالضبط (الإنترنت / الحجب / السيرفر / التوكن)."""
-    if PLATFORM[0] == "expert":
-        return eo_check(ssid, wait)
     out = []
     add = out.append
     try:
@@ -1188,661 +1184,6 @@ def parse_history(d):
         mid1, mid2 = (h, l) if cl < o else (l, h)          # ترتيب منطقي للحركة داخل الشمعة
         ticks += [(t0, o), (t0 + per * 0.33, mid1), (t0 + per * 0.66, mid2), (t0 + per * 0.99, cl)]
     return sorted((t / 1000.0 if t > 1e11 else t, p) for t, p in ticks)
-
-
-# ============ 🟦 Expert Option (نفس البوت — منصة ثانية) ============
-# البروتوكول من مكتبات مفتوحة المصدر (A11ksa/API-Expert-Option و ChipaDevTeam/ExpertOptionApi):
-# WebSocket JSON: {"action", "message", "token", "ns"} · الدخول بتوكن 32 حرف · setContext يحدد ديمو/حقيقي.
-EO_URLS = ["wss://fr24g1%s.expertoption.com/" % r for r in ("eu", "us", "in", "hk", "sg")]
-EO_ORIGIN = "https://app.expertoption.com"
-EO_SITE = "https://expertoption.com"
-EO_APP = "https://app.expertoption.com/"
-EO_LOGIN_URL = EO_SITE + "/login"
-
-
-def eo_url_ok(url):
-    u = urllib.parse.urlsplit(url)
-    h = (u.hostname or "").lower()
-    if h in ("127.0.0.1", "localhost"):
-        return True
-    return u.scheme == "wss" and (h == "expertoption.com" or h.endswith(".expertoption.com"))
-
-
-def eo_auth(raw):
-    """يقرأ أي شي تلصقه من Expert Option: التوكن بس، أو رسالة فيها "token":"...". نوع الحساب: is_demo لو موجود، أو كلمة real/حقيقي، وإلا تجريبي."""
-    t = (raw or "").strip()
-    if not t:
-        raise ValueError("ما فيه رمز دخول — الصق التوكن حق Expert Option")
-    if t.startswith("%7B") or t.startswith("%7b"):
-        t = urllib.parse.unquote(t)
-    tok, dm = None, None
-    m_ = re.search(r"\{.*\}", t, re.S)
-    if m_:
-        try:
-            d = json.loads(m_.group(0))
-            if isinstance(d, dict):
-                tok = d.get("token")
-                dm = d.get("is_demo", d.get("isDemo", (d.get("message") or {}).get("is_demo") if isinstance(d.get("message"), dict) else None))
-        except ValueError:
-            pass
-    if not tok:
-        mt = re.search(r'"?token"?\s*[:=]\s*"?([A-Za-z0-9]{16,128})', t)
-        if mt:
-            tok = mt.group(1)
-        else:
-            w = re.sub(r"(?i)\b(real|demo)\b|حقيقي|تجريبي|ديمو", " ", t).strip().strip("'\"` ")
-            if re.fullmatch(r"[A-Za-z0-9]{16,128}", w):
-                tok = w
-    if not tok or not re.fullmatch(r"[A-Za-z0-9]{16,128}", str(tok)):
-        raise ValueError("ما لقيت التوكن بالنص اللي لصقته — الصق التوكن (32 حرف) أو استخدم «📧 دخول بالإيميل»")
-    if dm is None:
-        md = re.search(r'"?is_?[dD]emo"?\s*[:=]\s*"?(0|1|true|false)', t)
-        if md:
-            dm = md.group(1)
-    if dm in (0, False, "0", "false"):
-        dm = 0
-    elif dm in (1, True, "1", "true"):
-        dm = 1
-    else:
-        dm = 0 if re.search(r"(?i)\breal\b|حقيقي", t) else 1
-    return {"token": str(tok), "is_demo": dm}
-
-
-def eo_ssid(token, is_demo):
-    return json.dumps({"token": token, "is_demo": 1 if is_demo else 0}, separators=(",", ":"))
-
-
-def plat_auth(raw):
-    """قراءة رمز الدخول حسب المنصة المختارة."""
-    return eo_auth(raw) if PLATFORM[0] == "expert" else po_auth(raw)
-
-
-def plat_is_real(a):
-    return a.get("is_demo") == 0 if PLATFORM[0] == "expert" else po_is_real(a)
-
-
-def plat_name():
-    return "Expert Option" if PLATFORM[0] == "expert" else "Pocket Option"
-
-
-def make_feed(ssid, **kw):
-    return (EOFeed if PLATFORM[0] == "expert" else POFeed)(ssid, **kw)
-
-
-BRAND_EO = [("Pocket Option", "Expert Option"), ("PocketOption", "ExpertOption"), ("pocketoption.com", "expertoption.com"),
-            ("بوكت أوبشن", "إكسبرت أوبشن"), ("بوكيت", "إكسبرت"), ("بوكت", "إكسبرت"), ("Zintchi Pocket", "Zintchi Expert"),
-            ("اكتب <code>auth</code> بالفلتر", "اكتب <code>token</code> بالفلتر"),
-            ("الصق رسالة auth أو التوكن", "الصق التوكن (أو رسالة فيها token)"),
-            ("اضغط socket.io ← Messages", "اضغط على اتصال expertoption ← Messages"),
-            ("اضغط <code>socket.io</code> ← Messages", "اضغط على اتصال <code>expertoption</code> ← Messages"),
-            ("(الرسالة فيها isDemo: 1 = تجريبي، 0 = حقيقي)", "(نفس التوكن للتجريبي والحقيقي — اكتب معه كلمة real لو تبي الحقيقي)"),
-            ("رسالة 42[\"auth\",{...}] كاملة", "التوكن"), ("رسالة auth كاملة", "التوكن"), ("رسالة auth", "التوكن")]
-
-
-def brand(t):
-    """النصوص اللي تطلع لك (تيليجرام والصفحة) باسم المنصة المختارة."""
-    if PLATFORM[0] != "expert" or not t:
-        return t
-    for a, b in BRAND_EO:
-        if a in t:
-            t = t.replace(a, b)
-    return t
-
-
-class EOFeed(POFeed):
-    """Expert Option عبر WebSocket (JSON). نفس واجهة POFeed بالضبط — باقي البوت (التحليل والذكاء والصفقات وتيليجرام) ما يتغير."""
-    name = "expert"
-
-    def __init__(s, ssid=None, urls=None, connect=True, wait=15, pref=None, on_pref=None):
-        BaseFeed.__init__(s)
-        s.auth = eo_auth(ssid if ssid is not None else PO_SSID)
-        s.pref = pref if pref is not None else PO_PREF
-        s.on_pref = on_pref or save_settings
-        s.closed = False
-        s.real_seen = s.auth["is_demo"] == 0
-        s.mismatch = ""
-        s.urls = [u for u in (urls or EO_URLS) if eo_url_ok(u)]
-        s.n_primary = len(s.urls)
-        s.ws, s.url, s.pending_bin, s.rej_txt, s.t_auth = None, None, None, "", time.time()
-        s.by_action, s.samples, s.probe_done, s.subs, s.hist_req = {}, {}, False, [], {}
-        s.deep, s.ids, s.syms, s.binmode, s.nsn, s.ns_auth = {}, {}, {}, False, 0, set()
-        if connect:
-            s.connect(wait)
-
-    def _ns(s):
-        s.nsn += 1
-        return "z%d_%s" % (s.nsn, secrets.token_hex(3))
-
-    def connect(s, wait=15):
-        errs, rej = [], []
-        plan = [(vi, ui) for vi in (0, 1) for ui in range(len(s.urls))]   # 0 = نص JSON، 1 = ثنائي مُرمّز (نسخ قديمة)
-        pv, pu = s.pref.get("v"), s.pref.get("u")
-        if pv is not None and pu is not None and (pv, pu) in plan:
-            plan.remove((pv, pu))
-            plan.insert(0, (pv, pu))
-        dead_u, tries = set(), 0
-        for vi, ui in plan:
-            if tries >= 6 or (len(dead_u) >= 4 and tries == 0):
-                break
-            if ui in dead_u:
-                continue
-            url = s.urls[ui]
-            if s.ws is not None:
-                s.ws.close()
-            s.binmode, s.unauth, s.err, s.authed, s.rej_txt = vi == 1, False, "", False, ""
-            ref = [None]
-
-            def g(f, ref=ref):
-                return lambda *a: f(*a) if (ref[0] is not None and s.ws is ref[0]) else None
-            gk = s.auth["token"][:24] if s.pref is not PO_PREF else ""
-            if not po_login_gate(gk):
-                s.err = "دخلت مرات كثيرة بوقت قصير — أنتظر دقايق"
-                return False
-            try:
-                ws = WSClient(url, {"Origin": EO_ORIGIN, "User-Agent": PO_UA}, g(s._on_text), g(s._on_bin), g(s._on_close))
-                ref[0] = ws
-                s.ws, s.url = ws, url
-                ws.connect()
-            except Exception as e:
-                s.ws = None
-                po_login_undo(gk)
-                dead_u.add(ui)
-                errs.append("%s: %s" % (urllib.parse.urlsplit(url).hostname, e))
-                continue
-            tries += 1
-            try:
-                s._hello()
-            except Exception as e:
-                errs.append(str(e))
-            for _ in range(int(wait * 10)):
-                if s.authed or s.unauth or not ws.alive:
-                    break
-                time.sleep(0.1)
-            if s.authed:
-                s.t_auth = time.time()
-                if s.pref.get("v") != vi or s.pref.get("u") != ui:
-                    s.pref.update(v=vi, u=ui)
-                    s.on_pref()
-                threading.Thread(target=s._keepalive, args=(s.gen,), daemon=True).start()
-                return True
-            rej.append(s.rej_txt or ("رفض" if s.unauth else "ما رد"))
-            ws.close()
-            s.ws = None
-            if s.unauth:            # التوكن نفسه مرفوض ← ما فيه فايدة نجرب سيرفرات ثانية
-                break
-        s.authed = False
-        if rej and any(r != "ما رد" for r in rej):
-            s.unauth = True
-            s.err = "المنصة رفضت التوكن — انتهى أو غلط: ادخل بالإيميل («📧 دخول بالإيميل» أو «🔑 دخول تلقائي») أو انسخ توكن جديد"
-        else:
-            s.err = "تعذّر الاتصال بسيرفر Expert Option — " + (" | ".join(errs) or "ما رد")
-        return False
-
-    def _hello(s):
-        dm = 0 if s.real_seen else 1
-        n1, n2 = s._ns(), s._ns()
-        s.ns_auth.update((n1, n2))
-        s.send("setContext", {"is_demo": dm}, ns=n1)
-        s.send("multipleAction", {"actions": [
-            {"action": "userGroup", "ns": s._ns(), "token": s.auth["token"]},
-            {"action": "profile", "ns": s._ns(), "token": s.auth["token"]},
-            {"action": "assets", "message": {"mode": ["vanilla"], "subscribeMode": ["vanilla"]}, "ns": s._ns(), "token": s.auth["token"]},
-            {"action": "getCurrency", "ns": s._ns(), "token": s.auth["token"]},
-            {"action": "environment", "ns": s._ns(), "token": s.auth["token"]},
-            {"action": "setTimeZone", "message": {"timeZone": 180}, "ns": s._ns(), "token": s.auth["token"]}]})
-        s.send("profile", None, ns=n2)
-
-    def _keepalive(s, gen):
-        n = 0
-        while s.gen == gen and not s.closed and s.alive():
-            time.sleep(KEEPALIVE[0])
-            ws = s.ws
-            if ws is not None and time.time() - ws.last_rx > KEEPALIVE[1]:
-                s.err = "السيرفر سكت أكثر من 90 ثانية — يعيد الاتصال"
-                ws.close()
-                break
-            n += 1
-            try:
-                s._raw(json.dumps({"action": "ping", "v": 23, "message": {"data": str(int(time.time() * 1000))}}, separators=(",", ":")))
-                if n % 3 == 0:
-                    s.send("profile")           # الرصيد
-            except Exception:
-                pass
-
-    def _raw(s, t):
-        if s.ws is None:
-            raise ConnectionError("مو متصل")
-        if s.binmode:
-            if not s.ws.alive:
-                raise ConnectionError("الاتصال مقطوع")
-            s.ws._send(2, urllib.parse.quote(t).encode())
-        else:
-            s.ws.send_text(t)
-
-    def send(s, action, message=None, ns=None):
-        d = {"action": action, "token": s.auth["token"], "ns": ns or s._ns()}
-        if message is not None:
-            d["message"] = message
-        s._raw(json.dumps(d, separators=(",", ":")))
-        return d["ns"]
-
-    # ---------- الاستقبال ----------
-    def _on_text(s, t):
-        s._msg(t)
-
-    def _on_bin(s, b):
-        try:
-            s._msg(b.decode("utf-8"))
-        except UnicodeDecodeError:
-            pass
-
-    def _msg(s, t):
-        t_rx = time.time()
-        t = t.strip()
-        if t[:1] == "%":
-            t = urllib.parse.unquote(t)
-        try:
-            d = json.loads(t)
-        except ValueError:
-            return
-        s.n_msgs += 1
-        for it in d if isinstance(d, list) else [d]:
-            if isinstance(it, dict) and it.get("action"):
-                s._event(it["action"], it.get("message"), t_rx, it.get("ns"))
-
-    def _event(s, name, data, t_rx, ns=None):
-        name = str(name)
-        s.by_action[name] = s.by_action.get(name, 0) + 1
-        smp = s.samples.setdefault(name, [])
-        if len(smp) < 2:
-            smp.append(redact(json.dumps(data, default=str))[:1200])
-        try:
-            if name == "multipleAction":
-                for it in (data or {}).get("actions") or [] if isinstance(data, dict) else []:
-                    if isinstance(it, dict) and it.get("action"):
-                        s._event(it["action"], it.get("message"), t_rx, it.get("ns"))
-            elif name == "ping":
-                s._raw(json.dumps({"action": "pong", "message": data if isinstance(data, dict) else {}, "token": s.auth["token"], "ns": ns or s._ns()}))
-            elif name == "profile":
-                s._profile(data)
-            elif name in ("balance", "balance_updated", "changeBalance", "updateBalance"):
-                s._balance_eo(data)
-            elif name == "assets":
-                s._assets(data)
-            elif name == "candles":
-                s._stream(data)
-            elif name == "assetHistoryCandles":
-                s._history(data)
-            elif name in ("buySuccessful", "openTradeSuccessful", "buyOption", "openOption"):
-                s._order_ok(data, ns)
-            elif name in ("optionFinished", "closeTradeSuccessful", "closeOption", "optionClosed"):
-                s._order_close(data)
-            elif name == "error":
-                s._error(data, ns)
-        except Exception as e:
-            s.err = "%s: %s" % (name, e)
-
-    def _error(s, d, ns):
-        txt = (d.get("reason") or d.get("message") or d.get("error") or json.dumps(d, default=str)) if isinstance(d, dict) else str(d)
-        with s.lk:
-            o = next((x for x in s.orders if ns is not None and str(x.get("rid")) == str(ns)), None)
-        if o is not None:
-            if o["status"] == "sent" and o.get("alt") and not o.get("retried"):   # صيغة الصفقة الثانية (المكتبات تختلف بحقل الانتهاء)
-                o["retried"] = True
-                try:
-                    s.send("buyOption", o.pop("alt"), ns=o["rid"])
-                    return
-                except Exception:
-                    pass
-            if o["status"] == "sent":
-                o.update(status="rejected", msg=redact(str(txt))[:200])
-                ORDER_EVENTS.append(o)
-            return
-        if not s.authed and (ns in s.ns_auth or re.search(r"(?i)token|auth|login|session|unauthori", str(txt))):
-            s.unauth = True
-            s.rej_txt = redact(str(txt))[:120]
-            s.err = "المنصة رفضت التوكن"
-        elif s.authed and re.search(r"(?i)token|unauthori|not.?auth", str(txt)):
-            s.authed = False
-            s.err = "المنصة قطعت الجلسة — يعيد الاتصال"
-            if s.ws is not None:
-                s.ws.close()
-
-    def _profile(s, d):
-        if not isinstance(d, dict):
-            return
-        p = d.get("profile") if isinstance(d.get("profile"), dict) else d
-        if not any(k in p for k in ("demo_balance", "real_balance", "id", "uid", "balance", "is_demo")) and not isinstance(d.get("balances"), list):
-            return
-        first = not s.authed
-        s.authed, s.err = True, ""
-        if first:
-            s.t_auth = time.time()
-        key = "real_balance" if s.real_seen else "demo_balance"
-        b = _num(p.get(key))
-        if b is None and isinstance(d.get("balances"), list):
-            b = next((_num(x.get("amount")) for x in d["balances"] if isinstance(x, dict) and x.get("type") == ("real" if s.real_seen else "demo")), None)
-        if b is None and p.get("is_demo") in (0, 1) and (p["is_demo"] == 0) == s.real_seen:
-            b = _num(p.get("balance"))
-        if b is not None:
-            s.balance = b
-        if first:
-            if not s.catalog:
-                try:
-                    s.send("assets", {"mode": ["vanilla"], "subscribeMode": ["vanilla"]})
-                except Exception:
-                    pass
-            s.refresh_watch(force=True)
-
-    def _balance_eo(s, d):
-        if isinstance(d, dict):
-            dm = d.get("is_demo")
-            if dm is None or (dm in (0, "0", False)) == s.real_seen:
-                b = _num(d.get("balance", d.get("amount")))
-                if b is not None:
-                    s.balance = b
-
-    def _assets(s, data):
-        items = data.get("assets") if isinstance(data, dict) else data
-        changed = False
-        for it in items if isinstance(items, list) else []:
-            if not isinstance(it, dict) or it.get("id") is None:
-                continue
-            raw = str(it.get("symbol") or it.get("name") or it["id"])
-            nm = str(it.get("name") or raw)
-            otc = bool(it.get("is_otc")) or "otc" in (raw + " " + nm).lower()
-            base = re.sub(r"(?i)[^A-Za-z0-9]|otc", "", raw).upper() or str(it["id"])
-            sym = base + ("_otc" if otc else "")
-            pay = None
-            for k in ("profit", "profit_percent", "payout", "profitRate"):
-                v = _num(it.get(k))
-                if v:
-                    pay = v
-                    break
-            if pay is None and isinstance(it.get("rates"), list):
-                ps = [_num(r.get("profit")) for r in it["rates"] if isinstance(r, dict) and _num(r.get("profit"))]
-                pay = max(ps) if ps else None
-            if pay is not None:
-                pay = pay / 100.0 if pay > 1 else pay
-                pay = pay if 0 < pay <= 1 else None
-            act = it.get("is_active", it.get("is_open", it.get("active", True)))
-            if it.get("is_closed") or it.get("closed"):
-                act = False
-            s.catalog[sym] = {"id": sym, "name": nm.replace("(OTC)", "OTC").strip() + (" OTC" if otc and "otc" not in nm.lower() else ""),
-                              "pay": pay, "open": bool(act) and act not in (0, "0"), "eo_id": int(it["id"]) if str(it["id"]).isdigit() else it["id"],
-                              "step": int(_num(it.get("expiration_step"), 0) or 0), "max_exp": int(_num(it.get("expiration_max_seconds"), 0) or 0)}
-            s.ids[sym] = s.catalog[sym]["eo_id"]
-            s.syms[str(s.catalog[sym]["eo_id"])] = sym
-            changed = True
-        if changed and s.authed:
-            s.refresh_watch()
-
-    def _sym_of(s, d):
-        aid = d.get("assetId", d.get("assetid", d.get("asset_id", d.get("asset"))))
-        return s.syms.get(str(aid)) if aid is not None else None
-
-    def _stream(s, data):
-        for blk in data if isinstance(data, list) else [data]:
-            if not isinstance(blk, dict):
-                continue
-            sym = s._sym_of(blk)
-            cs = blk.get("candles") if isinstance(blk.get("candles"), list) else [blk] if "v" in blk else []
-            if not sym:
-                continue
-            best = None
-            for c in cs:
-                if not isinstance(c, dict) or _num(c.get("t")) is None:
-                    continue
-                tf = _num(c.get("tf"), 0) or 0
-                if best is None or tf < best[0] or (tf == best[0] and _num(c["t"]) >= best[1]):
-                    best = (tf, _num(c["t"]), c.get("v"))
-            if best is None:
-                continue
-            tf, t0, v = best
-            px = _num(v[3] if isinstance(v, list) and len(v) >= 4 else v[-1] if isinstance(v, list) and v else v)
-            if px is None:
-                continue
-            t0 = t0 / 1000.0 if t0 > 1e11 else t0
-            tt = max(t0, min(CLOCK.now(), t0 + tf - 0.01)) if tf else t0
-            last, _ = s.ser(sym).last()
-            if last is not None and tt <= last:
-                tt = last + 0.001
-            s.tick(sym, tt, px)
-
-    def _hist_ticks(s, d):
-        out = []
-        for blk in d.get("candles") or [] if isinstance(d, dict) else []:
-            if not isinstance(blk, dict):
-                continue
-            tf = int(_num(blk.get("tf"), 5) or 5)
-            for per in blk.get("periods") or []:
-                if not isinstance(per, list) or len(per) < 2 or not isinstance(per[1], list):
-                    continue
-                t = _num(per[0])
-                if t is None:
-                    continue
-                for i, row in enumerate(per[1]):
-                    if not isinstance(row, list) or len(row) < 4 or any(_num(x) is None for x in row[:4]):
-                        continue
-                    o, h, l, c = (_num(x) for x in row[:4])
-                    t0 = t + i * tf
-                    m1, m2 = (h, l) if c < o else (l, h)
-                    out += [(t0, o), (t0 + tf * 0.33, m1), (t0 + tf * 0.66, m2), (t0 + tf * 0.99, c)]
-        return sorted(out)
-
-    def _history(s, d):
-        if not isinstance(d, dict):
-            return
-        sym = s._sym_of(d)
-        if not sym:
-            return
-        ticks = s._hist_ticks(d)
-        deep = s.deep.get(sym)
-        if deep is not None and not deep["ev"].is_set():
-            deep["ticks"] = ticks
-            deep["ev"].set()
-            return
-        if ticks:
-            s.ser(sym).merge(ticks)
-            HIST_ARRIVED.append(sym)
-
-    def _hist_req(s, sym, t_end, n=1000, tf=5):
-        aid = s.ids.get(sym)
-        if aid is None:
-            return False
-        t_end = int(t_end) - int(t_end) % tf
-        s.send("assetHistoryCandles", {"assetid": aid, "periods": [[t_end - n * tf, t_end]], "timeframes": [tf]})
-        return True
-
-    def fetch_deep(s, sym, hours=6.0, stop=None):
-        t_end = int(srv())
-        target = t_end - int(hours * 3600)
-        got, pages = 0, 0
-        while t_end > target and pages < 400 and s.alive() and not (stop and stop()):
-            pages += 1
-            ev = threading.Event()
-            s.deep[sym] = {"ev": ev, "ticks": []}
-            try:
-                if not s._hist_req(sym, t_end):
-                    break
-            except Exception:
-                break
-            if not ev.wait(10):
-                break
-            ticks = [tp for tp in s.deep[sym]["ticks"] if tp[0] < t_end + 5]
-            if not ticks:
-                break
-            archive_ticks(sym, ticks, "po")
-            got += len(ticks)
-            first = min(t for t, _ in ticks)
-            if first >= t_end:
-                break
-            t_end = int(first)
-            time.sleep(0.3)
-        s.deep.pop(sym, None)
-        return got
-
-    def refresh_watch(s, force=False):
-        w = s.pick_watch() or PO_DEFAULT_ASSETS[:WATCH_N]
-        new = [a for a in w if a in s.ids and (force or a not in s.subs)]
-        if w == s.watch and not new:
-            return
-        s.watch = w
-        s.subs = list(set(s.subs) | set(new))
-        if new:
-            threading.Thread(target=s._subscribe, args=(new,), daemon=True).start()
-
-    def _subscribe(s, assets):
-        try:
-            ids = [s.ids[a] for a in assets if a in s.ids]
-            if ids:
-                s.send("subscribeCandles", {"assets": [{"id": i, "timeframes": [0, 5]} for i in ids], "modes": ["vanilla"]})
-            for a in assets:
-                if a in s.ids and time.time() - s.hist_req.get(a, 0) > 600:
-                    s.hist_req[a] = time.time()
-                    s._hist_req(a, srv(), 1000)
-                    time.sleep(0.3)
-        except Exception as e:
-            s.err = "اشتراك: %s" % e
-
-    # ---------- الصفقات ----------
-    def buy(s, sym, sig, amount, dur, why=""):
-        ns = s._ns()
-        now = int(srv())
-        c = s.catalog.get(sym) or {}
-        step = c.get("step") or 0
-        exp = now + int(dur)
-        if step > 1:
-            exp = -(-exp // step) * step
-        if c.get("max_exp") and exp - now > c["max_exp"]:
-            exp = now + c["max_exp"]
-        o = {"id": secrets.token_hex(4), "sym": sym, "asset": s.name_of(sym), "sig": sig, "amount": float(amount), "dur": int(dur),
-             "t": srv(), "exp": float(exp), "status": "sent", "msg": "", "pid": None, "rid": ns, "why": why}
-        typ, dm = ("call" if sig == "BUY" else "put"), (0 if s.real_seen else 1)
-        aid = s.ids.get(sym)
-        msg = {"type": typ, "amount": float(amount), "assetid": aid, "strike_time": now, "expiration_time": int(exp), "is_demo": dm, "rateIndex": 1}
-        o["alt"] = {"type": typ, "amount": float(amount), "assetid": aid, "strike_time": now, "is_demo": dm,
-                    "expiration_shift": max(1, int(exp - now)), "ratePosition": 0}
-        with s.lk:
-            s.orders.appendleft(o)
-        o["real"] = bool(s.real_seen)
-        if aid is None:
-            o.update(status="rejected", msg="السوق مو موجود بقائمة المنصة")
-        elif not s.authed or not s.alive():
-            o.update(status="rejected", msg="مو متصل بالمنصة الحين")
-        else:
-            o["sent_at"] = time.time()
-            try:
-                s.send("buyOption", msg, ns=ns)
-            except Exception as e:
-                o.update(status="rejected", msg="تعذّر الإرسال: %s" % e)
-        return o
-
-    def _trades(s, d):
-        if not isinstance(d, dict):
-            return []
-        for k in ("trades", "options"):
-            if isinstance(d.get(k), list):
-                return [x for x in d[k] if isinstance(x, dict)]
-        for k in ("trade", "option"):
-            if isinstance(d.get(k), dict):
-                return [d[k]]
-        return [d]
-
-    def _match(s, tr, ns=None, strict=False):
-        with s.lk:
-            if ns is not None:
-                o = next((x for x in s.orders if str(x.get("rid")) == str(ns)), None)
-                if o is not None:
-                    return o
-            pid = tr.get("id")
-            if pid is not None:
-                o = next((x for x in s.orders if x.get("pid") is not None and str(x["pid"]) == str(pid)), None)
-                if o is not None:
-                    return o
-            if strict:
-                return None
-            a_ = s.syms.get(str(tr.get("asset_id", tr.get("assetid", tr.get("assetId")))))
-            am = _num(tr.get("amount"))
-            for x in s.orders:
-                if x["status"] == "sent" and time.time() - x.get("sent_at", 0) < 15 and (a_ is None or a_ == x["sym"]) and (am is None or abs(am - x["amount"]) < 1e-6):
-                    return x
-            return None
-
-    def _order_ok(s, d, ns=None):
-        for tr in s._trades(d):
-            o = s._match(tr, ns)
-            if o is None or o["status"] != "sent":
-                continue
-            o.update(status="accepted", pid=tr.get("id"), open_price=_num(tr.get("strike_rate", tr.get("open_rate", tr.get("rate")))))
-            et = _num(tr.get("exp_time", tr.get("expiration_time")))
-            if et:
-                o["exp"] = et / 1000.0 if et > 1e11 else et
-            o["rtt"] = round(1000 * (time.time() - o.get("sent_at", time.time())))
-            ORDER_EVENTS.append(o)
-
-    def _order_close(s, d):
-        for tr in s._trades(d):
-            if tr.get("id") is None:
-                continue
-            o = s._match(tr, strict=True)
-            if o is None:
-                continue
-            st = str(tr.get("status", tr.get("result", ""))).lower()
-            cp = next((_num(tr.get(k)) for k in ("close_rate", "closePrice", "price", "p") if _num(tr.get(k)) is not None), None)
-            wa = next((_num(tr.get(k)) for k in ("win_amount", "result_amount", "resultAmount", "profit") if _num(tr.get(k)) is not None), None)
-            profit = None
-            if st in ("win", "won", "profit"):
-                profit = (wa - o["amount"]) if wa and wa > o["amount"] else wa
-            elif st in ("loss", "lose", "lost"):
-                profit = -o["amount"]
-            elif st in ("draw", "equal", "tie", "return"):
-                profit = 0.0
-            o.update(closed=True)
-            if cp is not None:
-                o["close_price"] = cp
-            if profit is not None:
-                o["profit"] = profit
-
-
-def eo_check(ssid=None, wait=12):
-    """🔎 فحص الاتصال بـ Expert Option خطوة بخطوة."""
-    out = []
-    add = out.append
-    try:
-        urllib.request.urlopen(urllib.request.Request("https://www.google.com/generate_204", headers={"User-Agent": "Mozilla/5.0"}), timeout=8)
-        add("✅ الإنترنت شغّال")
-    except Exception as e:
-        add("❌ الإنترنت: %s" % str(e)[:80])
-    auth = None
-    if ssid:
-        try:
-            auth = eo_auth(ssid)
-            add("✅ التوكن مقروء — نوع الحساب: %s · طوله %d" % ("حقيقي 💵" if auth["is_demo"] == 0 else "تجريبي 🧪", len(auth["token"])))
-        except ValueError as e:
-            add("❌ التوكن: %s" % e)
-    reach = []
-    for url in EO_URLS:
-        h = urllib.parse.urlsplit(url).hostname
-        try:
-            ws = WSClient(url, {"Origin": EO_ORIGIN, "User-Agent": PO_UA}, timeout=10)
-            ws.connect()
-            ws.close()
-            add("✅ %s — اتصال %s" % (h, ws.how))
-            reach.append(url)
-        except Exception as e:
-            add("❌ %s — %s" % (h, redact(str(e))[:140]))
-    if not reach:
-        add("\n⛔ ولا سيرفر وصلناه: مزوّد الإنترنت حاجب المنصة، أو جدار حماية يمنع بايثون. شغّل VPN أو اسمح لـ Python بجدار الحماية.")
-    elif auth:
-        f = EOFeed(ssid, urls=reach, connect=False, pref={}, on_pref=lambda: None)
-        f.connect(wait)
-        add(("✅ الدخول نجح على %s — الرصيد: %s" % (urllib.parse.urlsplit(f.url).hostname, f.balance if f.balance is not None else "ينتظر"))
-            if f.authed else "❌ الدخول: %s" % redact(f.err)[:300])
-        f.close()
-    else:
-        add("ℹ️ السيرفرات توصل — الحين اربط حسابك (/link ← 📧 دخول بالإيميل) وأعد الفحص.")
-    return "\n".join(out)
 
 
 HIST_ARRIVED = deque(maxlen=50)   # أسواق وصل تاريخها (يتعلم منه فورًا)
@@ -3455,7 +2796,7 @@ def save_settings():
             json.dump({"ver": 40, "limits_v54": True, "settings": {k: globals()[k] for k in SETTINGS},
                        "telegram": {"token": TG_TOKEN, "chat": TG_CHAT, "admins": TG_ADMINS},
                        "app": {"tunnel": TUNNEL, "public_url": PUBLIC_URL},
-                       "pocket": {"ssid": PO_SSID, "pref": PO_PREF}, "platform": PLATFORM[0]},
+                       "pocket": {"ssid": PO_SSID, "pref": PO_PREF}},
                       f, ensure_ascii=False, indent=1)
     except OSError as e:
         print("تعذّر حفظ الإعدادات:", e)
@@ -3474,8 +2815,6 @@ def load_settings():
                 apply_setting(k, v)
     if not d.get("limits_v54"):          # 5.4: «بدون حد» صار الأساس (طلبك) — مرة وحدة، وبعدها اللي تختاره ينحفظ
         LIMITS_MIGRATE[0] = True
-    if d.get("platform") in ("pocket", "expert") and not os.environ.get("ZP_PLATFORM") and "--expert" not in sys.argv and "--pocket" not in sys.argv:
-        PLATFORM[0] = d["platform"]
     poc = d.get("pocket") or {}
     if not os.environ.get("PO_SSID") and poc.get("ssid"):
         globals()["PO_SSID"] = str(poc["ssid"]).strip()
@@ -3712,7 +3051,7 @@ def acc_conn_loop(acc):
             if acc.feed is None:
                 acc.reconnect, acc.conn = False, "يتصل بالمنصة…"
                 try:
-                    f = make_feed(acc.ssid, pref=acc.pref, on_pref=lambda a=acc: user_save(a))
+                    f = POFeed(acc.ssid, pref=acc.pref, on_pref=lambda a=acc: user_save(a))
                 except ValueError as e:
                     acc.conn, acc.err, acc.need_ssid = "التوكن غلط", str(e), True
                     acc.tries += 1
@@ -3847,7 +3186,7 @@ def _json_get(url, timeout=3):
 
 FILL_JS = r"""(function(e,p){function put(el,v){var d=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value');d.set.call(el,v);
 el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));}
-var em=document.querySelector('input[name=email],input[type=email],input[name=login],input[name=username]'),pw=document.querySelector('input[name=password],input[type=password]');
+var em=document.querySelector('input[name=email],input[type=email]'),pw=document.querySelector('input[name=password],input[type=password]');
 if(!em||!pw)return 'noform';put(em,e);put(pw,p);
 var b=(pw.form&&pw.form.querySelector('button[type=submit],input[type=submit]'))||document.querySelector('form button[type=submit]');
 if(b){b.click();return 'sent'}if(pw.form){pw.form.submit();return 'sent'}return 'filled';})(%s,%s)"""
@@ -3866,12 +3205,11 @@ def po_browser_login(mode="demo", email="", password="", headless=False, timeout
     exe = exe or find_browser()
     if not exe:
         return {"ok": False, "msg": "ما لقيت متصفح Edge أو Chrome بالجهاز — ثبّت واحد منهم، أو الصق رسالة auth يدوي"}
-    eo = PLATFORM[0] == "expert"
-    site = site or ("expertoption.com" if eo else "pocketoption.com")
+    site = site or "pocketoption.com"
     want = 0 if mode == "real" else 1
     port, prof = _free_port(), po_profile_dir(profile)
     os.makedirs(prof, exist_ok=True)
-    url0 = start_url or (EO_APP if eo else PO_CABINET["real" if want == 0 else "demo"])
+    url0 = start_url or PO_CABINET["real" if want == 0 else "demo"]
     args = [exe, "--remote-debugging-port=%d" % port, "--remote-allow-origins=*", "--user-data-dir=" + prof, "--no-first-run",
             "--no-default-browser-check", "--disable-features=Translate", "--window-size=1150,860", "--new-window"]
     if headless or hidden:                       # hidden = نافذة عادية بس مخفية (للاختبار)
@@ -3901,18 +3239,6 @@ def po_browser_login(mode="demo", email="", password="", headless=False, timeout
             return {"ok": False, "msg": "ما قدرت أتصل بالمتصفح"}
 
         def on_ev(m, p):
-            if eo:                                 # Expert Option: التوكن داخل أي رسالة يرسلها الموقع لسيرفره
-                d = (p.get("response") or {}).get("payloadData") or ""
-                if d[:1] == "%":
-                    d = urllib.parse.unquote(d)
-                if m == "Network.webSocketFrameSent" and not got["auth"]:
-                    mt = re.search(r'"token"\s*:\s*"([A-Za-z0-9]{16,128})"', d)
-                    if mt:
-                        got["auth"], got["t"], got["ok"], got["bad"] = eo_ssid(mt.group(1), want == 1), time.time(), False, False
-                elif m == "Network.webSocketFrameReceived" and got["auth"]:
-                    if re.search(r'"action"\s*:\s*"profile"', d[:200]):
-                        got["ok"] = True
-                return
             if m == "Network.webSocketFrameSent":
                 d = (p.get("response") or {}).get("payloadData") or ""
                 if d.startswith('42["auth"'):
@@ -3937,11 +3263,9 @@ def po_browser_login(mode="demo", email="", password="", headless=False, timeout
                 return {"ok": False, "msg": "انقفلت نافذة الدخول قبل ما يكتمل"}
             if got["auth"] and (got["ok"] or time.time() - got["t"] > 6) and not got["bad"]:
                 try:
-                    a = plat_auth(got["auth"])
+                    a = po_auth(got["auth"])
                 except ValueError:
                     a = None
-                if a and eo:
-                    return {"ok": True, "ssid": got["auth"], "msg": "التقطت الدخول ✓ (%s)" % ("حقيقي" if want == 0 else "تجريبي")}
                 if a and a.get("isDemo") == want:
                     return {"ok": True, "ssid": got["auth"], "msg": "التقطت الدخول ✓ (%s)" % ("حقيقي" if want == 0 else "تجريبي")}
                 if a and moved < 2:                # الموقع فتح الحساب الثاني ← ننقله للمطلوب
@@ -3972,7 +3296,7 @@ def po_browser_login(mode="demo", email="", password="", headless=False, timeout
                                             "سجّل دخول مرة من متصفح الكمبيوتر اللي عليه البوت، أو الصق رسالة auth يدوي"}
             if headless and "/login" in href:
                 return {"ok": False, "msg": "انتهى تسجيل الدخول بالمتصفح — لازم تدخل مرة ثانية", "need_login": True}
-            if (("app." in href or "/app" in href) if eo else "/cabinet" in href) and not got["auth"] and moved == 0 and time.time() - got.get("tc", time.time()) > 12:
+            if "/cabinet" in href and not got["auth"] and moved == 0 and time.time() - got.get("tc", time.time()) > 12:
                 got["tc"] = time.time()
                 cdp.call("Page.reload")
             got.setdefault("tc", time.time())
@@ -4055,12 +3379,12 @@ def link_account(acc, raw, wait=45):
     """يربط توكن بوكت بالحساب وينتظر الرد الحقيقي من المنصة."""
     ss = str(raw or "").strip()
     try:
-        plat_auth(ss)
+        po_auth(ss)
     except ValueError as e:
         return {"ok": False, "msg": str(e)}
     if not acc.can_trade():
         return {"ok": False, "msg": "حسابك لسا ما انقبل"}
-    nouid = "" if PLATFORM[0] == "expert" or po_auth(ss).get("uid") else ("\n⚠️ اللي لصقته فيه التوكن بس بدون رقم حسابك (uid) — المنصة غالبًا ترفضه. "
+    nouid = "" if po_auth(ss).get("uid") else ("\n⚠️ اللي لصقته فيه التوكن بس بدون رقم حسابك (uid) — المنصة غالبًا ترفضه. "
                                                 "الأسهل: زر «🔑 دخول تلقائي» (تسجّل دخول بإيميلك والبوت يجيب كل شي)، أو الصق رسالة 42[\"auth\",{...}] كاملة.")
     t0 = acc.tries
     acc.ssid, acc.pref, acc.need_ssid, acc.err = ss, {}, False, ""
@@ -4213,8 +3537,6 @@ class TGBot:
                 raise e
 
     def call(s, method, params):
-        if PLATFORM[0] == "expert" and isinstance(params, dict):
-            params = {k: (brand(v) if k in ("text", "caption") and isinstance(v, str) else v) for k, v in params.items()}
         s.q.append((method, params))
         s.ev.set()
         if s.sync:
@@ -5927,7 +5249,7 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def _send(s, code, body, ctype="application/json; charset=utf-8", extra=None):
-        b = body if isinstance(body, bytes) else brand(body).encode("utf-8")
+        b = body if isinstance(body, bytes) else body.encode("utf-8")
         s.send_response(code)
         s.send_header("Content-Type", ctype)
         s.send_header("Content-Length", str(len(b)))
@@ -6618,7 +5940,7 @@ def main():
     url = "http://localhost:%d" % port
     if "--no-browser" not in sys.argv:          # الصفحة أول شي — والباقي يحمّل وراها
         threading.Thread(target=webbrowser.open, args=(url,), daemon=True).start()
-    print(brand("✅ Zintchi Pocket %s جاهز خلال %.1f ثانية — الصفحة: %s %s" % (VERSION, time.time() - t_start, url, "(محاكاة)" if SIM else "")) + (" · المنصة: Expert Option" if PLATFORM[0] == "expert" else ""))
+    print("✅ Zintchi Pocket %s جاهز خلال %.1f ثانية — الصفحة: %s %s" % (VERSION, time.time() - t_start, url, "(محاكاة)" if SIM else ""))
     print("الحسابات: %d · تيليجرام: %s" % (len(ACCOUNTS), "شغّال" if TG_TOKEN else "غير مربوط (من الصفحة ← الإعدادات)"))
     start_tg()
     threading.Thread(target=loop, daemon=True).start()
@@ -6749,262 +6071,6 @@ def _fake_po_server(got, ev):
     srv_.daemon_threads = True
     threading.Thread(target=srv_.serve_forever, daemon=True).start()
     return srv_, "ws://127.0.0.1:%d/socket.io/?EIO=4&transport=websocket" % srv_.server_address[1]
-
-
-def _fake_eo_server(got, ev):
-    """سيرفر وهمي بنفس بروتوكول Expert Option (JSON على WebSocket — نص، أو ثنائي مُرمّز للنسخ القديمة)."""
-    import socketserver
-
-    def ws_send(sock, data, op):
-        b = data.encode() if isinstance(data, str) else data
-        hdr = bytes([0x80 | op]) + (bytes([len(b)]) if len(b) < 126 else bytes([126]) + struct.pack(">H", len(b)) if len(b) < 65536 else bytes([127]) + struct.pack(">Q", len(b)))
-        sock.sendall(hdr + b)
-
-    ASSETS = [{"id": 245, "symbol": "EURUSD", "name": "EUR/USD OTC", "is_otc": 1, "profit": 86, "is_active": 1, "expiration_step": 5},
-              {"id": 142, "symbol": "EURUSD", "name": "EUR/USD", "profit": 0.79, "is_active": 1},
-              {"id": 250, "symbol": "GBPUSD_OTC", "name": "GBP/USD (OTC)", "rates": [{"profit": 88}], "is_active": 1},
-              {"id": 160, "symbol": "BTCUSD", "name": "Bitcoin", "profit": 70, "is_active": 0}]
-
-    class H(socketserver.BaseRequestHandler):
-        def handle(self):
-            sk = self.request
-            buf = b""
-            while b"\r\n\r\n" not in buf:
-                buf += sk.recv(4096)
-            hdrs = dict(l.split(": ", 1) for l in buf.decode().split("\r\n")[1:] if ": " in l)
-            got.append(("origin", hdrs.get("Origin")))
-            acc = base64.b64encode(hashlib.sha1((hdrs["Sec-WebSocket-Key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()).decode()
-            sk.sendall(("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n\r\n" % acc).encode())
-            rest = b""
-            ctx = {"demo": 1, "bin": False}
-
-            def rd(n):
-                nonlocal rest
-                while len(rest) < n:
-                    c = sk.recv(65536)
-                    if not c:
-                        raise ConnectionError()
-                    rest += c
-                o, rest = rest[:n], rest[n:]
-                return o
-
-            def out(action, message, ns=None):
-                t = json.dumps({"action": action, "message": message, "ns": ns})
-                if ctx["bin"]:
-                    ws_send(sk, urllib.parse.quote(t).encode(), 2)
-                else:
-                    ws_send(sk, t, 1)
-
-            def one(m):
-                a, ns, msg = m.get("action"), m.get("ns"), m.get("message") or {}
-                tok = m.get("token") or ""
-                if a not in ("ping",) and "badtok" in tok:
-                    out("error", {"reason": "Token is invalid"}, ns)
-                    return
-                if a == "setContext":
-                    ctx["demo"] = msg.get("is_demo")
-                    got.append(("ctx", msg.get("is_demo")))
-                elif a == "multipleAction":
-                    for x in msg.get("actions") or []:
-                        one(x)
-                elif a == "profile":
-                    out("profile", {"profile": {"id": 77, "demo_balance": 10000, "real_balance": 55.5, "currency": "USD"}}, ns)
-                elif a == "assets":
-                    out("assets", {"assets": ASSETS}, ns)
-                elif a == "subscribeCandles":
-                    got.append(("sub", [x["id"] for x in msg["assets"]]))
-                    for x in msg["assets"]:
-                        for k in range(3):
-                            now = time.time()
-                            out("candles", {"assetId": x["id"], "candles": [{"tf": 5, "t": int(now) // 5 * 5, "v": [1.08, 1.081, 1.079, 1.0805 + 0.0001 * k]},
-                                                                           {"tf": 0, "t": now, "v": 1.0805 + 0.0001 * k}]})
-                elif a == "assetHistoryCandles":
-                    (t0, t1), = msg["periods"]
-                    tf = msg["timeframes"][0]
-                    rows = [[1.08, 1.0802, 1.0799, 1.0801] for _ in range(int((t1 - t0) // tf))]
-                    out("assetHistoryCandles", {"assetId": msg["assetid"], "candles": [{"tf": tf, "periods": [[t0, rows]]}]}, ns)
-                elif a == "buyOption":
-                    got.append(("order", msg))
-                    if msg["amount"] == 13:
-                        out("error", {"reason": "ERROR_AMOUNT_LOW"}, ns)
-                    elif msg["amount"] == 12 and "expiration_time" in msg:
-                        out("error", {"reason": "ERROR_EXPIRATION_INVALID"}, ns)
-                    else:
-                        tid = 900000 + len(got)
-                        ex = msg.get("expiration_time") or msg["strike_time"] + msg.get("expiration_shift", 60)
-                        out("buySuccessful", {"trade": {"id": tid, "asset_id": msg["assetid"], "amount": msg["amount"], "type": msg["type"],
-                                                        "strike_rate": 1.08, "exp_time": ex, "is_demo": msg["is_demo"]}}, ns)
-                        out("optionFinished", {"trades": [{"id": tid, "status": "win" if msg["type"] == "call" else "loss",
-                                                           "win_amount": round(msg["amount"] * 1.86, 2), "close_rate": 1.081}]})
-            try:
-                while True:
-                    h = rd(2)
-                    op, ln = h[0] & 0x0F, h[1] & 0x7F
-                    if ln == 126:
-                        ln = struct.unpack(">H", rd(2))[0]
-                    elif ln == 127:
-                        ln = struct.unpack(">Q", rd(8))[0]
-                    mk = rd(4)
-                    d = bytes(b ^ mk[i % 4] for i, b in enumerate(rd(ln)))
-                    if op == 8:
-                        return
-                    if op == 1 and ev.get("binonly"):
-                        continue
-                    ctx["bin"] = op == 2
-                    t = d.decode()
-                    if t[:1] == "%":
-                        t = urllib.parse.unquote(t)
-                    got.append(("in", t))
-                    try:
-                        one(json.loads(t))
-                    except ValueError:
-                        pass
-            except Exception:
-                return
-
-    srv_ = socketserver.ThreadingTCPServer(("127.0.0.1", 0), H)
-    srv_.daemon_threads = True
-    threading.Thread(target=srv_.serve_forever, daemon=True).start()
-    return srv_, "ws://127.0.0.1:%d/" % srv_.server_address[1]
-
-
-def _test_expert(check, tmp):
-    """🟦 Expert Option: نفس البوت، طبقة الاتصال بس."""
-    old_plat = PLATFORM[0]
-    PLATFORM[0] = "expert"
-    old_urls = EO_URLS[:]
-    TOK = "0123456789abcdef0123456789abcdef"
-    got, ev = [], {}
-    srv_, url = _fake_eo_server(got, ev)
-    try:
-        a = eo_auth(TOK)
-        check(a == {"token": TOK, "is_demo": 1}, "Expert: التوكن بس = تجريبي")
-        check(eo_auth(TOK + " real")["is_demo"] == 0 and eo_auth(TOK + " حقيقي")["is_demo"] == 0, "Expert: كلمة real/حقيقي = الحساب الحقيقي")
-        check(eo_auth('{"action":"setContext","message":{"is_demo":0},"token":"%s","ns":1}' % TOK) == {"token": TOK, "is_demo": 0},
-              "Expert: يقرأ رسالة الموقع نفسها (التوكن ونوع الحساب)")
-        check(eo_auth(urllib.parse.quote('{"action":"profile","token":"%s"}' % TOK))["token"] == TOK, "Expert: الرسائل المُرمّزة")
-        check(eo_auth(eo_ssid(TOK, False))["is_demo"] == 0, "Expert: الحفظ والقراءة")
-        for bad in ("", "hello world", '{"x":1}', "abc"):
-            try:
-                eo_auth(bad)
-                check(False, "Expert: نص بدون توكن ← رفض")
-            except ValueError:
-                pass
-        check(TOK not in redact('{"token":"%s"}' % TOK) and TOK not in redact("tok " + TOK), "Expert: التوكن ما يظهر بالسجلات")
-        check(eo_url_ok("wss://fr24g1eu.expertoption.com/") and not eo_url_ok("wss://evil.com/") and not eo_url_ok("ws://fr24g1eu.expertoption.com/"),
-              "Expert: التوكن ينرسل لسيرفرات المنصة الرسمية بس")
-        check(brand("افتح pocketoption.com ← Pocket Option ← بوكت") == "افتح expertoption.com ← Expert Option ← إكسبرت", "Expert: النصوص باسم المنصة")
-        check(isinstance(make_feed(TOK, connect=False), EOFeed), "Expert: البوت يختار اتصال Expert Option")
-
-        # الاتصال الكامل بسيرفر وهمي بنفس البروتوكول
-        f = EOFeed(TOK, urls=[url], wait=5, pref={}, on_pref=lambda: None)
-        check(f.authed and f.balance == 10000 and ("ctx", 1) in got and ("origin", EO_ORIGIN) in got, "Expert: دخل الحساب التجريبي (setContext) والرصيد وصل")
-        check(f.catalog.get("EURUSD_otc", {}).get("pay") == 0.86 and f.catalog["EURUSD"]["pay"] == 0.79 and f.catalog["GBPUSD_otc"]["pay"] == 0.88
-              and f.catalog["BTCUSD"]["open"] is False and f.ids["EURUSD_otc"] == 245, "Expert: الأسواق والعائد (OTC وعادي) بنفس أسماء البوت")
-        for _ in range(60):
-            if f.fresh("EURUSD_otc", 30) and f.ser("EURUSD_otc").hist:
-                break
-            time.sleep(0.1)
-        check(f.watch[:2] == ["GBPUSD_otc", "EURUSD_otc"] and any(k == "sub" and 245 in v for k, v in got), "Expert: يراقب الأعلى عائدًا ويشترك بأسعارها")
-        check(f.fresh("EURUSD_otc", 30), "Expert: الأسعار اللحظية توصل")
-        check(len(f.ser("EURUSD_otc").hist) > 1000, "Expert: تاريخ الشموع وصل")
-        o = f.buy("EURUSD_otc", "BUY", 10, 60)
-        for _ in range(50):
-            if o.get("closed"):
-                break
-            time.sleep(0.1)
-        om = [m for k, m in got if k == "order"][-1]
-        check(om["type"] == "call" and om["assetid"] == 245 and om["is_demo"] == 1 and om["expiration_time"] - om["strike_time"] in range(60, 66),
-              "Expert: أمر الشراء (call، السوق، تجريبي، المدة)")
-        check(o["status"] == "accepted" and o["open_price"] == 1.08 and o.get("closed") and abs(o["profit"] - 8.6) < 0.01 and o["close_price"] == 1.081,
-              "Expert: الصفقة انقبلت والنتيجة وصلت (ربح %.2f)" % (o.get("profit") or 0))
-        o2 = f.buy("EURUSD_otc", "SELL", 10, 30)
-        for _ in range(50):
-            if o2.get("closed"):
-                break
-            time.sleep(0.1)
-        check(o2.get("closed") and o2["profit"] == -10, "Expert: البيع والخسارة")
-        o3 = f.buy("EURUSD_otc", "BUY", 13, 60)
-        for _ in range(30):
-            if o3["status"] != "sent":
-                break
-            time.sleep(0.1)
-        o4 = f.buy("EURUSD_otc", "BUY", 12, 60)
-        for _ in range(30):
-            if o4["status"] == "accepted":
-                break
-            time.sleep(0.1)
-        check(o3["status"] == "rejected" and "AMOUNT" in o3["msg"], "Expert: رفض المنصة يوصل")
-        check(o4["status"] == "accepted" and "expiration_shift" in [m for k, m in got if k == "order"][-1], "Expert: لو رفضت صيغة الانتهاء يجرب الصيغة الثانية بنفسه")
-        check(f.buy("NOPE_otc", "BUY", 5, 60)["status"] == "rejected", "Expert: سوق مو موجود ← ما يرسل")
-        n_deep = f.fetch_deep("EURUSD_otc", hours=0.5)
-        check(n_deep > 1000, "Expert: يجيب تاريخ أقدم للأرشيف (%d)" % n_deep)
-        f.close()
-
-        fr = EOFeed(TOK + " real", urls=[url], wait=5, pref={}, on_pref=lambda: None)
-        check(fr.authed and fr.real_seen and fr.balance == 55.5 and ("ctx", 0) in got, "Expert: الحساب الحقيقي (setContext=0) ورصيده")
-        fr.close()
-        fb = EOFeed("badtok" + "0" * 26, urls=[url], wait=3, pref={}, on_pref=lambda: None)
-        check(not fb.authed and fb.unauth and "رفضت" in fb.err, "Expert: توكن مرفوض ← يقول بوضوح")
-        fb.close()
-        ev["binonly"] = True
-        pref = {}
-        fx = EOFeed(TOK, urls=[url], wait=2, pref=pref, on_pref=lambda: None)
-        check(fx.authed and fx.binmode and pref.get("v") == 1, "Expert: لو السيرفر يبي الصيغة الثنائية القديمة يتحول لها بنفسه ويتذكرها")
-        fx.close()
-        ev.pop("binonly")
-
-        if find_browser():     # 📧 الدخول بالإيميل: متصفح حقيقي ← صفحة دخول ← التطبيق يتصل بالسيرفر الوهمي ← البوت يلتقط التوكن
-            import http.server as _hs
-            _tb = "fedcba9876543210fedcba9876543210"
-            _app = ("<html><body>app<script>var w=new WebSocket(%s);w.onopen=function(){"
-                    "w.send(JSON.stringify({action:'setContext',message:{is_demo:1},token:'%s',ns:1}));"
-                    "w.send(JSON.stringify({action:'profile',token:'%s',ns:2}));};</script></body></html>") % (json.dumps(url), _tb, _tb)
-            _login = ("<html><body><form id=f><input name=email type=email><input name=password type=password><button type=submit>go</button></form>"
-                      "<script>document.getElementById('f').onsubmit=function(ev){ev.preventDefault();"
-                      "location.href=(this.email.value=='me@x.com'&&this.password.value=='pw#1')?'/app/':'/login/?bad=1';};</script></body></html>")
-
-            class _HH(_hs.BaseHTTPRequestHandler):
-                def do_GET(self):
-                    b_ = (_app if self.path.startswith("/app") else _login).encode()
-                    self.send_response(200)
-                    self.send_header("Content-Type", "text/html")
-                    self.end_headers()
-                    self.wfile.write(b_)
-
-                def log_message(self, *a_):
-                    pass
-            _hsrv = _hs.ThreadingHTTPServer(("127.0.0.1", 0), _HH)
-            threading.Thread(target=_hsrv.serve_forever, daemon=True).start()
-            _base = "http://127.0.0.1:%d" % _hsrv.server_address[1]
-            _prof0 = globals()["po_profile_dir"]
-            _tmpd = os.path.join(tmp, "eo_browser")
-            globals()["po_profile_dir"] = lambda key="": os.path.join(_tmpd, "u_" + key) if key else _tmpd
-            try:
-                _r = po_browser_login("real", "me@x.com", "pw#1", timeout=40, start_url=_base + "/login/", site="127.0.0.1", hidden=True, profile="55")
-                check(_r["ok"] and eo_auth(_r["ssid"]) == {"token": _tb, "is_demo": 0},
-                      "Expert 📧: متصفح حقيقي عبّى البريد وكلمة السر والبوت التقط التوكن (للحساب الحقيقي المطلوب)")
-                _r2 = po_browser_login("demo", "me@x.com", "wrong", timeout=40, start_url=_base + "/login/", site="127.0.0.1", hidden=True)
-                check(not _r2["ok"], "Expert 📧: كلمة سر غلط ← يقول ما قبل الدخول (ما يعلق)")
-            finally:
-                globals()["po_profile_dir"] = _prof0
-                _hsrv.shutdown()
-
-        # الربط بالحساب كامل (نفس مسار تيليجرام والصفحة)
-        EO_URLS[:] = [url]
-        acc = Account("eo1", "tester", "admin")
-        ACCOUNTS[acc.uid] = acc
-        r = link_account(acc, TOK, wait=20)
-        check(r["ok"] and "التجريبي" in r["msg"] and acc.feed is not None and isinstance(acc.feed, EOFeed), "Expert: ربط الحساب من البوت يدخل ويتصل")
-        acc.dead = True
-        time.sleep(0.6)
-        ACCOUNTS.pop(acc.uid, None)
-        txt = po_check(TOK)
-        check("✅ التوكن مقروء" in txt and "الدخول نجح" in txt, "Expert: فحص الاتصال")
-    finally:
-        EO_URLS[:] = old_urls
-        PLATFORM[0] = old_plat
-        srv_.shutdown()
 
 
 def _mk(cs):
@@ -7847,9 +6913,6 @@ def run_tests():
 
     # 13) أكثر من شخص + بوت تيليجرام + التطبيق داخل تيليجرام + الاستنتاج
     _test_multi(check, an12, br)
-
-    # 13.5) 🟦 Expert Option: نفس البوت على منصة ثانية (سيرفر وهمي بنفس البروتوكول)
-    _test_expert(check, tmp)
 
     # 14) 🧠 نظام الذكاء الذاتي: اختباراته الكاملة + الربط مع البوت (التنفيذ الحقيقي عبر place، تيليجرام، الأرشيف، الصفحة)
     _test_ai(check, tmp)
