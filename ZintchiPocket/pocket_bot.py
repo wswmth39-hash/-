@@ -51,7 +51,7 @@ try:
 except Exception:
     pass
 
-VERSION = "5.3.1"
+VERSION = "5.3.2"
 
 # ============ الإعدادات (تتغير من الصفحة، وتنحفظ في settings.json) ============
 PORT = 8000
@@ -2916,6 +2916,7 @@ class Account:
                 "err": s.err, "need_ssid": s.need_ssid and s.can_trade(), "linked": bool(s.ssid) or SIM, "authed": s.authed(),
                 "balance": f.balance if f is not None else None, "real_seen": bool(f is not None and f.real_seen), "real": s.is_real(), "real_ok": bool(s.get("REAL_OK")),
                 "auto": bool(s.get("AUTO")), "risk": s.risk["why"], "open": len(s.open), "tg": s.is_tg,
+                "blogin": (BLOGIN.get(s.uid) or {}).get("msg", ""),
                 "settings": {k: s.get(k) for k in USER_KEYS}}
 
 
@@ -3027,6 +3028,8 @@ def acc_conn_loop(acc):
                 time.sleep(0.5)
                 continue
             if not acc.ssid:
+                if _bg_relogin(acc):
+                    continue
                 acc.conn, acc.need_ssid = "ينتظر ربط الحساب", True
                 time.sleep(1)
                 continue
@@ -3043,6 +3046,9 @@ def acc_conn_loop(acc):
                     time.sleep(3)
                     continue
                 acc.err = f.err
+                if not f.authed and f.unauth and _bg_relogin(acc):
+                    f.close()
+                    continue
                 if not f.authed:
                     f.close()
                     acc.conn, acc.need_ssid = "ما دخل", f.unauth
@@ -3078,6 +3084,259 @@ def acc_conn_loop(acc):
     acc.feed = None
 
 
+# ============ 🔑 دخول تلقائي بالحساب (بدون نسخ توكن) ============
+# البوت يفتح صفحة دخول Pocket Option بمتصفح Edge/Chrome اللي بجهازك (نافذة حقيقية للموقع الرسمي)،
+# تسجّل دخول ببريدك وكلمة السر (أو البوت يعبيها لك)، والبوت يلتقط رسالة الدخول الكاملة (التوكن + رقم الحساب) بنفسه
+# عن طريق أداة المطوّر المدمجة بالمتصفح (DevTools Protocol) — على جهازك بس (127.0.0.1)، وما يرسل شي لأي مكان ثاني.
+# بعدها المتصفح يبقى مسجّل دخول بملف خاص بالبوت (po_browser)، فلما التوكن ينتهي البوت يجدّده بنفسه بالخلفية.
+PO_SITE = "https://pocketoption.com"
+PO_LOGIN_URL = PO_SITE + "/en/login/"
+PO_CABINET = {"demo": PO_SITE + "/en/cabinet/demo-quick-high-low/", "real": PO_SITE + "/en/cabinet/quick-high-low/"}
+BLOGIN = {}          # حالة الدخول التلقائي لكل حساب: uid ← {"busy", "msg", "ok", "t"}
+BLOGIN_LK = threading.Lock()
+
+
+def po_profile_dir():
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), "po_browser")
+
+
+def find_browser():
+    """Edge (موجود بكل ويندوز 10/11) أو Chrome — أو المسار بمتغير ZP_BROWSER."""
+    c = [os.environ.get("ZP_BROWSER", "")]
+    if os.name == "nt":
+        for base in (os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"), os.environ.get("ProgramFiles", r"C:\Program Files"),
+                     os.environ.get("LOCALAPPDATA", "")):
+            c += [os.path.join(base, "Microsoft", "Edge", "Application", "msedge.exe"),
+                  os.path.join(base, "Google", "Chrome", "Application", "chrome.exe")]
+    elif sys.platform == "darwin":
+        c += ["/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+              "/Applications/Chromium.app/Contents/MacOS/Chromium"]
+    c += [shutil.which(n) or "" for n in ("msedge", "microsoft-edge", "google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "chrome")]
+    c += ["/opt/pw-browsers/chromium-1243/chrome-linux64/chrome"]
+    return next((x for x in c if x and os.path.isfile(x)), None)
+
+
+def _free_port():
+    sk = socket.socket()
+    sk.bind(("127.0.0.1", 0))
+    pt = sk.getsockname()[1]
+    sk.close()
+    return pt
+
+
+class CDP:
+    """عميل صغير لأداة مطوّر المتصفح (Chrome DevTools Protocol) — محلي بس."""
+
+    def __init__(s, ws_url, on_event=None):
+        u = urllib.parse.urlsplit(ws_url)
+        if u.hostname not in ("127.0.0.1", "localhost"):
+            raise ValueError("CDP محلي بس")
+        s.n, s.res, s.cv, s.on_event = 0, {}, threading.Condition(), on_event
+        s.ws = WSClient(ws_url, {}, on_text=s._on, timeout=10)
+        s.ws.connect()
+
+    def _on(s, t):
+        try:
+            m = json.loads(t)
+        except ValueError:
+            return
+        if "id" in m:
+            with s.cv:
+                s.res[m["id"]] = m
+                s.cv.notify_all()
+        elif s.on_event:
+            s.on_event(m.get("method", ""), m.get("params") or {})
+
+    def call(s, method, params=None, timeout=10):
+        with s.cv:
+            s.n += 1
+            i = s.n
+        s.ws.send_text(json.dumps({"id": i, "method": method, "params": params or {}}))
+        t_end = time.time() + timeout
+        with s.cv:
+            while i not in s.res and time.time() < t_end and s.ws.alive:
+                s.cv.wait(0.2)
+            return s.res.pop(i, {}).get("result")
+
+    def close(s):
+        s.ws.close()
+
+
+def _json_get(url, timeout=3):
+    return json.loads(urllib.request.urlopen(url, timeout=timeout).read().decode("utf-8"))
+
+
+FILL_JS = r"""(function(e,p){function put(el,v){var d=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value');d.set.call(el,v);
+el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));}
+var em=document.querySelector('input[name=email],input[type=email]'),pw=document.querySelector('input[name=password],input[type=password]');
+if(!em||!pw)return 'noform';put(em,e);put(pw,p);
+var b=(pw.form&&pw.form.querySelector('button[type=submit],input[type=submit]'))||document.querySelector('form button[type=submit]');
+if(b){b.click();return 'sent'}if(pw.form){pw.form.submit();return 'sent'}return 'filled';})(%s,%s)"""
+
+
+def po_browser_login(mode="demo", email="", password="", headless=False, timeout=600, status=None, start_url=None, site=None, exe=None,
+                     hidden=False):
+    """يفتح المتصفح على موقع المنصة ويلتقط رسالة auth الكاملة لما تسجّل دخول. يرجع {"ok", "ssid", "msg"}.
+    mode: demo / real — لو الموقع فتح الحساب الثاني ينقله للمطلوب. site/start_url للاختبار بس."""
+    say = status or (lambda m: None)
+    exe = exe or find_browser()
+    if not exe:
+        return {"ok": False, "msg": "ما لقيت متصفح Edge أو Chrome بالجهاز — ثبّت واحد منهم، أو الصق رسالة auth يدوي"}
+    site = site or "pocketoption.com"
+    want = 0 if mode == "real" else 1
+    port, prof = _free_port(), po_profile_dir()
+    os.makedirs(prof, exist_ok=True)
+    url0 = start_url or PO_CABINET["real" if want == 0 else "demo"]
+    args = [exe, "--remote-debugging-port=%d" % port, "--remote-allow-origins=*", "--user-data-dir=" + prof, "--no-first-run",
+            "--no-default-browser-check", "--disable-features=Translate", "--window-size=1150,860", "--new-window"]
+    if headless or hidden:                       # hidden = نافذة عادية بس مخفية (للاختبار)
+        args += ["--headless=new", "--disable-gpu"]
+    if not hasattr(os, "geteuid") or os.geteuid() == 0:
+        args += ["--no-sandbox"] if os.name != "nt" else []
+    try:
+        proc = subprocess.Popen(args + [url0], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError as e:
+        return {"ok": False, "msg": "ما قدرت أفتح المتصفح: %s" % e}
+    got = {"auth": None, "ok": False, "bad": False, "t": 0.0}
+    cdp = None
+    try:
+        tgt = None
+        for _ in range(100):
+            try:
+                pages = [t for t in _json_get("http://127.0.0.1:%d/json" % port) if t.get("type") == "page"]
+                tgt = next((t for t in pages if site in (t.get("url") or "")), None) or (pages[0] if pages else None)
+                if tgt and tgt.get("webSocketDebuggerUrl"):
+                    break
+            except Exception:
+                pass
+            if proc.poll() is not None:
+                return {"ok": False, "msg": "المتصفح انقفل قبل ما يفتح (لو Edge مفتوح بنفس الملف قفله وجرب)"}
+            time.sleep(0.15)
+        if not tgt:
+            return {"ok": False, "msg": "ما قدرت أتصل بالمتصفح"}
+
+        def on_ev(m, p):
+            if m == "Network.webSocketFrameSent":
+                d = (p.get("response") or {}).get("payloadData") or ""
+                if d.startswith('42["auth"'):
+                    got["auth"], got["t"], got["ok"], got["bad"] = d, time.time(), False, False
+            elif m == "Network.webSocketFrameReceived" and got["auth"]:
+                d = (p.get("response") or {}).get("payloadData") or ""
+                if "successauth" in d[:80]:
+                    got["ok"] = True
+                elif "NotAuthorized" in d[:80]:
+                    got["bad"] = True
+        cdp = CDP(tgt["webSocketDebuggerUrl"], on_ev)
+        cdp.call("Network.enable")
+        cdp.call("Page.enable")
+        if not headless:
+            cdp.call("Page.bringToFront")
+            say("🔑 فتحت نافذة Pocket Option — سجّل دخول بحسابك (البريد وكلمة السر)، وأنا ألتقط الدخول بنفسي.")
+        else:
+            cdp.call("Page.reload")             # عشان نلتقط رسالة الدخول من أولها
+        filled, moved, t_end = False, 0, time.time() + timeout
+        while time.time() < t_end:
+            if proc.poll() is not None or not cdp.ws.alive:
+                return {"ok": False, "msg": "انقفلت نافذة الدخول قبل ما يكتمل"}
+            if got["auth"] and (got["ok"] or time.time() - got["t"] > 6) and not got["bad"]:
+                try:
+                    a = po_auth(got["auth"])
+                except ValueError:
+                    a = None
+                if a and a.get("isDemo") == want:
+                    return {"ok": True, "ssid": got["auth"], "msg": "التقطت الدخول ✓ (%s)" % ("حقيقي" if want == 0 else "تجريبي")}
+                if a and moved < 2:                # الموقع فتح الحساب الثاني ← ننقله للمطلوب
+                    moved += 1
+                    got["auth"] = None
+                    say("↪️ أنقل للحساب %s…" % ("الحقيقي" if want == 0 else "التجريبي"))
+                    cdp.call("Page.navigate", {"url": start_url or PO_CABINET["real" if want == 0 else "demo"]})
+            href = ((cdp.call("Runtime.evaluate", {"expression": "location.href", "returnByValue": True}, 5) or {}).get("result") or {}).get("value") or ""
+            if "/login" in href and email and password and not filled:
+                time.sleep(1.5)
+                r = ((cdp.call("Runtime.evaluate", {"expression": FILL_JS % (json.dumps(email), json.dumps(password)), "returnByValue": True}) or {})
+                     .get("result") or {}).get("value")
+                filled = r in ("sent", "filled")
+                say("✍️ عبّيت البريد وكلمة السر — لو طلع لك تحقق (كابتشا) كمّله بالنافذة." if filled else "✍️ سجّل دخول بالنافذة.")
+            if headless and "/login" in href:
+                return {"ok": False, "msg": "انتهى تسجيل الدخول بالمتصفح — لازم تدخل مرة ثانية", "need_login": True}
+            if "/cabinet" in href and not got["auth"] and moved == 0 and time.time() - got.get("tc", time.time()) > 12:
+                got["tc"] = time.time()
+                cdp.call("Page.reload")
+            got.setdefault("tc", time.time())
+            time.sleep(1)
+        return {"ok": False, "msg": "انتهى الوقت وما سجّلت دخول"}
+    except Exception as e:
+        return {"ok": False, "msg": "خطأ بالدخول التلقائي: %s" % redact(str(e))[:150]}
+    finally:
+        if cdp is not None:
+            try:
+                cdp.call("Browser.close", timeout=3)
+            except Exception:
+                pass
+            cdp.close()
+        try:
+            proc.wait(5)
+        except Exception:
+            proc.kill()
+
+
+def acc_auto_login(acc, mode=None, email="", password="", headless=False, notify=None):
+    """دخول تلقائي لحساب: يلتقط التوكن ويربطه. يشتغل بخيط لحاله، والحالة تظهر بالصفحة وتيليجرام."""
+    mode = mode or kv_get("po_auto:" + acc.uid) or "demo"
+    st = BLOGIN.setdefault(acc.uid, {})
+    with BLOGIN_LK:
+        if st.get("busy"):
+            return {"ok": False, "msg": "فيه دخول تلقائي شغّال الحين"}
+        st.update(busy=True, ok=False, msg="⏳ يفتح المتصفح…", t=time.time())
+
+    def say(m):
+        st["msg"] = m
+        if notify:
+            notify(m)
+    try:
+        r = po_browser_login(mode, email, password, headless=headless, timeout=120 if headless else 600, status=say)
+        if r["ok"]:
+            kv_set("po_auto:" + acc.uid, mode)
+            say("🔗 يربط الحساب…")
+            lr = link_account(acc, r["ssid"])
+            r = {"ok": lr["ok"], "msg": ("✅ " if lr["ok"] else "❌ ") + lr["msg"]}
+        else:
+            r["msg"] = "❌ " + r["msg"]
+        say(r["msg"])
+        st["ok"] = r["ok"]
+        return r
+    finally:
+        st["busy"] = False
+
+
+def auto_refresh_ok(acc):
+    """التجديد التلقائي بالخلفية: لو دخل تلقائي قبل (ملف المتصفح موجود) وما جربنا آخر 10 دقايق."""
+    if SIM or not kv_get("po_auto:" + acc.uid) or not os.path.isdir(po_profile_dir()) or not find_browser():
+        return False
+    st = BLOGIN.setdefault(acc.uid, {})
+    if st.get("busy") or time.time() - st.get("bg", 0) < 600:
+        return False
+    st["bg"] = time.time()
+    return True
+
+
+def _bg_relogin(acc):
+    """التوكن انتهى/انرفض ← لو سبق ودخل تلقائي: يجدده بالخلفية من المتصفح (مسجّل دخول) بدون ما يسألك."""
+    if not auto_refresh_ok(acc):
+        return False
+    acc.conn = "🔑 يجدد الدخول تلقائي…"
+    r = po_browser_login(kv_get("po_auto:" + acc.uid) or "demo", headless=True, timeout=90)
+    if r.get("ok"):
+        acc.ssid, acc.pref, acc.err, acc.need_ssid = r["ssid"], {}, "", False
+        user_save(acc)
+        print("[po] %s: تجدد الدخول تلقائي" % acc.uid)
+        return True
+    acc.err = (acc.err + " · " if acc.err else "") + "التجديد التلقائي: " + r.get("msg", "")
+    if r.get("need_login"):
+        acc.err += " — اضغط «🔑 دخول تلقائي» وسجّل دخول مرة"
+    return False
+
+
 def link_account(acc, raw, wait=45):
     """يربط توكن بوكت بالحساب وينتظر الرد الحقيقي من المنصة."""
     ss = str(raw or "").strip()
@@ -3087,6 +3346,8 @@ def link_account(acc, raw, wait=45):
         return {"ok": False, "msg": str(e)}
     if not acc.can_trade():
         return {"ok": False, "msg": "حسابك لسا ما انقبل"}
+    nouid = "" if po_auth(ss).get("uid") else ("\n⚠️ اللي لصقته فيه التوكن بس بدون رقم حسابك (uid) — المنصة غالبًا ترفضه. "
+                                                "الأسهل: زر «🔑 دخول تلقائي» (تسجّل دخول بإيميلك والبوت يجيب كل شي)، أو الصق رسالة 42[\"auth\",{...}] كاملة.")
     t0 = acc.tries
     acc.ssid, acc.pref, acc.need_ssid, acc.err = ss, {}, False, ""
     user_save(acc)
@@ -3102,9 +3363,9 @@ def link_account(acc, raw, wait=45):
                 if real and not acc.get("REAL_OK"):
                     msg += "\n⚠️ هذا حساب حقيقي: البوت ما بيتداول فيه لين توافق بنفسك (زر «أوافق» بالرئيسية أو /real)."
                 return {"ok": True, "real": real, "msg": msg}
-            return {"ok": False, "msg": acc.err or "المنصة رفضت التوكن"}
+            return {"ok": False, "msg": (acc.err or "المنصة رفضت التوكن") + nouid}
         time.sleep(0.2)
-    return {"ok": False, "msg": "حفظته — يحاول يدخل الحين (شوف الحالة)"}
+    return {"ok": False, "msg": "حفظته — يحاول يدخل الحين (شوف الحالة)" + nouid}
 
 
 def data_feed():
@@ -3438,6 +3699,13 @@ class TGBot:
         scr = None
         if k == "home":
             scr = s.scr_home(acc)
+        elif k == "pl" and len(p) > 1 and acc.role == "admin":
+            if not find_browser():
+                toast = "ما لقيت Edge أو Chrome بجهاز البوت"
+            else:
+                toast = "🔑 يفتح نافذة الدخول على جهاز البوت…"
+                threading.Thread(target=acc_auto_login, args=(acc, "real" if p[1] == "real" else "demo"),
+                                 kwargs={"notify": lambda m, a=acc: s.send(a.uid, m)}, daemon=True).start()
         elif k == "pochk":
             toast = "🔎 أفحص… (لين دقيقة)"
             threading.Thread(target=s._pocheck, args=(acc,), daemon=True).start()
@@ -3738,7 +4006,12 @@ class TGBot:
              "🔐 أحذف رسالتك فورًا بعد ما أقرأها. ولا تسوي تسجيل خروج من الموقع بعد الربط.") % st
         if acc.err and not acc.authed():
             t += "\n\n⚠️ آخر خطأ: <code>%s</code>" % html_esc(redact(acc.err)[:300])
-        return t, [[B("🔎 فحص الاتصال", "pochk"), B("🔄 أعد المحاولة", "porc")], [B("⬅️ رجوع", "home")]]
+        kb = [[B("🔎 فحص الاتصال", "pochk"), B("🔄 أعد المحاولة", "porc")], [B("⬅️ رجوع", "home")]]
+        if acc.role == "admin" and not SIM:
+            t = ("🔑 <b>الأسهل:</b> اضغط «دخول تلقائي» ← تنفتح نافذة Pocket Option على جهاز البوت ← سجّل دخول بإيميلك ← "
+                 "البوت يجيب التوكن ورقم الحساب بنفسه ويتصل، ويجدّده لحاله بعدين.\n\n<b>أو يدوي:</b>\n") + t
+            kb.insert(0, [B("🔑 دخول تلقائي 🧪 تجريبي", "pl:demo"), B("🔑 💵 حقيقي", "pl:real")])
+        return t, kb
 
     def _pocheck(s, acc):
         rep = po_check(acc.ssid or None)
@@ -4700,6 +4973,18 @@ def handle_set(d, acc, full=True, local=True):
         return {"ok": False, "msg": "ما فيه حساب"}
     if "po" in d:
         return link_account(acc, (d["po"] or {}).get("ssid", ""))
+    if "pologin" in d:
+        q = d["pologin"] or {}
+        if not (local or acc.role == "admin"):
+            return {"ok": False, "msg": "الدخول التلقائي يفتح نافذة على جهاز البوت — للمسؤول بس. الصق رسالة auth يدوي."}
+        if not find_browser():
+            return {"ok": False, "msg": "ما لقيت متصفح Edge أو Chrome بالجهاز — ثبّت واحد، أو الصق رسالة auth يدوي"}
+        if (BLOGIN.get(acc.uid) or {}).get("busy"):
+            return {"ok": True, "msg": BLOGIN[acc.uid].get("msg", "شغّال…")}
+        mode = "real" if q.get("mode") == "real" else "demo"
+        threading.Thread(target=acc_auto_login, args=(acc, mode, str(q.get("email") or "")[:200], str(q.get("password") or "")[:200]),
+                         daemon=True).start()
+        return {"ok": True, "msg": "⏳ يفتح نافذة Pocket Option على هالجهاز… سجّل دخول فيها"}
     if "pocheck" in d:
         return {"ok": True, "msg": po_check(acc.ssid or None)}
     if "unlink" in d:
@@ -5057,6 +5342,18 @@ table{width:100%;border-collapse:collapse;font-size:13.5px}td,th{padding:7px 4px
  <div class="card hide" id="realOn"><div class="row"><span>💵 التداول بالحساب الحقيقي <b>مفعّل</b> بحدودك</span>
   <button class="btn-sell" onclick="realOk(false)">⛔ إيقاف</button></div></div>
  <div class="card hide" id="linkCard"><h2>🔗 اربط حساب Pocket Option (ديمو أو حقيقي)</h2>
+  <div style="background:#f3efff;border-radius:16px;padding:12px;margin-bottom:12px">
+   <b>🔑 الأسهل: دخول تلقائي بحسابك</b>
+   <div class="mut">يفتح موقع Pocket Option الرسمي بنافذة على هالجهاز ← تسجّل دخول عادي ← البوت يجيب التوكن ورقم الحساب بنفسه ويتصل. وبعدها يجدّد الدخول لحاله.</div>
+   <div class="row" style="gap:8px;flex-wrap:wrap;margin-top:8px">
+    <select id="blMode"><option value="demo">🧪 تجريبي (Demo)</option><option value="real">💵 حقيقي (Real)</option></select>
+    <input id="blE" type="email" placeholder="البريد (اختياري)" autocomplete="username" style="direction:ltr;width:190px">
+    <input id="blP" type="password" placeholder="كلمة السر (اختياري)" autocomplete="current-password" style="direction:ltr;width:160px">
+    <button class="btn-main" id="blB">🔑 دخول تلقائي</button></div>
+   <div class="mut" id="blS"></div>
+   <div class="mut" style="font-size:12px">البريد وكلمة السر (لو كتبتهم) ينكتبون بصفحة الموقع نفسها بس — ما ينحفظون ولا ينرسلون لأي مكان ثاني. لو تركتهم فاضيين تسجّل دخول بنفسك بالنافذة.</div>
+  </div>
+  <div class="mut" style="margin-bottom:6px"><b>أو يدوي:</b></div>
   <ol class="steps"><li>افتح pocketoption.com بالكمبيوتر وسجّل دخول، واختار الحساب (<b>Demo</b> أو <b>Real</b>).</li>
   <li><code>F12</code> ← Network ← WS ← حدّث <code>F5</code> ← اضغط <code>socket.io</code> ← Messages.</li>
   <li>اكتب <code>auth</code> بالفلتر ← كليك يمين على الرسالة ← Copy message ← الصقها تحت.</li></ol>
@@ -5152,7 +5449,7 @@ function render(){const d=D,me=d.me||{};
   $("hConn").textContent=d.sim?"🧪 وضع المحاكاة":me.authed?(me.real?"💵 متصل بالحساب الحقيقي":"🟢 متصل بالديمو"):me.need_ssid?"🔗 اربط حسابك عشان تبدأ":"🔴 "+(me.conn||"")+(me.err?" — "+me.err:"");
   $("auto").checked=!!me.auto;$("autoTx").innerHTML=me.auto?(me.risk?"⏸ "+esc(me.risk):"🤖 شغّال — يكمل لحاله حتى لو قفلت التطبيق"):"البوت يختار السوق والاتجاه والمدة ولحظة الدخول";
   const t=d.today;$("cN").textContent=t.n;$("cR").textContent=t.rate!=null?t.rate+"%":"—";$("cO").textContent=me.open||0;$("cP").textContent=money(t.pnl);$("cP").className=t.pnl>=0?"up":"dn";
-  $("linkCard").classList.toggle("hide",!(me.need_ssid||(!d.sim&&!me.authed)));
+  $("linkCard").classList.toggle("hide",!(me.need_ssid||(!d.sim&&!me.authed)));if(me.blogin)$("blS").textContent=me.blogin;
   $("realCard").classList.toggle("hide",!(me.real&&!me.real_ok));$("realOn").classList.toggle("hide",!(me.real&&me.real_ok));
   const h=d.hero;$("opp").innerHTML=h?`<h2>🎯 أقوى فرصة الحين <span class="mut">${esc(h.name)} · ${h.price??""}</span></h2>
    <div class="opph"><div class="ring" style="--p:${Math.round(h.conf)}"><b>${Math.round(h.conf)}%</b></div><div class="t"><span class="badge ${h.ok?h.dir:"NONE"}">${h.ok?(h.dir=="BUY"?"▲ شراء":"▼ بيع"):"⏸ انتظار"} · ${durL(h.h)}</span><div style="margin-top:6px"><b>${esc(h.head)}</b></div>${h.cverdict?`<div class="mut">🕯 ${esc(h.cverdict)}</div>`:""}</div></div>
@@ -5222,6 +5519,8 @@ $("unlink").onclick=async()=>{if(!confirm("تفصل حساب بوكت؟"))return
 $("linkB").onclick=async()=>{const v=$("ssid").value.trim();if(!v){$("linkM").textContent="الصق رسالة auth أو التوكن";return}
  $("linkM").textContent="⏳ يدخل المنصة ويتأكد… (لين 45 ثانية)";$("linkB").disabled=true;const r=await post({po:{ssid:v}});
  $("linkB").disabled=false;$("linkM").textContent=(r.ok?"✅ ":"❌ ")+r.msg;if(r.ok){$("ssid").value="";setTimeout(tick,800)}};
+$("blB").onclick=async()=>{$("blB").disabled=true;const r=await post({pologin:{mode:$("blMode").value,email:$("blE").value.trim(),password:$("blP").value}});
+ $("blP").value="";$("blS").textContent=(r.ok?"":"❌ ")+r.msg;setTimeout(()=>{$("blB").disabled=false},4000)};
 $("chkB").onclick=async()=>{$("chkB").disabled=true;$("chkR").classList.remove("hide");$("chkR").textContent="⏳ يفحص الاتصال بالمنصة… (لين دقيقة)";
  const r=await post({pocheck:1});$("chkB").disabled=false;$("chkR").textContent=r.msg||"تعذّر الفحص"};
 $("addU").onclick=async()=>{const r=await post({add:{name:$("newU").value}});toast(r.ok?"انضاف ✓":"❌ "+r.msg);if(r.ok){$("newU").value="";U=r.uid;try{localStorage.setItem("zp_u",U)}catch(_){}}tick()};
@@ -5755,6 +6054,18 @@ def _test_multi(check, an12, br):
             check(any("فحص الاتصال" in p_.get("text", "") and "فحص وهمي" in p_.get("text", "") for m, p_ in calls if m == "sendMessage"),
                   "زر «فحص الاتصال» بتيليجرام يرسل التقرير")
             check(handle_set({"pocheck": 1}, get_acc("111"), True, True)["msg"] == "✅ فحص وهمي للاختبار", "فحص الاتصال من الصفحة")
+            _fb, _al, _seen = globals()["find_browser"], globals()["acc_auto_login"], []
+            globals()["find_browser"] = lambda: "/x/msedge"
+            globals()["acc_auto_login"] = lambda a, mode=None, email="", password="", headless=False, notify=None: _seen.append((a.uid, mode, email, password))
+            try:
+                _rr = handle_set({"pologin": {"mode": "real", "email": "e@x.com", "password": "p"}}, get_acc("111"), True, True)
+                _ru = handle_set({"pologin": {"mode": "demo"}}, get_acc("222"), False, False)
+                bot.handle(cbq("111", "pl:demo"))
+                time.sleep(0.3)
+                check(_rr["ok"] and not _ru["ok"] and ("111", "real", "e@x.com", "p") in _seen and ("111", "demo", "", "") in _seen
+                      and not any(u == "222" for u, *_ in _seen), "زر «دخول تلقائي» بالصفحة وتيليجرام يشغّله (للمسؤول بس)")
+            finally:
+                globals()["find_browser"], globals()["acc_auto_login"] = _fb, _al
             bot.sync = _sync0
         finally:
             globals()["po_check"] = _pc
@@ -6092,6 +6403,48 @@ def run_tests():
     # 5) المنصة (سيرفر وهمي): دخول، أسعار، تاريخ، شراء/بيع بمدد مختلفة، رفض، حماية الحقيقي
     got, ev = [], {}
     srv_, url = _fake_po_server(got, ev)
+    if find_browser():          # 🔑 الدخول التلقائي: متصفح حقيقي يعبّي الدخول ← صفحة تتصل بالسيرفر الوهمي ← البوت يلتقط الرسالة الكاملة
+        import http.server as _hs
+        _ws = url
+        _cab = ("<html><body>cabinet<script>var w=new WebSocket(%s);w.onmessage=function(e){var t=e.data;if(typeof t!=='string')return;"
+                "if(t[0]=='0'&&t[1]!='4')w.send('40');else if(t.indexOf('40')==0)w.send('42[\"auth\",{\"session\":\"browser_sess_abc123\",\"isDemo\":1,"
+                "\"uid\":7777,\"platform\":2}]');};</script></body></html>") % json.dumps(_ws)
+        _login = ("<html><body><form id=f><input name=email type=email><input name=password type=password><button type=submit>go</button></form>"
+                  "<script>document.getElementById('f').onsubmit=function(ev){ev.preventDefault();var e=this.email.value,p=this.password.value;"
+                  "location.href=(e=='me@x.com'&&p=='pw#1')?'/cabinet/':'/login/?bad=1';};</script></body></html>")
+
+        class _HH(_hs.BaseHTTPRequestHandler):
+            def do_GET(self):
+                b = (_cab if self.path.startswith("/cabinet") else _login).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html")
+                self.end_headers()
+                self.wfile.write(b)
+
+            def log_message(self, *a):
+                pass
+        _hsrv = _hs.ThreadingHTTPServer(("127.0.0.1", 0), _HH)
+        threading.Thread(target=_hsrv.serve_forever, daemon=True).start()
+        _base = "http://127.0.0.1:%d" % _hsrv.server_address[1]
+        _prof0 = globals()["po_profile_dir"]
+        _tmpd = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".test_po_browser")
+        globals()["po_profile_dir"] = lambda: _tmpd
+        try:
+            _msgs = []
+            _r = po_browser_login("demo", "me@x.com", "pw#1", timeout=40, status=_msgs.append, start_url=_base + "/login/", site="127.0.0.1", hidden=True)
+            check(_r["ok"] and po_auth(_r["ssid"])["uid"] == 7777 and po_auth(_r["ssid"])["session"] == "browser_sess_abc123"
+                  and any("عبّيت" in m for m in _msgs), "🔑 دخول تلقائي: متصفح حقيقي عبّى البريد وكلمة السر والبوت التقط رسالة الدخول الكاملة (مع رقم الحساب)")
+            _r2 = po_browser_login("demo", timeout=8, start_url=_base + "/login/", site="127.0.0.1", headless=True)
+            check(not _r2["ok"] and _r2.get("need_login"), "التجديد بالخلفية: لو الجلسة انتهت يقول لازم تدخل مرة (ما يعلق)")
+            _r3 = po_browser_login("real", timeout=12, start_url=_base + "/cabinet/", site="127.0.0.1", hidden=True)
+            check(not _r3["ok"], "طلبت الحقيقي والموقع أعطى تجريبي ← ما يربط الغلط")
+            check("browser_sess_abc123" not in redact('x 42["auth",{"session":"browser_sess_abc123","uid":7777}]'), "رسالة الدخول الملتقطة ما تظهر بالسجلات")
+        finally:
+            globals()["po_profile_dir"] = _prof0
+            _hsrv.shutdown()
+            shutil.rmtree(_tmpd, ignore_errors=True)
+    else:
+        print("  (تخطيت اختبار الدخول التلقائي — ما فيه متصفح بهالجهاز)")
     old_ref = FEED_REF[0]
     try:
         f = POFeed(SSID, urls=[url], wait=5)
