@@ -309,6 +309,8 @@ def _run(check, tmp, smoke):
     check(security.LIMITS["ai_max_open"] == v0 + 1, "غير المسؤول ما يقدر يغيّر الحدود")
     check(not _try(lambda: c.st.exec("UPDATE limit_changes SET by='x'")) and not _try(lambda: c.st.exec("DELETE FROM limit_changes")),
           "سجل تغيير الحدود ما يتعدّل ولا ينحذف")
+    check(not c.agent("risk").audit()["paused"], "الخسائر المتتالية 0 = بدون توقف (الأساس)")
+    security.set_limit("ai_max_consec_losses", 4)
     for k in range(security.LIMITS["ai_max_consec_losses"]):
         c.st.exec("INSERT INTO live_signals (ts, strategy_id, sym, dir, h, result, mode, trade_id) VALUES (?,?,?,?,?,?,?,?)",
                   (9000 + k, sid, "X", "BUY", 60, "loss", "exec", "L%d" % k))

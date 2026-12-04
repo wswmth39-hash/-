@@ -174,6 +174,11 @@ class Research:
                 for fid, op, th, dr, why in outs:
                     if fid in fids:
                         ideas.append((why, {"tf": 60, "h": 60, "dir": dr, "conds": [{"f": fid, "p": {}, "op": op, "th": th}]}))
+        from .webintel import INDICATOR_LIB        # مؤشرات بناها بنفسه بعد ما قرأ عنها ← تصير لها فرضيات من المصادر الجديدة
+        for sid, (pat, _n, _c, outs) in INDICATOR_LIB.items():
+            if sid in fids and re.search(pat, text, re.I):
+                for op, th, dr, why in outs:
+                    ideas.append((why, {"tf": 60, "h": 60, "dir": dr, "conds": [{"f": sid, "p": {}, "op": op, "th": th}]}))
         for pat, lesson in LESSON_MAP:
             if re.search(pat, text):
                 lessons.append(lesson)

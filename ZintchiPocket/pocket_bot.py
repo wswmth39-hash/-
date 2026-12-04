@@ -51,7 +51,7 @@ try:
 except Exception:
     pass
 
-VERSION = "5.3.2"
+VERSION = "5.4"
 
 # ============ الإعدادات (تتغير من الصفحة، وتنحفظ في settings.json) ============
 PORT = 8000
@@ -64,11 +64,11 @@ WATCH_N = 6              # كم سوق يراقب ويتعلم منه بنفس �
 MIN_PAYOUT = 0.80        # ما يدخل سوق عائده أقل من هذا
 MIN_CONF = 0.57          # أقل نسبة نجاح متوقعة (بعد المعايرة) عشان يدخل
 MIN_EVAL = 250           # أقل عدد تقييمات حقيقية للمدة قبل ما يعتمد عليها
-MAX_OPEN = 1             # أقصى صفقات مفتوحة بنفس الوقت
-MAX_PER_HOUR = 12        # أقصى صفقات تلقائية بالساعة
-DAILY_STOP_LOSS = 50.0   # يوقف التلقائي لو خسارة اليوم وصلت هذا المبلغ ($)
-DAILY_TAKE_PROFIT = 100.0  # ويوقف لو ربح اليوم وصل هذا
-LOSS_STREAK_PAUSE = 3    # بعد هالعدد من الخسائر ورا بعض يرتاح
+MAX_OPEN = 0             # أقصى صفقات مفتوحة بنفس الوقت (0 = بدون حد)
+MAX_PER_HOUR = 0         # أقصى صفقات تلقائية بالساعة (0 = بدون حد)
+DAILY_STOP_LOSS = 0.0    # يوقف التلقائي لو خسارة اليوم وصلت هذا المبلغ ($) — 0 = بدون حد
+DAILY_TAKE_PROFIT = 0.0  # ويوقف لو ربح اليوم وصل هذا — 0 = بدون حد
+LOSS_STREAK_PAUSE = 0    # بعد هالعدد من الخسائر ورا بعض يرتاح — 0 = ما يرتاح
 PAUSE_MIN = 10           # دقايق الراحة
 TG_TOKEN = os.environ.get("TG_TOKEN", "")
 TG_CHAT = os.environ.get("TG_CHAT", "")
@@ -88,16 +88,16 @@ REAL_OK = False          # (لكل حساب) صاحب الحساب وافق عل
 
 SETTINGS = {   # الاسم: (النوع، أقل، أعلى، الوصف)
     "AUTO": (bool, None, None, "التداول التلقائي"),
-    "AMOUNT": (float, 1, 5000, "مبلغ الصفقة"),
+    "AMOUNT": (float, 1, 1000000, "مبلغ الصفقة"),
     "WATCH_N": (int, 1, 12, "عدد الأسواق المراقبة"),
     "MIN_PAYOUT": (float, 0.5, 0.99, "أقل عائد"),
     "MIN_CONF": (float, 0.52, 0.80, "أقل ثقة للدخول"),
     "MIN_EVAL": (int, 50, 5000, "أقل تقييمات قبل الاعتماد"),
-    "MAX_OPEN": (int, 1, 5, "أقصى صفقات مفتوحة"),
-    "MAX_PER_HOUR": (int, 1, 60, "أقصى صفقات بالساعة"),
-    "DAILY_STOP_LOSS": (float, 1, 100000, "حد الخسارة اليومي"),
-    "DAILY_TAKE_PROFIT": (float, 1, 100000, "هدف الربح اليومي"),
-    "LOSS_STREAK_PAUSE": (int, 1, 20, "خسائر متتالية قبل الراحة"),
+    "MAX_OPEN": (int, 0, 100000, "أقصى صفقات مفتوحة (0 = بدون حد)"),
+    "MAX_PER_HOUR": (int, 0, 100000, "أقصى صفقات بالساعة (0 = بدون حد)"),
+    "DAILY_STOP_LOSS": (float, 0, 100000000, "حد الخسارة اليومي (0 = بدون حد)"),
+    "DAILY_TAKE_PROFIT": (float, 0, 100000000, "هدف الربح اليومي (0 = بدون حد)"),
+    "LOSS_STREAK_PAUSE": (int, 0, 1000, "خسائر متتالية قبل الراحة (0 = بدون)"),
     "PAUSE_MIN": (int, 1, 240, "دقايق الراحة"),
     "TG_SIGNALS": (bool, None, None, "رسائل تيليجرام"),
     "MIN_AGREE": (float, 0.5, 0.9, "أقل اتفاق بين المحللين"),
@@ -2786,10 +2786,14 @@ def apply_setting(k, v):
     return True, "%s = %s" % (SETTINGS[k][3], r)
 
 
+UNLIMITED_KEYS = ("MAX_OPEN", "MAX_PER_HOUR", "DAILY_STOP_LOSS", "DAILY_TAKE_PROFIT", "LOSS_STREAK_PAUSE")
+LIMITS_MIGRATE = [False]
+
+
 def save_settings():
     try:
         with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
-            json.dump({"ver": 40, "settings": {k: globals()[k] for k in SETTINGS},
+            json.dump({"ver": 40, "limits_v54": True, "settings": {k: globals()[k] for k in SETTINGS},
                        "telegram": {"token": TG_TOKEN, "chat": TG_CHAT, "admins": TG_ADMINS},
                        "app": {"tunnel": TUNNEL, "public_url": PUBLIC_URL},
                        "pocket": {"ssid": PO_SSID, "pref": PO_PREF}},
@@ -2807,8 +2811,10 @@ def load_settings():
         return
     if (d.get("ver") or 0) >= 20:   # إعدادات النسخة القديمة ما تنقل — بس التوكنات
         for k, v in (d.get("settings") or {}).items():
-            if k in SETTINGS:
+            if k in SETTINGS and not (k in UNLIMITED_KEYS and not d.get("limits_v54")):
                 apply_setting(k, v)
+    if not d.get("limits_v54"):          # 5.4: «بدون حد» صار الأساس (طلبك) — مرة وحدة، وبعدها اللي تختاره ينحفظ
+        LIMITS_MIGRATE[0] = True
     poc = d.get("pocket") or {}
     if not os.environ.get("PO_SSID") and poc.get("ssid"):
         globals()["PO_SSID"] = str(poc["ssid"]).strip()
@@ -2971,7 +2977,13 @@ def users_load(start=True):
             pr, cf = json.loads(pref or "{}"), json.loads(cfg or "{}")
         except ValueError:
             pr, cf = {}, {}
-        ACCOUNTS[uid] = Account(uid, name, role or "user", ssid or "", pr, {k: v for k, v in cf.items() if k in USER_KEYS}, created)
+        ACCOUNTS[uid] = Account(uid, name, role or "user", ssid or "", pr, {k: v for k, v in cf.items() if k in USER_KEYS
+                                                                            and not (LIMITS_MIGRATE[0] and k in UNLIMITED_KEYS)}, created)
+        if LIMITS_MIGRATE[0]:
+            user_save(ACCOUNTS[uid])
+    if LIMITS_MIGRATE[0]:
+        LIMITS_MIGRATE[0] = False
+        save_settings()
     for a in TG_ADMINS:
         acc = ACCOUNTS.get(a) or user_add(a, "المسؤول", "admin", start=False)
         if acc.role != "admin":
@@ -3096,8 +3108,14 @@ BLOGIN = {}          # حالة الدخول التلقائي لكل حساب: u
 BLOGIN_LK = threading.Lock()
 
 
-def po_profile_dir():
-    return os.path.join(os.path.dirname(os.path.abspath(__file__)), "po_browser")
+def po_profile_dir(key=""):
+    """ملف متصفح منفصل لكل حساب صديق (جلسته وكوكيزه ما تختلط بحسابك)."""
+    base = os.path.join(os.path.dirname(os.path.abspath(__file__)), "po_browser")
+    return os.path.join(base, "u_" + re.sub(r"[^0-9A-Za-z_-]", "", key)) if key else base
+
+
+def acc_profile_key(acc):
+    return "" if acc.role == "admin" else acc.uid
 
 
 def find_browser():
@@ -3174,8 +3192,13 @@ var b=(pw.form&&pw.form.querySelector('button[type=submit],input[type=submit]'))
 if(b){b.click();return 'sent'}if(pw.form){pw.form.submit();return 'sent'}return 'filled';})(%s,%s)"""
 
 
+CODE_JS = r"""(function(v){var el=document.querySelector('input[autocomplete="one-time-code"],input[name*="code" i],input[name*="otp" i],input[name*="2fa" i],input[name*="token" i]');
+if(!el||el.offsetParent===null)return 'none';if(v===null)return 'has';var d=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value');d.set.call(el,v);
+el.dispatchEvent(new Event('input',{bubbles:true}));var b=(el.form&&el.form.querySelector('button[type=submit],input[type=submit]'));if(b)b.click();else if(el.form)el.form.submit();return 'sent';})(%s)"""
+
+
 def po_browser_login(mode="demo", email="", password="", headless=False, timeout=600, status=None, start_url=None, site=None, exe=None,
-                     hidden=False):
+                     hidden=False, profile="", ask_code=None):
     """يفتح المتصفح على موقع المنصة ويلتقط رسالة auth الكاملة لما تسجّل دخول. يرجع {"ok", "ssid", "msg"}.
     mode: demo / real — لو الموقع فتح الحساب الثاني ينقله للمطلوب. site/start_url للاختبار بس."""
     say = status or (lambda m: None)
@@ -3184,7 +3207,7 @@ def po_browser_login(mode="demo", email="", password="", headless=False, timeout
         return {"ok": False, "msg": "ما لقيت متصفح Edge أو Chrome بالجهاز — ثبّت واحد منهم، أو الصق رسالة auth يدوي"}
     site = site or "pocketoption.com"
     want = 0 if mode == "real" else 1
-    port, prof = _free_port(), po_profile_dir()
+    port, prof = _free_port(), po_profile_dir(profile)
     os.makedirs(prof, exist_ok=True)
     url0 = start_url or PO_CABINET["real" if want == 0 else "demo"]
     args = [exe, "--remote-debugging-port=%d" % port, "--remote-allow-origins=*", "--user-data-dir=" + prof, "--no-first-run",
@@ -3256,7 +3279,21 @@ def po_browser_login(mode="demo", email="", password="", headless=False, timeout
                 r = ((cdp.call("Runtime.evaluate", {"expression": FILL_JS % (json.dumps(email), json.dumps(password)), "returnByValue": True}) or {})
                      .get("result") or {}).get("value")
                 filled = r in ("sent", "filled")
-                say("✍️ عبّيت البريد وكلمة السر — لو طلع لك تحقق (كابتشا) كمّله بالنافذة." if filled else "✍️ سجّل دخول بالنافذة.")
+                got["tf"] = time.time()
+                say("✍️ عبّيت البريد وكلمة السر — لو طلع لك تحقق (كابتشا) كمّله بالنافذة." if filled and not hidden else
+                    "✍️ عبّيت البريد وكلمة السر — أنتظر الموقع…" if filled else "✍️ سجّل دخول بالنافذة.")
+            if filled and ask_code and not got.get("code_done") and time.time() - got.get("tf", time.time()) > 4:
+                has = ((cdp.call("Runtime.evaluate", {"expression": CODE_JS % "null", "returnByValue": True}, 5) or {}).get("result") or {}).get("value")
+                if has == "has":
+                    got["code_done"] = True
+                    code = ask_code()
+                    if code:
+                        cdp.call("Runtime.evaluate", {"expression": CODE_JS % json.dumps(str(code).strip()[:12]), "returnByValue": True})
+                        got["tf"] = time.time()
+                        say("🔢 كتبت الرمز — أنتظر الموقع…")
+            if hidden and filled and "/login" in href and time.time() - got.get("tf", time.time()) > 30:
+                return {"ok": False, "msg": "الموقع ما قبل الدخول: البريد/كلمة السر غلط، أو طلب تحقق (كابتشا/رمز) — "
+                                            "سجّل دخول مرة من متصفح الكمبيوتر اللي عليه البوت، أو الصق رسالة auth يدوي"}
             if headless and "/login" in href:
                 return {"ok": False, "msg": "انتهى تسجيل الدخول بالمتصفح — لازم تدخل مرة ثانية", "need_login": True}
             if "/cabinet" in href and not got["auth"] and moved == 0 and time.time() - got.get("tc", time.time()) > 12:
@@ -3280,7 +3317,7 @@ def po_browser_login(mode="demo", email="", password="", headless=False, timeout
             proc.kill()
 
 
-def acc_auto_login(acc, mode=None, email="", password="", headless=False, notify=None):
+def acc_auto_login(acc, mode=None, email="", password="", headless=False, notify=None, hidden=False, ask_code=None):
     """دخول تلقائي لحساب: يلتقط التوكن ويربطه. يشتغل بخيط لحاله، والحالة تظهر بالصفحة وتيليجرام."""
     mode = mode or kv_get("po_auto:" + acc.uid) or "demo"
     st = BLOGIN.setdefault(acc.uid, {})
@@ -3294,7 +3331,8 @@ def acc_auto_login(acc, mode=None, email="", password="", headless=False, notify
         if notify:
             notify(m)
     try:
-        r = po_browser_login(mode, email, password, headless=headless, timeout=120 if headless else 600, status=say)
+        r = po_browser_login(mode, email, password, headless=headless, timeout=120 if headless or hidden else 600, status=say,
+                             hidden=hidden, profile=acc_profile_key(acc), ask_code=ask_code)
         if r["ok"]:
             kv_set("po_auto:" + acc.uid, mode)
             say("🔗 يربط الحساب…")
@@ -3311,7 +3349,7 @@ def acc_auto_login(acc, mode=None, email="", password="", headless=False, notify
 
 def auto_refresh_ok(acc):
     """التجديد التلقائي بالخلفية: لو دخل تلقائي قبل (ملف المتصفح موجود) وما جربنا آخر 10 دقايق."""
-    if SIM or not kv_get("po_auto:" + acc.uid) or not os.path.isdir(po_profile_dir()) or not find_browser():
+    if SIM or not kv_get("po_auto:" + acc.uid) or not os.path.isdir(po_profile_dir(acc_profile_key(acc))) or not find_browser():
         return False
     st = BLOGIN.setdefault(acc.uid, {})
     if st.get("busy") or time.time() - st.get("bg", 0) < 600:
@@ -3325,7 +3363,7 @@ def _bg_relogin(acc):
     if not auto_refresh_ok(acc):
         return False
     acc.conn = "🔑 يجدد الدخول تلقائي…"
-    r = po_browser_login(kv_get("po_auto:" + acc.uid) or "demo", headless=True, timeout=90)
+    r = po_browser_login(kv_get("po_auto:" + acc.uid) or "demo", headless=True, timeout=90, profile=acc_profile_key(acc))
     if r.get("ok"):
         acc.ssid, acc.pref, acc.err, acc.need_ssid = r["ssid"], {}, "", False
         user_save(acc)
@@ -3618,6 +3656,31 @@ class TGBot:
             return
         if acc.role == "pending":
             return s.send(uid, "⏳ <b>طلبك وصل للمسؤول</b>\nأول ما يوافق يوصلك إشعار، وتقدر تستخدم البوت بحساب خاص فيك.")
+        if txt and not txt.startswith("/") and acc.ui.get("await") in ("po_email", "po_pass"):
+            s.call("deleteMessage", {"chat_id": uid, "message_id": m.get("message_id")})     # خصوصية: نحذف البريد/كلمة السر من المحادثة
+            if acc.ui["await"] == "po_email":
+                if "@" not in txt or len(txt) > 200:
+                    return s.send(uid, "❌ هذا مو بريد. اكتب بريدك مرة ثانية:", [[B("❌ إلغاء", "link")]])
+                acc.ui["pe_email"], acc.ui["await"] = txt.strip(), "po_pass"
+                return s.send(uid, "🔑 الحين اكتب <b>كلمة السر</b> (أحذفها فورًا وما أحفظها):", [[B("❌ إلغاء", "link")]])
+            em, mode = acc.ui.pop("pe_email", ""), acc.ui.pop("pe_mode", "demo")
+            acc.ui.pop("await", None)
+            s.send(uid, "🔐 حذفت رسائلك.\n⏳ أدخل حسابك %s… (لين دقيقة)" % ("💵 الحقيقي" if mode == "real" else "🧪 التجريبي"))
+            job = (acc, mode, em, txt[:200])
+            kw = {"hidden": True, "notify": lambda x, a=acc: s.send(a.uid, x), "ask_code": lambda a=acc: s._ask_code(a)}
+            if s.sync:
+                acc_auto_login(*job, **kw)
+            else:
+                threading.Thread(target=acc_auto_login, args=job, kwargs=kw, daemon=True).start()
+            return
+        if txt and not txt.startswith("/") and acc.ui.get("await") == "po_code":
+            s.call("deleteMessage", {"chat_id": uid, "message_id": m.get("message_id")})
+            acc.ui.pop("await", None)
+            acc.ui["po_code_val"] = txt.strip()[:12]
+            ev_ = acc.ui.get("po_code_ev")
+            if ev_:
+                ev_.set()
+            return s.send(uid, "🔢 وصلني الرمز — أكمل الدخول…")
         looks_auth = '"session"' in txt or txt.startswith('42["auth"')
         if txt and not txt.startswith("/") and (acc.ui.get("await") == "ssid" or looks_auth):
             acc.ui.pop("await", None)
@@ -3699,6 +3762,11 @@ class TGBot:
         scr = None
         if k == "home":
             scr = s.scr_home(acc)
+        elif k == "pe" and len(p) > 1:
+            acc.ui["await"], acc.ui["pe_mode"] = "po_email", ("real" if p[1] == "real" else "demo")
+            acc.ui.pop("pe_email", None)
+            return s.send(acc.uid, "📧 اكتب <b>بريدك</b> حق Pocket Option (%s):" % ("💵 حقيقي" if p[1] == "real" else "🧪 تجريبي"),
+                          [[B("❌ إلغاء", "link")]])
         elif k == "pl" and len(p) > 1 and acc.role == "admin":
             if not find_browser():
                 toast = "ما لقيت Edge أو Chrome بجهاز البوت"
@@ -3974,9 +4042,9 @@ class TGBot:
              "• البوت يتصل بطريقة غير رسمية (نفس اتصال المتصفح) — ممكن يخالف شروط المنصة وممكن يتعطل لو غيّروا شي.",
              "• نتائج الديمو والاختبار التاريخي ما تضمن نفس النتيجة بالحقيقي.",
              "", "📏 <b>حدودك الحالية</b> (تغيّرها من ⚙️ الإعدادات متى ما تبي):",
-             "• مبلغ الصفقة: %s$ · أقصى بالساعة: %d · مفتوحة: %d" % (fmt_num(acc.get("AMOUNT")), acc.get("MAX_PER_HOUR"), acc.get("MAX_OPEN")),
-             "• حد الخسارة اليومي: %s$ · هدف الربح: %s$" % (fmt_num(acc.get("DAILY_STOP_LOSS")), fmt_num(acc.get("DAILY_TAKE_PROFIT"))),
-             "• يرتاح بعد %d خسائر ورا بعض" % acc.get("LOSS_STREAK_PAUSE")]
+             "• مبلغ الصفقة: %s$ · أقصى بالساعة: %s · مفتوحة: %s" % (fmt_num(acc.get("AMOUNT")), lim_txt(acc.get("MAX_PER_HOUR")), lim_txt(acc.get("MAX_OPEN"))),
+             "• حد الخسارة اليومي: %s · هدف الربح: %s" % (lim_txt(acc.get("DAILY_STOP_LOSS"), "$"), lim_txt(acc.get("DAILY_TAKE_PROFIT"), "$")),
+             "• يرتاح بعد خسائر ورا بعض: %s" % lim_txt(acc.get("LOSS_STREAK_PAUSE"))]
         kb = ([[B("⛔ أوقف التداول بالحقيقي", "real:off")]] if acc.get("REAL_OK") else
               [[B("✅ أوافق — تداول بفلوسي الحقيقية بحدودي", "real:yes")]])
         kb.append([B("⚙️ الإعدادات (الحدود)", "set"), B("⬅️ رجوع", "home")])
@@ -4007,11 +4075,25 @@ class TGBot:
         if acc.err and not acc.authed():
             t += "\n\n⚠️ آخر خطأ: <code>%s</code>" % html_esc(redact(acc.err)[:300])
         kb = [[B("🔎 فحص الاتصال", "pochk"), B("🔄 أعد المحاولة", "porc")], [B("⬅️ رجوع", "home")]]
+        if not SIM:
+            t = ("📧 <b>الأسهل من الجوال:</b> «دخول بالإيميل» ← اكتب بريدك ثم كلمة السر حق Pocket Option ← البوت يدخل حسابك بنفسه "
+                 "(أحذف رسائلك فورًا، وما أحفظ كلمة السر).\n\n") + t
+            kb.insert(0, [B("📧 دخول بالإيميل 🧪 تجريبي", "pe:demo"), B("📧 💵 حقيقي", "pe:real")])
         if acc.role == "admin" and not SIM:
             t = ("🔑 <b>الأسهل:</b> اضغط «دخول تلقائي» ← تنفتح نافذة Pocket Option على جهاز البوت ← سجّل دخول بإيميلك ← "
                  "البوت يجيب التوكن ورقم الحساب بنفسه ويتصل، ويجدّده لحاله بعدين.\n\n<b>أو يدوي:</b>\n") + t
             kb.insert(0, [B("🔑 دخول تلقائي 🧪 تجريبي", "pl:demo"), B("🔑 💵 حقيقي", "pl:real")])
         return t, kb
+
+    def _ask_code(s, acc, wait=180):
+        """الموقع طلب رمز تحقق (يوصلك على الإيميل) ← أسأل صاحب الحساب بتيليجرام وأنتظر رده."""
+        ev_ = threading.Event()
+        acc.ui.update({"await": "po_code", "po_code_ev": ev_})
+        acc.ui.pop("po_code_val", None)
+        s.send(acc.uid, "📨 الموقع أرسل <b>رمز تحقق</b> لإيميلك — اكتبه هنا (عندك 3 دقايق):")
+        ev_.wait(wait)
+        acc.ui.pop("po_code_ev", None)
+        return acc.ui.pop("po_code_val", None)
 
     def _pocheck(s, acc):
         rep = po_check(acc.ssid or None)
@@ -4021,9 +4103,13 @@ class TGBot:
         L = ["👥 <b>المستخدمين</b>", ""]
         kb = []
         for a in sorted(accounts(), key=lambda a: ({"pending": 0, "admin": 1, "user": 2, "blocked": 3}.get(a.role, 4), a.created))[:20]:
-            st = today_stats(a.uid)
-            L.append("%s <b>%s</b> · %s · %s · اليوم %s" % (ROLES_AR.get(a.role, a.role).split(" ")[0], html_esc(a.name),
-                                                         "🟢" if a.authed() else "⚪", "🤖" if a.get("AUTO") else "⏸", money(st["pnl"])))
+            if a.role == "admin":
+                st = today_stats(a.uid)
+                L.append("%s <b>%s</b> · %s · %s · اليوم %s" % (ROLES_AR.get(a.role, a.role).split(" ")[0], html_esc(a.name),
+                                                             "🟢" if a.authed() else "⚪", "🤖" if a.get("AUTO") else "⏸", money(st["pnl"])))
+            else:     # 🔒 حساب صديق: الاسم والحالة بس
+                L.append("%s <b>%s</b> · %s · 🔒 صفقاته خاصة فيه" % (ROLES_AR.get(a.role, a.role).split(" ")[0], html_esc(a.name),
+                                                                    "🟢" if a.authed() else "⚪"))
             if a.uid == acc.uid or not a.is_tg:
                 continue
             if a.role == "pending":
@@ -4034,6 +4120,11 @@ class TGBot:
                 kb.append([B("♻️ رجّع " + a.name[:20], "ub:" + a.uid), B("🗑 حذف", "rj:" + a.uid)])
         kb.append([B("🔄 تحديث", "users"), B("⬅️ رجوع", "home")])
         return "\n".join(L), kb
+
+
+def lim_txt(v, unit=""):
+    """0 = بدون حد."""
+    return "∞ بدون حد" if not v else fmt_num(v) + unit
 
 
 def fmt_num(v):
@@ -4105,15 +4196,15 @@ def today_stats(uid=None):
 def risk_block(acc, now):
     """سبب يمنع الدخول التلقائي الحين لهالحساب (أو None)."""
     st = today_stats(acc.uid)
-    if st["pnl"] <= -acc.get("DAILY_STOP_LOSS"):
+    if acc.get("DAILY_STOP_LOSS") > 0 and st["pnl"] <= -acc.get("DAILY_STOP_LOSS"):
         return "وصل حد الخسارة اليومي (%.0f$) — يرجع بكرة" % acc.get("DAILY_STOP_LOSS")
-    if st["pnl"] >= acc.get("DAILY_TAKE_PROFIT"):
+    if acc.get("DAILY_TAKE_PROFIT") > 0 and st["pnl"] >= acc.get("DAILY_TAKE_PROFIT"):
         return "وصل هدف الربح اليومي (%.0f$) 🎯" % acc.get("DAILY_TAKE_PROFIT")
     if time.time() < acc.risk["paused_until"]:
         return "يرتاح بعد %d خسائر ورا بعض — يرجع %s" % (acc.get("LOSS_STREAK_PAUSE"), hms(acc.risk["paused_until"]))
-    if len([t for t in acc.hour if time.time() - t < 3600]) >= acc.get("MAX_PER_HOUR"):
+    if acc.get("MAX_PER_HOUR") > 0 and len([t for t in acc.hour if time.time() - t < 3600]) >= acc.get("MAX_PER_HOUR"):
         return "وصل حد الصفقات بالساعة (%d)" % acc.get("MAX_PER_HOUR")
-    if len(acc.open) + len(acc.pending) >= acc.get("MAX_OPEN"):
+    if acc.get("MAX_OPEN") > 0 and len(acc.open) + len(acc.pending) >= acc.get("MAX_OPEN"):
         return "فيه صفقة مفتوحة — ينتظرها تخلص" if acc.open else "ينتظر لحظة الدخول المناسبة ⏱"
     return None
 
@@ -4230,7 +4321,7 @@ def _settle(acc, now, evs):
             BRAIN.trade_result(o["dur"] if o["dur"] in HORIZONS else min(HORIZONS, key=lambda h: abs(h - o["dur"])), res == "win")
             if o.get("kind") in ("auto", "ai"):
                 acc.risk["streak"] = 0 if res == "win" else acc.risk["streak"] + 1
-                if acc.risk["streak"] >= acc.get("LOSS_STREAK_PAUSE"):
+                if acc.get("LOSS_STREAK_PAUSE") > 0 and acc.risk["streak"] >= acc.get("LOSS_STREAK_PAUSE"):
                     acc.risk["paused_until"] = time.time() + acc.get("PAUSE_MIN") * 60
                     acc.risk["streak"] = 0
                     notify_user(acc, "😮‍💨 %d خسائر ورا بعض — البوت يرتاح %d دقايق ويرجع." % (acc.get("LOSS_STREAK_PAUSE"), acc.get("PAUSE_MIN")))
@@ -4943,10 +5034,23 @@ def market_view(feed, acc=None):
     return out
 
 
+def own_acc(a):
+    """🔒 الخصوصية: صفحة الجهاز المحلي (صاحب السيرفر) تتحكم بحسابات المسؤول بس — حسابات الأصدقاء ما تنفتح منها."""
+    if a is not None and a.role == "admin":
+        return a
+    return next(iter(sorted([x for x in accounts() if x.role == "admin"], key=lambda x: x.created)), None)
+
+
+def user_public(a):
+    """اللي يشوفه المسؤول عن حساب غيره: الاسم والحالة بس — بدون صفقات ولا أرباح ولا رصيد."""
+    return {"uid": a.uid, "name": a.name, "role": a.role, "role_ar": ROLES_AR.get(a.role, a.role), "tg": a.is_tg,
+            "authed": a.authed(), "linked": bool(a.ssid) or SIM, "conn": a.conn, "private": True}
+
+
 def api_state(acc=None, full=True, local=True):
     feed = FEED_REF[0]
     if acc is None:
-        acc = next(iter(sorted(accounts(), key=lambda a: (a.role != "admin", a.created))), None)
+        acc = own_acc(None)
     uid = acc.uid if acc else None
     rows = today_rows(uid)[:40]
     trades = [{"id": r[0], "t": hms(r[1]), "asset": r[3], "sig": r[4], "amount": r[5], "dur": r[6], "conf": r[7], "kind": r[8],
@@ -4957,7 +5061,8 @@ def api_state(acc=None, full=True, local=True):
            "journal": journal_summary(40, uid), "app_url": APP_URL[0], "data": feed.info() if feed else None,
            "limits": {k: SETTINGS[k][1:3] for k in USER_KEYS}, "labels": {k: SETTINGS[k][3] for k in SETTINGS}, "ai": ai_view()}
     if full:
-        out.update(users=[dict(a.view(), today=today_stats(a.uid), created=hms(a.created)) for a in
+        out.update(users=[dict(a.view(), today=today_stats(a.uid), created=hms(a.created)) if a.role == "admin" or a is acc
+                          else dict(user_public(a), created=hms(a.created)) for a in
                           sorted(accounts(), key=lambda a: ({"pending": 0, "admin": 1, "user": 2, "blocked": 3}.get(a.role, 4), a.created))],
                    gsettings={k: globals()[k] for k in SETTINGS if k not in USER_KEYS},
                    pre=PRE, archive=archive_stats(), deep=DEEP, bt=BT,
@@ -4975,16 +5080,17 @@ def handle_set(d, acc, full=True, local=True):
         return link_account(acc, (d["po"] or {}).get("ssid", ""))
     if "pologin" in d:
         q = d["pologin"] or {}
-        if not (local or acc.role == "admin"):
-            return {"ok": False, "msg": "الدخول التلقائي يفتح نافذة على جهاز البوت — للمسؤول بس. الصق رسالة auth يدوي."}
+        hide = not (local or acc.role == "admin")      # صديق من جواله: الدخول يصير بالخلفية (بدون نافذة على جهازك)
+        if hide and not (q.get("email") and q.get("password")):
+            return {"ok": False, "msg": "اكتب بريدك وكلمة السر حق Pocket Option، والبوت يدخل بنفسه"}
         if not find_browser():
             return {"ok": False, "msg": "ما لقيت متصفح Edge أو Chrome بالجهاز — ثبّت واحد، أو الصق رسالة auth يدوي"}
         if (BLOGIN.get(acc.uid) or {}).get("busy"):
             return {"ok": True, "msg": BLOGIN[acc.uid].get("msg", "شغّال…")}
         mode = "real" if q.get("mode") == "real" else "demo"
         threading.Thread(target=acc_auto_login, args=(acc, mode, str(q.get("email") or "")[:200], str(q.get("password") or "")[:200]),
-                         daemon=True).start()
-        return {"ok": True, "msg": "⏳ يفتح نافذة Pocket Option على هالجهاز… سجّل دخول فيها"}
+                         kwargs={"hidden": hide}, daemon=True).start()
+        return {"ok": True, "msg": "⏳ يدخل حسابك… (لين دقيقة)" if hide else "⏳ يفتح نافذة Pocket Option على هالجهاز… سجّل دخول فيها"}
     if "pocheck" in d:
         return {"ok": True, "msg": po_check(acc.ssid or None)}
     if "unlink" in d:
@@ -5199,7 +5305,7 @@ class Handler(BaseHTTPRequestHandler):
             if not hmac.compare_digest(s.headers.get("X-Token") or "", API_TOKEN):
                 return s._send(403, '{"err":"token"}')
             q = urllib.parse.parse_qs(urllib.parse.urlsplit(s.path).query)
-            return s._send(200, json.dumps(api_state(get_acc((q.get("u") or [""])[0]), True, True), ensure_ascii=False, default=str))
+            return s._send(200, json.dumps(api_state(own_acc(get_acc((q.get("u") or [""])[0])), True, True), ensure_ascii=False, default=str))
         if path == "/journal.csv":
             q = urllib.parse.parse_qs(urllib.parse.urlsplit(s.path).query)
             if not hmac.compare_digest((q.get("k") or [""])[0], API_TOKEN):
@@ -5230,7 +5336,7 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(d, dict):
                 raise ValueError("صيغة")
             if local:
-                acc = get_acc(d.pop("u", None)) or next(iter(sorted(accounts(), key=lambda a: (a.role != "admin", a.created))), None)
+                acc = own_acc(get_acc(d.pop("u", None)))
             r = handle_set(d, acc, full, local)
         except Exception as e:
             r = {"ok": False, "msg": "خطأ: %s" % redact(str(e))[:120]}
@@ -5344,14 +5450,14 @@ table{width:100%;border-collapse:collapse;font-size:13.5px}td,th{padding:7px 4px
  <div class="card hide" id="linkCard"><h2>🔗 اربط حساب Pocket Option (ديمو أو حقيقي)</h2>
   <div style="background:#f3efff;border-radius:16px;padding:12px;margin-bottom:12px">
    <b>🔑 الأسهل: دخول تلقائي بحسابك</b>
-   <div class="mut">يفتح موقع Pocket Option الرسمي بنافذة على هالجهاز ← تسجّل دخول عادي ← البوت يجيب التوكن ورقم الحساب بنفسه ويتصل. وبعدها يجدّد الدخول لحاله.</div>
+   <div class="mut">💻 من الكمبيوتر: تنفتح نافذة موقع Pocket Option الرسمي ← تسجّل دخول ← البوت يجيب التوكن ورقم الحساب بنفسه ويتصل.<br>📱 من الجوال (التطبيق): اكتب البريد وكلمة السر ← البوت يدخل بالخلفية. وبعدها يجدّد الدخول لحاله.</div>
    <div class="row" style="gap:8px;flex-wrap:wrap;margin-top:8px">
     <select id="blMode"><option value="demo">🧪 تجريبي (Demo)</option><option value="real">💵 حقيقي (Real)</option></select>
     <input id="blE" type="email" placeholder="البريد (اختياري)" autocomplete="username" style="direction:ltr;width:190px">
     <input id="blP" type="password" placeholder="كلمة السر (اختياري)" autocomplete="current-password" style="direction:ltr;width:160px">
     <button class="btn-main" id="blB">🔑 دخول تلقائي</button></div>
    <div class="mut" id="blS"></div>
-   <div class="mut" style="font-size:12px">البريد وكلمة السر (لو كتبتهم) ينكتبون بصفحة الموقع نفسها بس — ما ينحفظون ولا ينرسلون لأي مكان ثاني. لو تركتهم فاضيين تسجّل دخول بنفسك بالنافذة.</div>
+   <div class="mut" style="font-size:12px">البريد وكلمة السر ينكتبون بصفحة الموقع الرسمي (بالمتصفح اللي على جهاز البوت) بس — ما ينحفظون ولا ينرسلون لأي مكان ثاني.</div>
   </div>
   <div class="mut" style="margin-bottom:6px"><b>أو يدوي:</b></div>
   <ol class="steps"><li>افتح pocketoption.com بالكمبيوتر وسجّل دخول، واختار الحساب (<b>Demo</b> أو <b>Real</b>).</li>
@@ -5442,7 +5548,7 @@ function render(){const d=D,me=d.me||{};
  $("ver").textContent="v"+d.v+(d.sim?" · محاكاة":"");
  const st=$("st");st.textContent=d.sim?"● محاكاة":me.authed?(me.real?"● 💵 متصل بالحقيقي":"● متصل بالديمو"):"● "+(me.conn||d.conn);st.className="pill "+(me.authed||d.sim?"ok":"bad");
  document.querySelectorAll(".full").forEach(e=>e.classList.toggle("hide",!d.full));document.querySelectorAll(".local").forEach(e=>e.classList.toggle("hide",!d.local));
- if(d.local&&d.users){const s=$("usel");s.classList.remove("hide");const opts=d.users.filter(u=>u.role!="pending").map(u=>`<option value="${esc(u.uid)}" ${u.uid==me.uid?"selected":""}>${esc(u.name)}${u.auto?" 🤖":""}</option>`).join("");if(s._o!==opts){s.innerHTML=opts;s._o=opts}}
+ if(d.local&&d.users){const s=$("usel");s.classList.remove("hide");const opts=d.users.filter(u=>u.role=="admin").map(u=>`<option value="${esc(u.uid)}" ${u.uid==me.uid?"selected":""}>${esc(u.name)}${u.auto?" 🤖":""}</option>`).join("");if(s._o!==opts){s.innerHTML=opts;s._o=opts}}
  if(tab=="home"){
   $("hHi").textContent="أهلًا "+(me.name||"")+" "+(me.role=="admin"?"👑":"");
   $("hBal").textContent=me.balance!=null?"$"+Number(me.balance).toLocaleString("en",{maximumFractionDigits:2}):"—";
@@ -5504,7 +5610,7 @@ function drawSet(){const d=D,me=d.me||{};if(!me.settings)return;$("mys").innerHT
 function drawSeLive(){const d=D,me=d.me||{};$("acS").textContent=d.sim?"محاكاة":me.authed?"✅ متصل":me.linked?"🟡 "+me.conn:"⚪ مو مربوط";
  if(d.full&&d.users)$("users").innerHTML=d.users.map(u=>{const a=[];if(u.uid!=me.uid){if(u.role=="pending")a.push(`<button class="btn-main" onclick="uact('${esc(u.uid)}','approve')">✅ موافقة</button>`,`<button onclick="uact('${esc(u.uid)}','delete')">❌ رفض</button>`);
    else if(u.role=="user")a.push(`<button onclick="uact('${esc(u.uid)}','block')">⛔ إيقاف</button>`);else if(u.role=="blocked")a.push(`<button onclick="uact('${esc(u.uid)}','approve')">♻️ رجّع</button>`,`<button onclick="uact('${esc(u.uid)}','delete')">🗑</button>`)}
-   return `<div class="user"><div class="av">${esc((u.name||"?").trim().charAt(0))}</div><div class="m"><b>${esc(u.name)}</b> <span class="tag ${u.role=="admin"?"o":u.role=="user"?"g":u.role=="blocked"?"r":""}">${esc(u.role_ar)}</span><div class="mut">${u.tg?"✈️ تيليجرام":"💻 هذا الجهاز"} · ${u.authed?"🟢 متصل":u.linked?"🟡 "+esc(u.conn):"⚪ مو مربوط"} · ${u.auto?"🤖 تلقائي":"⏸"} · اليوم ${money(u.today.pnl)}</div></div><div class="acts">${a.join("")}</div></div>`}).join("");
+   return `<div class="user"><div class="av">${esc((u.name||"?").trim().charAt(0))}</div><div class="m"><b>${esc(u.name)}</b> <span class="tag ${u.role=="admin"?"o":u.role=="user"?"g":u.role=="blocked"?"r":""}">${esc(u.role_ar)}</span><div class="mut">${u.tg?"✈️ تيليجرام":"💻 هذا الجهاز"} · ${u.authed?"🟢 متصل":u.linked?"🟡 "+esc(u.conn):"⚪ مو مربوط"} · ${u.private?"🔒 صفقاته خاصة فيه":(u.auto?"🤖 تلقائي":"⏸")+" · اليوم "+money(u.today.pnl)}</div></div><div class="acts">${a.join("")}</div></div>`}).join("");
  if(d.local&&d.tg){$("tgS").textContent=d.tg.on?(d.tg.ok?"✅ شغّال"+(d.tg.bot?" @"+d.tg.bot:""):"⏳ "+(d.tg.err||"يتصل…")):"غير مربوط";
   $("tuS").textContent=d.tunnel?(d.tunnel.state+(d.tunnel.err?" — "+d.tunnel.err:"")):"";$("appU").innerHTML=d.app_url?'الرابط الحالي: <code>'+esc(d.app_url)+"</code><br>زر «📱 التطبيق» بتيليجرام يتحدّث لحاله.":"الرابط يطلع هنا لما يشتغل."}}
 async function realOk(on){if(on&&!confirm("متأكد؟ البوت بيتداول بفلوسك الحقيقية (بحدودك من الإعدادات)."))return;
@@ -6035,12 +6141,63 @@ def _test_multi(check, an12, br):
         check(a2.get("AMOUNT") > AMOUNT and get_acc("111").get("AMOUNT") == AMOUNT, "مبلغ خاص لكل حساب")
         check(not a2.set("MIN_CONF", MIN_CONF - 0.02)[0] and a2.set("MIN_CONF", MIN_CONF + 0.03)[0] and a2.get("MIN_CONF") > MIN_CONF,
               "الحساب يشدّد الثقة بس، ما ينزلها")
+        _ua = Account("unl", "x", "user")
+        _ua.open.update({i: {} for i in range(30)}) if isinstance(_ua.open, dict) else _ua.open.extend([{}] * 30)
+        _ua.hour.extend([time.time()] * 200)
+        check(MAX_OPEN == 0 and DAILY_STOP_LOSS == 0 and risk_block(_ua, time.time()) is None and lim_txt(0) == "∞ بدون حد"
+              and _ua.set("MAX_OPEN", 25)[0] and _ua.set("DAILY_STOP_LOSS", 500)[0] and _ua.set("AMOUNT", 20000)[0]
+              and risk_block(_ua, time.time()) is not None and _ua.set("MAX_OPEN", 0)[0],
+              "بدون حد (الأساس): 30 مفتوحة و200 بالساعة ما يمنع — وتقدر تحط أي حد (25 مفتوحة، خسارة 500$، مبلغ 20000$)")
+        _sf0, _am0 = SETTINGS_FILE, AMOUNT
+        _tf = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".test_settings_mig.json")
+        try:
+            json.dump({"ver": 40, "settings": {"MAX_OPEN": 1, "DAILY_STOP_LOSS": 50, "AMOUNT": 7}}, open(_tf, "w"))
+            globals()["SETTINGS_FILE"] = _tf
+            load_settings()
+            _m1 = (MAX_OPEN, DAILY_STOP_LOSS, AMOUNT, LIMITS_MIGRATE[0])
+            LIMITS_MIGRATE[0] = False
+            apply_setting("MAX_OPEN", 3)
+            save_settings()
+            load_settings()
+            _m2 = MAX_OPEN
+        finally:
+            globals()["SETTINGS_FILE"] = _sf0
+            apply_setting("MAX_OPEN", 0)
+            apply_setting("AMOUNT", _am0)
+            LIMITS_MIGRATE[0] = False
+            if os.path.exists(_tf):
+                os.remove(_tf)
+        check(_m1 == (0, 0, 7, True) and _m2 == 3, "التحديث: الحدود القديمة تصير «بدون حد» مرة وحدة، وبعدها اللي تختاره ينحفظ")
         calls.clear()
         for d_ in ("home", "mk", "tr", "jr", "ln", "set", "rep", "users", "link", "an:EURUSD_otc", "bt:EURUSD_otc:B:60"):
             bot.handle(cbq("111", d_))
         check(len([1 for m, _ in calls if m == "editMessageText"]) == 11 and not bot.err, "كل شاشات البوت تشتغل")
         bot.handle(cbq("222", "users"))
         check("المستخدمين" not in json.dumps(calls[-1][1], ensure_ascii=False), "شاشة المستخدمين للمسؤول بس")
+        _st = api_state(own_acc(get_acc("222")), True, True)
+        _u222 = next(u for u in _st["users"] if u["uid"] == "222")
+        check(_st["me"]["uid"] == own_acc(None).uid and own_acc(get_acc("222")).role == "admin" and "today" not in _u222 and "balance" not in _u222
+              and "settings" not in _u222 and _u222.get("private"), "🔒 الخصوصية: صفحتك ما تفتح حساب صديقك ولا تشوف صفقاته وأرباحه")
+        calls.clear()
+        bot.handle(cbq("111", "users"))
+        _ut = json.dumps(calls[-1][1], ensure_ascii=False)
+        check("خاصة فيه" in _ut, "🔒 شاشة المستخدمين بتيليجرام: حساب الصديق بالاسم والحالة بس")
+        _rs = handle_set({"set": {"AMOUNT": 7}}, own_acc(get_acc("222")), True, True)
+        check(_rs["ok"] and get_acc("222").get("AMOUNT") != 7, "🔒 أوامر صفحتك ما تغيّر إعدادات حساب صديقك")
+        calls.clear()
+        bot.handle(cbq("222", "pe:demo"))
+        _fe, _seen2 = globals()["acc_auto_login"], []
+        globals()["acc_auto_login"] = lambda *a, **k: _seen2.append((a, k))
+        try:
+            bot.handle({"update_id": 31, "message": {"message_id": 41, "chat": {"id": 222, "type": "private"}, "from": {"id": 222}, "text": "f@x.com"}})
+            bot.handle({"update_id": 32, "message": {"message_id": 42, "chat": {"id": 222, "type": "private"}, "from": {"id": 222}, "text": "secret#pw"}})
+            time.sleep(0.3)
+        finally:
+            globals()["acc_auto_login"] = _fe
+        _dels = [p_["message_id"] for m, p_ in calls if m == "deleteMessage"]
+        check(_seen2 and _seen2[0][0][1:] == ("demo", "f@x.com", "secret#pw") and _seen2[0][1].get("hidden") and 41 in _dels and 42 in _dels
+              and "pe_email" not in get_acc("222").ui and not any("secret#pw" in json.dumps(p_, ensure_ascii=False) for m, p_ in calls if m != "deleteMessage"),
+              "📱 صديق بتيليجرام: بريد ← كلمة سر ← دخول بالخلفية، ورسائله تنحذف وكلمة السر ما تنعاد بأي رسالة")
         _pc = globals()["po_check"]
         globals()["po_check"] = lambda ssid=None, wait=12: "✅ فحص وهمي للاختبار"
         try:
@@ -6056,14 +6213,17 @@ def _test_multi(check, an12, br):
             check(handle_set({"pocheck": 1}, get_acc("111"), True, True)["msg"] == "✅ فحص وهمي للاختبار", "فحص الاتصال من الصفحة")
             _fb, _al, _seen = globals()["find_browser"], globals()["acc_auto_login"], []
             globals()["find_browser"] = lambda: "/x/msedge"
-            globals()["acc_auto_login"] = lambda a, mode=None, email="", password="", headless=False, notify=None: _seen.append((a.uid, mode, email, password))
+            globals()["acc_auto_login"] = lambda a, mode=None, email="", password="", headless=False, notify=None, **k: _seen.append((a.uid, mode, email, password, k.get("hidden")))
             try:
                 _rr = handle_set({"pologin": {"mode": "real", "email": "e@x.com", "password": "p"}}, get_acc("111"), True, True)
                 _ru = handle_set({"pologin": {"mode": "demo"}}, get_acc("222"), False, False)
                 bot.handle(cbq("111", "pl:demo"))
                 time.sleep(0.3)
-                check(_rr["ok"] and not _ru["ok"] and ("111", "real", "e@x.com", "p") in _seen and ("111", "demo", "", "") in _seen
-                      and not any(u == "222" for u, *_ in _seen), "زر «دخول تلقائي» بالصفحة وتيليجرام يشغّله (للمسؤول بس)")
+                _rf = handle_set({"pologin": {"mode": "demo", "email": "f@x.com", "password": "q"}}, get_acc("222"), False, False)
+                time.sleep(0.2)
+                check(_rr["ok"] and not _ru["ok"] and _rf["ok"] and ("111", "real", "e@x.com", "p", False) in _seen
+                      and ("111", "demo", "", "", None) in _seen and ("222", "demo", "f@x.com", "q", True) in _seen,
+                      "زر «دخول تلقائي»: المسؤول بنافذة، والصديق من التطبيق بالإيميل بالخلفية (بدون نافذة على جهازك)")
             finally:
                 globals()["find_browser"], globals()["acc_auto_login"] = _fb, _al
             bot.sync = _sync0
@@ -6140,6 +6300,9 @@ def _test_ai(check, tmp):
     import zintchi_ai.tests_intel as intel_tests
     n2 = intel_tests.run(verbose=False)
     check(n2 >= 70, "اختبارات 5.3: التشخيص الذاتي، النقاش، التجارب، البحث، الذاكرة، تطوير الكود (مع تشغيل فعلي)، المخاطر، الموارد (%d فحص)" % n2)
+    import zintchi_ai.tests_web as web_tests
+    n3 = web_tests.run(verbose=False)
+    check(n3 >= 25, "اختبارات 5.4: التعلّم المستمر من الإنترنت، دراسة الوكلاء، توليد مهارات بنفسه (%d فحص)" % n3)
     old_db, old_tok, old_adm = AI_DB, TG_TOKEN, TG_ADMINS[:]
     AI_DB = os.path.join(tmp, "ai_int.db")
     cwd = os.getcwd()
@@ -6409,13 +6572,18 @@ def run_tests():
         _cab = ("<html><body>cabinet<script>var w=new WebSocket(%s);w.onmessage=function(e){var t=e.data;if(typeof t!=='string')return;"
                 "if(t[0]=='0'&&t[1]!='4')w.send('40');else if(t.indexOf('40')==0)w.send('42[\"auth\",{\"session\":\"browser_sess_abc123\",\"isDemo\":1,"
                 "\"uid\":7777,\"platform\":2}]');};</script></body></html>") % json.dumps(_ws)
+        _login2 = ("<html><body><form id=f><input name=email type=email><input name=password type=password><button type=submit>go</button></form>"
+                   "<form id=g style='display:none'><input name=code type=text><button type=submit>ok</button></form>"
+                   "<script>document.getElementById('f').onsubmit=function(ev){ev.preventDefault();this.style.display='none';"
+                   "document.getElementById('g').style.display='block';};document.getElementById('g').onsubmit=function(ev){ev.preventDefault();"
+                   "location.href=this.code.value=='4321'?'/cabinet/':'/login2/?bad=1';};</script></body></html>")
         _login = ("<html><body><form id=f><input name=email type=email><input name=password type=password><button type=submit>go</button></form>"
                   "<script>document.getElementById('f').onsubmit=function(ev){ev.preventDefault();var e=this.email.value,p=this.password.value;"
                   "location.href=(e=='me@x.com'&&p=='pw#1')?'/cabinet/':'/login/?bad=1';};</script></body></html>")
 
         class _HH(_hs.BaseHTTPRequestHandler):
             def do_GET(self):
-                b = (_cab if self.path.startswith("/cabinet") else _login).encode()
+                b = (_cab if self.path.startswith("/cabinet") else _login2 if self.path.startswith("/login2") else _login).encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html")
                 self.end_headers()
@@ -6428,12 +6596,17 @@ def run_tests():
         _base = "http://127.0.0.1:%d" % _hsrv.server_address[1]
         _prof0 = globals()["po_profile_dir"]
         _tmpd = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".test_po_browser")
-        globals()["po_profile_dir"] = lambda: _tmpd
+        globals()["po_profile_dir"] = lambda key="": os.path.join(_tmpd, "u_" + key) if key else _tmpd
         try:
             _msgs = []
             _r = po_browser_login("demo", "me@x.com", "pw#1", timeout=40, status=_msgs.append, start_url=_base + "/login/", site="127.0.0.1", hidden=True)
             check(_r["ok"] and po_auth(_r["ssid"])["uid"] == 7777 and po_auth(_r["ssid"])["session"] == "browser_sess_abc123"
                   and any("عبّيت" in m for m in _msgs), "🔑 دخول تلقائي: متصفح حقيقي عبّى البريد وكلمة السر والبوت التقط رسالة الدخول الكاملة (مع رقم الحساب)")
+            _asked = []
+            _rc = po_browser_login("demo", "friend@x.com", "pw", timeout=40, start_url=_base + "/login2/", site="127.0.0.1", hidden=True,
+                                   profile="999", ask_code=lambda: _asked.append(1) or "4321")
+            check(_rc["ok"] and _asked == [1] and os.path.isdir(os.path.join(_tmpd, "u_999")),
+                  "📱 دخول صديق بالخلفية: الموقع طلب رمز تحقق ← انسأل عنه ← انكتب ← دخل (بملف متصفح منفصل له)")
             _r2 = po_browser_login("demo", timeout=8, start_url=_base + "/login/", site="127.0.0.1", headless=True)
             check(not _r2["ok"] and _r2.get("need_login"), "التجديد بالخلفية: لو الجلسة انتهت يقول لازم تدخل مرة (ما يعلق)")
             _r3 = po_browser_login("real", timeout=12, start_url=_base + "/cabinet/", site="127.0.0.1", hidden=True)
@@ -6573,6 +6746,7 @@ def run_tests():
                     "t": srv(), "exp": srv() + dur, "status": "accepted", "open_price": 1.08, "why": why}
     st = Stub()
     a6, b6 = Account("t6", "أنا", "admin"), Account("t7", "صديقي", "user")
+    a6.cfg.update(MAX_OPEN=1, DAILY_STOP_LOSS=50.0)        # هالاختبار يتأكد إن الحدود تشتغل لما تحطها
     a6.feed, b6.feed = st, Stub()
     ACCOUNTS["t6"], ACCOUNTS["t7"] = a6, b6
     FEED_REF[0] = st
@@ -6592,7 +6766,7 @@ def run_tests():
     LAST["EURUSD_otc"].update(t=srv(), prev_dir="SELL")
     check(auto_step(a6, srv()) is None, "ينتظر تأكيد الاتجاه")
     db_exec("INSERT INTO trades (id,t,sym,asset,sig,amount,dur,kind,status,result,profit,uid) VALUES ('x',?,?,?,?,?,?,?,?,?,?,?)",
-            (time.time(), "EURUSD_otc", "E", "BUY", 100, 60, "auto", "closed", "loss", -DAILY_STOP_LOSS - 1, "t6"))
+            (time.time(), "EURUSD_otc", "E", "BUY", 100, 60, "auto", "closed", "loss", -51.0, "t6"))
     LAST["EURUSD_otc"].update(t=srv(), prev_dir="BUY")
     check(auto_step(a6, srv()) is None and "الخسارة" in a6.risk["why"], "يوقف عند حد الخسارة اليومي")
     b6.cfg.update(AUTO=True, AMOUNT=7)

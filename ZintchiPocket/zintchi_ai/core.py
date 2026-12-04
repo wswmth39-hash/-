@@ -22,6 +22,7 @@ from .learning import LearningEngine
 from .analytics import Analytics
 from .debate import Debate
 from .diagnostics import Diagnostics
+from .webintel import WebIntel
 from .evolution import DEFAULT_CFG, Evolution
 from .experiments import ExperimentLab
 from .factory import Factory
@@ -61,6 +62,7 @@ class Core:
         s.debate = Debate(s)
         s.analytics = Analytics(s)
         s.diag = Diagnostics(s)
+        s.web = WebIntel(s)
         s.codevo = CodeEvolution(s, root=code_root, backup_dir=os.path.join(backup_dir, "code") if code_root is None else None)
         s.lk = threading.RLock()
         s.locks = set()
@@ -179,6 +181,8 @@ class Core:
                 res = {"params": s.evo.run(), "limits": s.evo.adapt_limits()}
             elif kind == "evolve_code":
                 res = s.codevo.cycle()
+            elif kind == "agent_study":
+                res = s.web.study(p.get("agent"))
             else:
                 res = a.run(task)
             s.st.exec("UPDATE tasks SET status='done', finished=?, result=? WHERE id=?", (time.time(), jd(res)[:4000], tid))

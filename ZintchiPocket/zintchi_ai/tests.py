@@ -282,14 +282,22 @@ def _run(check, tmp):
     check(len(host.placed) == 1 and host.placed[0][2] == "BUY" and host.placed[0][3] == 60, "تنفيذ فعلي: صفقة الذكاء انرسلت لمنفّذ الحساب")
     check(c.st.one("SELECT 1 FROM live_signals WHERE mode='exec' AND trade_id='T1'"), "صفقة التنفيذ تنسجّل برقمها")
     risk = c.agent("risk")
+    check(risk.gate(dict(host.state, ai_hour=10 ** 6, open=10 ** 6), sid) is None and security.LIMITS["ai_max_open"] == 0,
+          "بدون حد (الأساس): عدد الصفقات بالساعة والمفتوحة ما يمنع")
+    security.set_limit("ai_max_trades_hour", 6)
+    security.set_limit("ai_max_open", 1)
     check(risk.gate(dict(host.state, demo=False, connected=False), sid) and risk.gate(dict(host.state, real=True, real_ok=False), sid) and risk.gate(dict(host.state, ai_hour=security.LIMITS["ai_max_trades_hour"]), sid)
           and risk.gate(dict(host.state, pnl=-30), sid) and risk.gate(dict(host.state, open=1), sid) and risk.gate(host.state, sid) is None,
-          "فيتو المخاطر: حساب حقيقي / حد الساعة / حد الخسارة / صفقة مفتوحة = منع")
+          "فيتو المخاطر (لو حطيت حد): حساب حقيقي / حد الساعة / حد الخسارة / صفقة مفتوحة = منع")
+    check(risk.gate(dict(host.state, pnl=-10 ** 6, stop_loss=0), sid) is None, "حد الخسارة اليومي 0 = بدون حد (ما يمنع)")
+    security.load_limits({})
     host.state["ai_hour"] = 99
+    security.set_limit("ai_max_trades_hour", 6)
     c.live["seen"].clear()
     c.live["t"] = 0
     c.live_step(host.t)
     check(len(host.placed) == 1 and c.st.one("SELECT 1 FROM activity WHERE kind='live_signal'"), "المخاطر منعت الصفقة الثانية (ولا وكيل يتجاوزها)")
+    security.load_limits({})
     host.t += 700
     c.live["t"] = 0
     c.live_step(host.t)
@@ -348,7 +356,7 @@ def _run(check, tmp):
         check(security.LIMITS["real_needs_consent"] is True, "الحدود ما تتعدل إلا عبر قواعدها")
     check(not security.set_limit("real_needs_consent", False)[0] and not security.set_limit("alpha", 0.2)[0] and
           not security.set_limit("min_trades_validation", 50)[0] and security.set_limit("alpha", 0.02)[0] and
-          not security.set_limit("ai_max_open", 9)[0], "قواعد الحدود: موافقة الحقيقي ثابتة، معايير الإثبات تتشدد بس")
+          not security.set_limit("ai_max_open", -1)[0], "قواعد الحدود: موافقة الحقيقي ثابتة، معايير الإثبات تتشدد بس")
     security.load_limits({})
     rr2 = c.evo.run(key="account.AMOUNT")
     check(rr2.get("refused"), "التطور ممنوع من حدود حسابك (المبلغ وحد الخسارة) ومفاتيحه")

@@ -13,8 +13,8 @@ from types import MappingProxyType
 #  • معايير الإثبات (الدلالة، أقل عدد صفقات…) تتشدد بس — ما يقدر يخففها عشان «يقنع نفسه» باستراتيجية ضعيفة.
 #  • real_needs_consent ثابت: الحساب الحقيقي يحتاج موافقتك.
 DEFAULT_LIMITS = {
-    "ai_max_trades_hour": 6,          # أقصى صفقات من الاستراتيجيات بالساعة لكل حساب
-    "ai_max_open": 1,                 # صفقات مفتوحة من الاستراتيجيات لكل حساب
+    "ai_max_trades_hour": 0,          # أقصى صفقات من الاستراتيجيات بالساعة لكل حساب (0 = بدون حد — طلبك)
+    "ai_max_open": 0,                 # صفقات مفتوحة من الاستراتيجيات لكل حساب (0 = بدون حد)
     "ai_daily_loss_frac": 0.5,        # صفقات الذكاء توقف لو خسارة اليوم وصلت هالنسبة من حد الخسارة اليومي للحساب
     "min_trades_validation": 120,     # أقل عدد صفقات (غير متداخلة) بالاختبار عشان نحكم
     "min_trades_holdout": 60,
@@ -23,13 +23,13 @@ DEFAULT_LIMITS = {
     "min_folds_positive": 0.75,       # نسبة فترات الاختبار المتحرك اللي لازم تكون رابحة
     "max_drawdown_units": 25.0,       # أقصى تراجع مسموح (بوحدات مبلغ الصفقة)
     "holdout_frac": 0.25,             # آخر 25% من كل بيانات = عينة نهائية محجوزة ما يشوفها البحث
-    "ai_max_consec_losses": 4,        # بعد كذا خسارة متتالية لصفقات الذكاء ← توقف ساعة (ذكاء المخاطر)
+    "ai_max_consec_losses": 0,        # بعد كذا خسارة متتالية لصفقات الذكاء ← توقف ساعة (0 = بدون توقف)
     "real_needs_consent": True,       # الحساب الحقيقي ما يتداول فيه الذكاء إلا بموافقة صاحبه (ثابت)
 }
 # القاعدة: ("range", أقل، أعلى) أو ("tighten", اتجاه التشديد +1 = يزيد بس / -1 = ينقص بس، الحد) أو ("fixed",)
 LIMIT_RULES = {
-    "ai_max_trades_hour": ("range", 1, 30), "ai_max_open": ("range", 1, 3), "ai_daily_loss_frac": ("range", 0.1, 1.0),
-    "ai_max_consec_losses": ("range", 2, 10),
+    "ai_max_trades_hour": ("range", 0, 100000), "ai_max_open": ("range", 0, 100000), "ai_daily_loss_frac": ("range", 0.1, 1.0),
+    "ai_max_consec_losses": ("range", 0, 1000),
     "min_trades_validation": ("tighten", +1, 2000), "min_trades_holdout": ("tighten", +1, 1000), "min_forward_trades": ("tighten", +1, 500),
     "alpha": ("tighten", -1, 0.001), "min_folds_positive": ("tighten", +1, 1.0), "max_drawdown_units": ("tighten", -1, 5.0),
     "holdout_frac": ("fixed",), "real_needs_consent": ("fixed",),

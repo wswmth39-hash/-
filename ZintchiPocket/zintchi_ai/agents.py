@@ -9,6 +9,7 @@ import time
 from . import lab, security
 from .learning import crossover
 from .skills import SKILL_TEMPLATES, SANDBOX_EXPR, template_code
+from .webintel import INDICATOR_LIB
 from .store import jd, jl
 
 # id، الاسم، النوع، الدور، الهدف، التعليمات، الصلاحيات، المهارات
@@ -154,8 +155,12 @@ class Master(Agent):
             return False
         if due("data_check", 1800):
             done.append(c.submit("data_check", {}, 7, s.id, key="data_check:%d" % (now // 1800)))
-        if due("research", 1800 if c.online else 600):
+        if due("research", 900 if c.online else 600):
             done.append(c.submit("research", {}, 3, s.id, key="research:%d" % (now // 600)))
+        if c.online and due("agent_study", 300):        # 📚 كل 5 دقايق وكيل يدرس من الإنترنت (بالدور) — بدون أي زر
+            done.append(c.submit("agent_study", {}, 3, s.id, key="agent_study:%d" % (now // 300)))
+        if due("skill_gen", 7200):                      # 🧩 توليد مهارة جديدة كل ساعتين من نفسه
+            done.append(c.submit("skill_request", {"why": "توليد دوري (تطوير ذاتي)"}, 3, s.id, key="skill_gen:%d" % (now // 7200), agent="skill_creator"))
         if dsq["ok"] and due("market_scan", 600):
             done.append(c.submit("market_scan", {}, 4, s.id, key="market_scan:%d" % (now // 600)))
         if dsq["ok"] and due("pa_mine", 7200):
@@ -495,9 +500,9 @@ class Risk(Agent):
         L = security.LIMITS
         out = {"paused": False, "flags": [], "data": None}
         k = int(L["ai_max_consec_losses"])
-        rec = [r[0] for r in c.st.rows("SELECT result FROM live_signals WHERE mode='exec' AND result IN ('win','loss') ORDER BY id DESC LIMIT ?", (k,))]
+        rec = [] if k <= 0 else [r[0] for r in c.st.rows("SELECT result FROM live_signals WHERE mode='exec' AND result IN ('win','loss') ORDER BY id DESC LIMIT ?", (k,))]
         pause = c.st.kv_get("risk_pause") or {}
-        if len(rec) == k and all(r == "loss" for r in rec) and pause.get("until", 0) < now and pause.get("after_n") != c.st.val(
+        if k > 0 and len(rec) == k and all(r == "loss" for r in rec) and pause.get("until", 0) < now and pause.get("after_n") != c.st.val(
                 "SELECT COUNT(*) FROM live_signals WHERE mode='exec' AND result IN ('win','loss')", (), 0):
             n_all = c.st.val("SELECT COUNT(*) FROM live_signals WHERE mode='exec' AND result IN ('win','loss')", (), 0)
             c.st.kv_set("risk_pause", {"until": now + 3600, "why": "%d خسائر متتالية لصفقات الذكاء" % k, "ts": now, "after_n": n_all})
@@ -591,11 +596,11 @@ class Risk(Agent):
             return "الحساب مو متصل بالمنصة"
         if L["real_needs_consent"] and acc_state.get("real") and not acc_state.get("real_ok"):
             return "الحساب حقيقي وصاحبه ما وافق على التداول بالحقيقي"
-        if acc_state.get("ai_hour", 0) >= L["ai_max_trades_hour"]:
+        if L["ai_max_trades_hour"] > 0 and acc_state.get("ai_hour", 0) >= L["ai_max_trades_hour"]:
             return "وصل حد صفقات الذكاء بالساعة"
-        if acc_state.get("open", 0) >= L["ai_max_open"]:
+        if L["ai_max_open"] > 0 and acc_state.get("open", 0) >= L["ai_max_open"]:
             return "فيه صفقة مفتوحة"
-        if acc_state.get("pnl", 0) <= -L["ai_daily_loss_frac"] * acc_state.get("stop_loss", 50):
+        if (acc_state.get("stop_loss", 50) or 0) > 0 and acc_state.get("pnl", 0) <= -L["ai_daily_loss_frac"] * acc_state.get("stop_loss", 50):
             return "خسارة اليوم وصلت حد الذكاء"
         pause = s.core.st.kv_get("risk_pause") or {}
         if pause.get("until", 0) > time.time():
@@ -670,6 +675,19 @@ class SkillCreator(Agent):
         why = task["payload"].get("why", "")
         rng = random.Random()
         existing = {r[0] for r in c.st.rows("SELECT DISTINCT id FROM skills")}
+        lib = task["payload"].get("lib")
+        if not lib and "توليد دوري" in why:            # الدوري: أول شي مؤشر معروف من المكتبة لو فيه واحد ما انبنى
+            lib = next((k for k in INDICATOR_LIB if k not in existing), None)
+        if lib in INDICATOR_LIB and lib not in existing:
+            pat, title, code, ideas = INDICATOR_LIB[lib]
+            passed, rep = c.skills.create(lib, title, "مهارة من مكتبة المؤشرات — %s" % why, code, s.id, source="library", confidence=0.4,
+                                          meta={"params": {}, "space": {}, "thr": (-1, 1), "family": "library", "why": why})
+            if passed:
+                useful = c.calibrate_skill(lib)
+                s.remember("created", [lib, useful])
+                return {"created": lib, "useful": useful, "source": "library"}
+            s.remember("failed", [lib, rep])
+            return {"created": None, "failed": lib, "report": rep}
         cands = [(t, b, n) for t in SKILL_TEMPLATES for b in SANDBOX_EXPR for n in (3, 5, 10, 20)
                  if "gen_%s_%s_%d" % (t, b, n) not in existing]
         code = None
@@ -786,5 +804,5 @@ AGENT_CLASSES = {"master": Master, "research": Research, "market": Market, "pric
                  "specialist": Specialist}
 
 # المهام اللي ما لها وكيل (ينفّذها العقل المركزي نفسه)
-CORE_TASKS = ("evolve_system", "evolve_code", "diagnose")
+CORE_TASKS = ("evolve_system", "evolve_code", "diagnose", "agent_study")
 

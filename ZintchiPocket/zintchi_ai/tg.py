@@ -391,8 +391,8 @@ def page_live(x, arg):
     L = ["💹 <b>التداول المباشر</b>",
          "• «اختبار مباشر»: الاستراتيجية المثبتة تتابع الأسعار الحية وتسجل إشاراتها ونتائجها بدون فلوس (أقل شي %d صفقة)." % security.LIMITS["min_forward_trades"],
          "• «تنفيذ»: لو نجحت مباشر، تدخل صفقات على <b>الحساب المربوط</b> (ديمو، أو حقيقي لو صاحبه وافق) للحسابات المفعّلة — بعد فحص مدير المخاطر لكل صفقة.",
-         "• حدود الذكاء الحالية: %d صفقة/ساعة · %d مفتوحة · توقف عند %.0f%% من حد خسارتك اليومي (يضبطها التطور من النتائج، وحدود حسابك فوقها دايمًا)." % (
-             security.LIMITS["ai_max_trades_hour"], security.LIMITS["ai_max_open"], 100 * security.LIMITS["ai_daily_loss_frac"]),
+         "• حدود الذكاء الحالية: %s صفقة/ساعة · %s مفتوحة · توقف عند %.0f%% من حد خسارتك اليومي (لو حاط حد) — 0 = بدون حد." % (
+             security.LIMITS["ai_max_trades_hour"] or "∞", security.LIMITS["ai_max_open"] or "∞", 100 * security.LIMITS["ai_daily_loss_frac"]),
          "", "حسابك: تنفيذ صفقات الذكاء %s" % ("<b>مفعّل ✅</b>" if x.acc["ai_trade"] else "مطفي"), ""]
     for i, n, s_ in rows:
         fw = c.forward_stats(i)
@@ -671,7 +671,7 @@ PAGE_FN = {"": page_dashboard, "ag": page_agents, "a": page_agent, "fa": page_fa
 
 
 # ================= 🧬 مركز التطور (5.3) =================
-EVO_PAGES = [("ai:now", "⚡ وش يسوي الحين"), ("ai:ie", "🧬🧠 تطور الذكاء"), ("ai:rs", "🔬 البحث الذاتي"), ("ai:fa", "🏭 مصنع الوكلاء"),
+EVO_PAGES = [("ai:wl", "📚 التعلّم المستمر"), ("ai:now", "⚡ وش يسوي الحين"), ("ai:ie", "🧬🧠 تطور الذكاء"), ("ai:rs", "🔬 البحث الذاتي"), ("ai:fa", "🏭 مصنع الوكلاء"),
              ("ai:pf", "📊 أداء الوكلاء"), ("ai:db", "🗣 نقاش الوكلاء"), ("ai:sv", "📈 تطور الاستراتيجيات"), ("ai:sk", "🧩 تطور المهارات"),
              ("ai:me", "🗂 مستكشف الذاكرة"), ("ai:xc", "🧪 مركز التجارب"), ("ai:cd", "🧬💻 تطوير الكود"), ("ai:rk", "🛡 ذكاء المخاطر"),
              ("ai:rm", "🖥 الموارد"), ("ai:log", "📜 السجل المباشر")]
@@ -883,6 +883,41 @@ def page_agent_perf(x, arg):
     return "\n".join(L), [back(x.B, "ai:ec")]
 
 
+def page_web_learning(x, arg):
+    """📚 التعلّم المستمر من الإنترنت: مين يدرس الحين، المصادر وعائدها، مستوى كل وكيل (بالفرق)، والمهارات اللي بناها من قراءته."""
+    from .webintel import SRC_AR, TEAMS
+    c = x.core
+    v = c.web.view()
+    now = v["now"] or {}
+    L = ["📚 <b>التعلّم المستمر (من نفسه — بدون أزرار)</b>",
+         "كل 5 دقايق وكيل يدرس من الإنترنت بالدور · كل 15 دقيقة دورة بحث · كل ساعتين مهارة جديدة · كل ساعة تشخيص ذاتي.",
+         "الإنترنت للبحث: %s" % ("✅ مسموح" if c.online else "⛔ مقفل (من الإعدادات)"), ""]
+    if now:
+        L.append("⚡ آخر دراسة: <b>%s</b> درس «%s» من %s (%s)" % (e(now.get("name", "")), e(now.get("q", "")), e(SRC_AR.get(now.get("src"), now.get("src", ""))),
+                                                              e(now.get("why", ""))))
+    L.append("\n<b>المصادر</b> (مستندات · مفيدة · فشل متتالي):")
+    for k, d in v["sources"].items():
+        L.append("• %s: %d · %d%s" % (SRC_AR.get(k, k), d.get("docs", 0), d.get("useful", 0), (" · ⚠️ %d (%s)" % (d["err"], e(d.get("last_err", "")[:40]))) if d.get("err") else ""))
+    lv = {a[0]: a for a in v["agents"]}
+    L.append("\n<b>الوكلاء بالفرق</b> (المستوى · الخبرة · مرات الدراسة):")
+    for team, ids in TEAMS.items():
+        ms = [lv[i] for i in lv if (i in ids) or (team.endswith("الابتكار") and i.startswith("sp_"))]
+        if ms:
+            L.append("%s: %s" % (team, " · ".join("%s L%d (%d xp، %d)" % (e(m[1]), m[2], m[3], m[4]) for m in ms[:6])))
+    L.append("\n<b>🧩 مكتبة المؤشرات</b> — يبنيها بنفسه لما يقرأ عنها: %d من %d انبنت" % (len(v["built"]), len(v["lib"])))
+    if v["built"]:
+        L.append("✅ " + "، ".join(e(v["lib"].get(b, b)) for b in v["built"]))
+    ag = c.research.agenda()
+    if ag:
+        L.append("\n<b>أجندة البحث القادمة:</b>")
+        L += ["• %s — %s" % (e(a["q"]), e(a["why"])) for a in ag[:5]]
+    rows = c.st.rows("SELECT ts, msg FROM activity WHERE kind IN ('study','discovery') ORDER BY id DESC LIMIT 6")
+    if rows:
+        L.append("\n<b>آخر التعلّم:</b>")
+        L += ["• %s" % e(m[:160]) for _, m in rows]
+    return "\n".join(L), [[x.B("🔄 تحديث", "ai:wl")], back(x.B, "ai:ec")]
+
+
 LIMIT_STEP = {"ai_max_trades_hour": 1, "ai_max_open": 1, "ai_daily_loss_frac": 0.1, "ai_max_consec_losses": 1, "min_trades_validation": 20,
               "min_trades_holdout": 20, "min_forward_trades": 10, "alpha": 0.01, "min_folds_positive": 0.05, "max_drawdown_units": 5.0}
 
@@ -946,4 +981,4 @@ def _dg(x, arg):
 PAGES.insert(0, ("ai:ec", "🧬 مركز التطور الذاتي"))
 ADMIN_ACTIONS.update({"lm": _lm, "ra": _ra, "rp": _rp, "dg": _dg})
 PAGE_FN.update({"ec": page_evo_center, "now": page_now, "ie": page_intel, "cy": page_cycle, "xc": page_xc, "db": page_debates, "dx": page_debate,
-                "sv": page_strat_evo, "ln": page_lineage, "pf": page_agent_perf, "rk": page_risk})
+                "sv": page_strat_evo, "ln": page_lineage, "pf": page_agent_perf, "rk": page_risk, "wl": page_web_learning})

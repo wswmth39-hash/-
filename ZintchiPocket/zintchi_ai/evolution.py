@@ -162,6 +162,8 @@ class Evolution:
             ch = {"ai_max_trades_hour": min(30, L["ai_max_trades_hour"] + 1)}
         lim = dict(c.cfg.get("limits") or {})
         applied = {}
+        for k in [k for k in ch if k in ("ai_max_trades_hour", "ai_max_open") and L[k] == 0]:
+            ch.pop(k)                # «بدون حد» اختيارك — التطور ما يحط حد من نفسه
         for k, v in ch.items():
             nv, bad = security.check_limit(k, v)
             if bad is None and nv != L[k]:
