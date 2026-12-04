@@ -17,6 +17,7 @@ import traceback
 
 from . import lab, security
 from .agents import AGENT_CLASSES, CORE_TASKS, DEFS
+from .universe import TASKS as V58_TASKS, Universe
 from .codevo import CodeEvolution
 from .learning import LearningEngine
 from .analytics import Analytics
@@ -77,6 +78,7 @@ class Core:
         s.clock = time.time                      # قابل للاستبدال بالاختبارات (محاكاة مرور الوقت)
         s.seed_agents()
         s.reload_agents()
+        s.u = Universe(s, root=code_root)                 # 🌌 5.8: الأنظمة الجديدة على نفس الطابور والسجل
         n = s.st.exec("UPDATE tasks SET status='queued', started=NULL WHERE status='running'").rowcount
         s.st.log("system", "🧠 ZINTCHI CORE اشتغل — %d وكيل، %d مهمة رجعت للطابور بعد إعادة التشغيل" % (len(s.agents), n))
 
@@ -155,7 +157,7 @@ class Core:
                 if ref is not None and ref in s.locks:
                     s.counters["conflicts"] += 1
                     continue                              # منع التعارض: وكيل ثاني شغّال على نفس الاستراتيجية
-                if kind in CORE_TASKS:
+                if kind in CORE_TASKS or kind in V58_TASKS:
                     cands = [None]
                 else:
                     cands = s._candidates(kind, ag)
@@ -186,6 +188,8 @@ class Core:
                 res = s.codevo.cycle()
             elif kind == "agent_study":
                 res = s.web.study(p.get("agent"))
+            elif kind in V58_TASKS:
+                res = s.u.run(kind, p)
             else:
                 res = a.run(task)
             s.st.exec("UPDATE tasks SET status='done', finished=?, result=? WHERE id=?", (time.time(), jd(res)[:4000], tid))

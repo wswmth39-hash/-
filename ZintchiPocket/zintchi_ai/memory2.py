@@ -11,6 +11,7 @@
   • التعارض: نفس الادعاء بإشارة معاكسة (يرتفع/ينخفض، يزيد/يقل، نفي…) — مو بس تشابه كلمات.
   • الأرشفة (ما فيه حذف): غير متحقق منها أو رأي، ما انستخدمت، وعمرها > 30 يوم ← archived. الحجر > 60 يوم ← archived.
   • الدمج: حلقة (مشكلة، طريقة) نجحت ≥3 مرات بنسبة ≥70% ← إجراء (procedural) «للمشكلة X استخدم Y» مع الدليل."""
+import math
 import re
 import time
 
@@ -113,13 +114,25 @@ class Memory2:
             q += " AND layer=?"
             a.append(layer)
         qv = hvec(query)
+        qt = set(tokens(query))
         now = time.time()
+        rows = s.st.rows(q + " ORDER BY id DESC LIMIT 5000", a)
+        docs = [(r, s._toks(r[0], r[2], r[3])) for r in rows]
+        N = float(len(docs)) or 1.0
+        df = {}
+        for _, dt in docs:
+            for w in qt & dt:
+                df[w] = df.get(w, 0) + 1
+        idf = {w: math.log(1 + (N - n + 0.5) / (n + 0.5)) for w, n in df.items()}
+        qmax = sum(math.log(1 + (N + 0.5) / 0.5) for _ in qt) or 1.0
         out = []
-        for r in s.st.rows(q + " ORDER BY id DESC LIMIT 5000", a):
+        for r, dt in docs:
             sim = cos(qv, jl(r[6], []))
-            if sim <= 0.05:
+            lex = sum(idf.get(w, 0.0) for w in qt & dt) / qmax          # BM25 مبسّط: الكلمة النادرة (اسم/رقم) تثقل أكثر
+            rel = 0.4 * sim + 0.6 * lex
+            if rel <= 0.03:
                 continue
-            sc = sim * (0.6 + 0.4 * (r[5] or 0)) + 0.02 / (1 + (now - (r[7] or now)) / 86400.0)
+            sc = rel * (0.6 + 0.4 * (r[5] or 0)) + 0.02 / (1 + (now - (r[7] or now)) / 86400.0)
             out.append((sc, r))
         out.sort(key=lambda z: -z[0])
         res = []
@@ -128,6 +141,14 @@ class Memory2:
             res.append({"id": r[0], "kind": r[1], "title": r[2], "body": r[3], "source": r[4], "confidence": r[5], "score": round(sc, 3),
                         "layer": r[8] or "semantic", "scope": r[9] or "shared", "status": r[10]})
         return res
+
+    def _toks(s, kid, title, body):
+        C = s.__dict__.setdefault("_tc", {})
+        if kid not in C:
+            if len(C) > 20000:
+                C.clear()
+            C[kid] = set(tokens("%s. %s" % (title, body)))
+        return C[kid]
 
     # ---------- التجارب والفشل والتعاون ----------
     def episode(s, agent, problem, method, ok, why="", scope="shared", data=None):

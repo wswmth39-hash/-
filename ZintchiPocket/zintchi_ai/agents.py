@@ -171,7 +171,8 @@ class Master(Agent):
         last = c.st.kv_get("plan_last", {}) or {}
 
         def due(k, every):
-            if k not in last and k in ("evolution", "pa_mine", "code_evolution", "bench", "matrix", "learn_eval", "world_model", "skill_maint"):
+            if k not in last and k in ("evolution", "pa_mine", "code_evolution", "bench", "matrix", "learn_eval", "world_model", "skill_maint",
+                                       "daily_cycle", "selfplay", "bench2", "science_cycle", "discover", "genome", "twin_eval"):
                 last[k] = now - every / 2          # أول تطوير/تعدين بعد ما يتجمّع شوية تعلّم
             if now - last.get(k, 0) >= every:
                 last[k] = now
@@ -220,6 +221,9 @@ class Master(Agent):
             done.append(c.submit("learn_eval", {}, 1, s.id, key="learn_eval:%d" % (now // 604800), agent="evaluator", heavy=True))
         if due("risk_audit", 1800):
             done.append(c.submit("risk_audit", {}, 6, s.id, key="risk_audit:%d" % (now // 1800)))
+        if getattr(c, "u", None) is not None:            # 🌌 5.8: الدورة اليومية، المشاريع، الأهداف، الذاكرة 2.0، المباريات الذاتية…
+            done += [True] * c.u.plan(due, lambda kind, payload, pr, key, heavy=False: c.submit(kind, payload, pr, s.id, key=key, heavy=heavy),
+                                      now, dsq["ok"], c.smoke)
         if not dsq["ok"]:
             s.remember("blocked", dsq["why"])
         c.st.kv_set("plan_last", last)
@@ -916,7 +920,15 @@ class DataQuality(Agent):
         return {"datasets": rep}
 
 
-AGENT_CLASSES = {"master": Master, "research": Research, "market": Market, "price_action": PriceAction, "creator": Creator, "critic": Critic,
+class RoleAgent(Agent):
+    """دور بالفرق المؤقتة (5.8) — ينفّذ خطوات الفريق عبر teams.Civilization، وما ياخذ مهام من الطابور العام."""
+    handles = ()
+
+    def fit(s, task):
+        return 0.0
+
+
+AGENT_CLASSES = {"role": RoleAgent, "master": Master, "research": Research, "market": Market, "price_action": PriceAction, "creator": Creator, "critic": Critic,
                  "backtest": Backtester, "stats": Statistician, "risk": Risk, "learning": Learner, "skill_creator": SkillCreator,
                  "architect": Architect, "memory": MemoryKeeper, "evaluator": Evaluator, "data_quality": DataQuality, "designer": Designer,
                  "specialist": Specialist}

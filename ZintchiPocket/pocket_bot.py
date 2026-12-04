@@ -51,7 +51,7 @@ try:
 except Exception:
     pass
 
-VERSION = "5.7"
+VERSION = "5.8"
 
 # ============ الإعدادات (تتغير من الصفحة، وتنحفظ في settings.json) ============
 PORT = 8000
