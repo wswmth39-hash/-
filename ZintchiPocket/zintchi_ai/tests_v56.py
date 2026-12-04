@@ -57,6 +57,16 @@ def _run(check):
               res["ev"], cx[("atr_rank", "<")]["ev"], cx[("atr_rank", ">")]["ev"]))
     fake = {"ev": -0.04, "contexts": [{"cond": {"f": "atr_rank", "p": {"n": 100}, "op": "<", "th": 0.4}, "n": 300, "ev": 0.08, "fold_pos": 1.0},
                                       {"cond": {"f": "eff_ratio", "p": {"n": 20}, "op": ">", "th": 0.5}, "n": 40, "ev": 0.3, "fold_pos": 1.0}]}
+    # ---------- 5.7) ضبط التكرار من فترة التعدين بس ----------
+    rare = {"tf": 60, "h": 60, "dir": "BUY", "conds": [{"f": "zscore", "p": {"n": 20}, "op": "<", "th": -2.9}]}
+    sp, inf = lab.fit_frequency(rare, reg, sk, 120, {f["id"]: f for f in c.feats()})
+    check(inf and inf["after"] > inf["before"] and sp["conds"][0]["th"] > -2.9 and rare["conds"][0]["th"] == -2.9,
+          "فكرة نادرة (Z<-2.9: %d صفقة متوقعة) ← عتبتها ترتخي من fold0 (%.2f: %d صفقة) — الأصل ما يتغيّر" % (
+              inf["before"], sp["conds"][0]["th"], inf["after"]))
+    sp2, inf2 = lab.fit_frequency(Z_ALL, reg, sk, 120)
+    check(inf2 is None and sp2 is Z_ALL, "فكرة صفقاتها كافية ما تنلمس")
+    n_hold = sum(len(lab.run_trades(sp, d, sk, d.period("holdout"))) for d in reg)
+    check(all(ch["rate"] < 0.5 for ch in inf["changes"]) and n_hold > 0, "الضبط ما يرخي شرط فوق 50% مرور، وما يلمس البحث أو العينة المحجوزة")
     child, best = lab.conditional_child(Z_ALL, fake)
     check(child and child["conds"][-1]["f"] == "atr_rank" and len(child["conds"]) == 2 and best["n"] == 300,
           "الابن المشروط ياخذ السياق الرابح بعينة كافية (ويتجاهل السياق بعينة صغيرة حتى لو رقمه أعلى)")
@@ -137,8 +147,8 @@ def _run(check):
     tr = bench.transfer(((21, 22),), budget=4, worlds=("simple",), n_bars=40_000)
     check(tr["n"] == 1 and set(tr["rows"][0]) >= {"cold", "warm"} and tr["verdict"] in ("learns", "mixed", "storage"),
           "تقييم التعلّم الحقيقي يشتغل على المسار الكامل: بارد مقابل دافئ بنفس العالم (%.0fث)" % (time.time() - t0))
-    w = bench.run_world("simple", 21, 3, n_bars=30_000, assets=1, warm={"f:streak": [9.0, 1.0]})
-    check(w["arms"].get("f:streak", [0])[0] > 5, "الخبرة السابقة تنتقل فعلًا للعالم الجديد (توزيعات Thompson)")
+    w = bench.run_world("simple", 21, 3, n_bars=30_000, assets=1, warm={"bandit": {"f:streak": [9.0, 1.0]}, "learn": {}})
+    check(w["arms"]["bandit"].get("f:streak", [0])[0] > 5, "الخبرة السابقة تنتقل فعلًا للعالم الجديد (توزيعات Thompson)")
     le = c.agent("evaluator").learn_eval({"_runner": lambda pairs, budget, cfg: dict(tr, ts=time.time())})
     check(le["verdict"] == tr["verdict"] and c.st.kv_get("learn_eval") and c.st.one("SELECT 1 FROM activity WHERE kind='learn_eval'"),
           "نتيجة تقييم التعلّم تنحفظ بسجل دائم")

@@ -328,6 +328,13 @@ def page_lab(x, arg):
     st = dict(c.st.rows("SELECT status, COUNT(*) FROM strategies GROUP BY status"))
     L = ["⚗️ <b>مختبر الاستراتيجيات</b>", "المسار: مبتكر ← ناقد ← تصميم تجربة ← اختبار البحث ← إحصاء ← مخاطر ← العينة المحجوزة ← إحصاء ← مخاطر ← قرار القائد",
          " · ".join("%s %d" % (STATUS_AR.get(k, k), v) for k, v in sorted(st.items(), key=lambda z: -z[1])) or "لسا ما فيه", ""]
+    since = time.time() - 7 * 86400
+    srch = c.st.val("SELECT COUNT(*) FROM experiments WHERE stage='search' AND sandbox=0 AND status='done' AND ts>?", (since,), 0)
+    if srch:
+        ins = c.st.val("SELECT COUNT(*) FROM experiments WHERE stage='search' AND sandbox=0 AND verdict='insufficient_data' AND ts>?", (since,), 0)
+        ff = c.st.val("SELECT COUNT(*) FROM experiments WHERE stage='search' AND sandbox=0 AND design LIKE '%freq_fit%' AND ts>?", (since,), 0)
+        L.insert(3, "🎯 آخر 7 أيام: %d اختبار بحث · ضاع %d%% «بيانات غير كافية» · %d فكرة انضبط تكرارها قبل الاختبار (من فترة التعدين بس)" % (
+            srch, round(100.0 * ins / srch), ff))
     rows = c.st.rows("SELECT id, name, status FROM strategies WHERE status IN ('live','forward','validated','promising','risk_vetoed','suspended') "
                      "ORDER BY CASE status WHEN 'live' THEN 0 WHEN 'forward' THEN 1 WHEN 'validated' THEN 2 WHEN 'promising' THEN 3 ELSE 4 END, id DESC LIMIT 10")
     kb = [[x.B("%s %s" % (STATUS_AR.get(s_, s_), n[:38]), "ai:st:%d" % i)] for i, n, s_ in rows]

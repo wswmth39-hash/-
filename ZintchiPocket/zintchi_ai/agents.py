@@ -466,6 +466,12 @@ class Designer(Agent):
             return {"waiting": "no data"}
         if stage == "holdout" and c.st.one("SELECT 1 FROM experiments WHERE strategy_id=? AND stage='holdout' AND sandbox=0", (sid,)):
             return {"skipped": "العينة المحجوزة انفتحت لهالاستراتيجية قبل — ما تنعاد"}
+        if stage == "search" and c.cfg.get("freq_fit", True):
+            spec, info = lab.fit_frequency(st["spec"], dsets, c.skills, design["min_trades"], {f["id"]: f for f in c.feats()})
+            if info:
+                c.strat_set(sid, spec=spec)
+                design["freq_fit"] = info
+                design["variable"] = "%s · عتبات معدّلة من fold0 للتكرار (%d ← %d صفقة متوقعة)" % (design["variable"], info["before"], info["after"])
         eid = c.exp_add(sid, stage, design, s.id)
         c.submit("backtest", {"sid": sid, "eid": eid}, 6 if stage == "holdout" else 5, s.id, key="backtest:%d:%s" % (sid, stage), heavy=True, ref=sid)
         return {"eid": eid, "design": design}

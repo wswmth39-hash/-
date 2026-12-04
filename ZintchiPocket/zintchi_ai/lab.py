@@ -305,6 +305,66 @@ def context_split(ctx_rows):
     return out
 
 
+def _quantile(xs, q):
+    xs = sorted(xs)
+    if not xs:
+        return None
+    return xs[min(len(xs) - 1, max(0, int(q * (len(xs) - 1))))]
+
+
+def fit_frequency(spec, datasets, skills, need, feats=None, max_iter=5, margin=1.25, cap=0.5):
+    """🎯 ضبط التكرار (5.7): فكرة شروطها نادرة = «بيانات غير كافية» بعد ما نصرف عليها اختبار كامل (ثلث الأفكار كان يضيع كذا).
+    قبل البحث: نعدّ صفقاتها على fold0 **بس** (فترة التعدين — البحث والعينة المحجوزة ما ينلمسون)، ونتوقع عدد صفقات البحث (fold1-3 = 3× fold0).
+    لو أقل من المطلوب: نرخي أكثر شرط نادر (نضاعف نسبة مروره، بحد أقصى 50%) ونعيد العد. يرجع (المواصفات، معلومات) — نفس المواصفات لو كافية."""
+    dsets = [d for d in datasets if d.quality()["ok"]]
+    if not dsets or not spec.get("conds"):
+        return spec, None
+    out = json.loads(json.dumps(spec))
+
+    def projected(sp):
+        return 3 * sum(len(run_trades(sp, d, skills, d.period("fold0"))) for d in dsets)
+
+    n0 = projected(out)
+    if n0 >= need * margin:
+        return spec, None
+    n, changes = n0, []
+    for _ in range(max_iter):
+        rates = []
+        for j, cd in enumerate(out["conds"]):
+            xs = []
+            for d in dsets:
+                t, o, h, l, c = d.candles(out["tf"])
+                v = skills.compute(cd["f"], (t, o, h, l, c), cd.get("p"), key=(d.key, out["tf"], len(t)))
+                lo, hi = d.period("fold0")
+                xs += [v[i] for i in range(len(t)) if lo <= t[i] + out["tf"] < hi and v[i] is not None]
+            if len(xs) < 50:
+                continue
+            r = sum(1 for x in xs if (x < cd["th"] if cd["op"] == "<" else x > cd["th"])) / len(xs)
+            rates.append((r, j, xs))
+        cand = [z for z in rates if z[0] < cap]
+        if not cand:
+            break
+        r, j, xs = min(cand, key=lambda z: z[0])
+        tgt = min(cap, max(2 * r, 0.02))
+        cd = out["conds"][j]
+        th = _quantile(xs, tgt if cd["op"] == "<" else 1 - tgt)
+        meta = ((feats or {}).get(cd["f"]) or {}).get("meta") or {}
+        if meta.get("thr"):
+            a, b = meta["thr"]
+            th = min(max(th, a), b)
+        th = round(th, 4)
+        if th == cd["th"]:
+            break
+        changes.append({"f": cd["f"], "from": cd["th"], "to": th, "rate": round(r, 3)})
+        cd["th"] = th
+        n = projected(out)
+        if n >= need * margin:
+            break
+    if not changes:
+        return spec, None
+    return out, {"before": n0, "after": n, "need": need, "changes": changes}
+
+
 def conditional_child(spec, res, min_n=None):
     """لو فيه سياق رابح بعينة كافية وثابت عبر الفترات ← مواصفات استراتيجية «ابن» عليها شرط السياق (ترجع None لو ما فيه).
     الابن ما يُعتبر نتيجة: يمر بالناقد والبحث والعينة المحجوزة من جديد — والعينة المحجوزة ما شافها أحد."""

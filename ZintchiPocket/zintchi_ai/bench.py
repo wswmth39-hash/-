@@ -118,8 +118,15 @@ def run_world(kind, seed, budget, cfg=None, n_bars=150_000, assets=2, log=None, 
             c.set_cfg(dict(c.cfg, **{k: v for k, v in cfg.items() if k != "limits"}))
         c.extra = [lab.Dataset("csv:BW%d" % a, "BW%d" % a, "csv", world(kind, n_bars, seed * 100 + a), PAYOUT) for a in range(assets)]
         c.reload_datasets()
-        if warm:                                   # تقييم التعلّم: يبدأ بخبرة (توزيعات Thompson) من عالم سابق من نفس النوع
-            c.st.kv_set("learn", warm)
+        if warm:                                   # تقييم التعلّم: يبدأ بخبرة من عالم سابق من نفس النوع
+            # 5.7: الخبرة = إحصاءات التعلّم + توزيعات Thompson (bandit). قبل كانت تنتقل «learn» بس — والاختيار يقرأ من bandit،
+            # فالخبرة كانت تختفي بعد أول فكرة (هذا سبب نتيجة النقل ≈ 0 بـ 5.6، مو بس إن التعلّم تخزين)
+            if "bandit" in warm or "learn" in warm:
+                c.st.kv_set("learn", warm.get("learn") or {})
+                if warm.get("bandit"):
+                    c.st.kv_set("bandit", warm["bandit"])
+            else:
+                c.st.kv_set("learn", warm)
         rounds, tested = 0, 0
         while tested < budget and rounds < budget * 3:
             rounds += 1
@@ -148,7 +155,7 @@ def run_world(kind, seed, budget, cfg=None, n_bars=150_000, assets=2, log=None, 
         return {"world": kind, "seed": seed, "tested": tested, "promising": len(prom), "prom_tp": sum(prom),
                 "validated": len(found), "tp": sum(1 for f in found if f["tp"]), "fp": sum(1 for f in found if not f["tp"]),
                 "first_tp": min([f["rank"] for f in found if f["tp"]] or [None], key=lambda x: x or 1e9), "found": found,
-                "statuses": st, "sec": round(time.time() - t_start, 1), "arms": c.st.kv_get("learn", {}) or {},
+                "statuses": st, "sec": round(time.time() - t_start, 1), "arms": {"learn": c.st.kv_get("learn", {}) or {}, "bandit": c.st.kv_get("bandit", {}) or {}},
                 "conditional": c.st.val("SELECT COUNT(*) FROM strategies WHERE origin='conditional'", (), 0)}
     finally:
         _agents.random, _learning.random = old_ar, old_lr
