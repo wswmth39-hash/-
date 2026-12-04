@@ -35,7 +35,29 @@ CREATE TABLE IF NOT EXISTS config_versions (id INTEGER PRIMARY KEY AUTOINCREMENT
 CREATE TABLE IF NOT EXISTS live_signals (id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL, strategy_id INTEGER, sym TEXT, dir TEXT, h INTEGER,
     p0 REAL, p1 REAL, result TEXT, mode TEXT, uid TEXT, trade_id TEXT);
 CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT);
+CREATE TABLE IF NOT EXISTS mem_links (a INTEGER, b INTEGER, rel TEXT, w REAL, ts REAL, agent TEXT, PRIMARY KEY(a, b, rel));
+CREATE TABLE IF NOT EXISTS limit_changes (id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL, key TEXT, old TEXT, new TEXT, by TEXT, why TEXT,
+    status TEXT);
+CREATE TABLE IF NOT EXISTS debates (id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL, strategy_id INTEGER, sym TEXT, dir TEXT, signal_id INTEGER,
+    rounds INTEGER, opinions TEXT, extra TEXT, p_final REAL, breakeven REAL, decision TEXT, confidence REAL, reasons TEXT, outcome TEXT, brier TEXT);
+CREATE INDEX IF NOT EXISTS ix_deb_sig ON debates(signal_id);
+CREATE TABLE IF NOT EXISTS improvements (id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL, cycle_id INTEGER, problem TEXT, hypothesis TEXT,
+    method TEXT, data TEXT, metric TEXT, better TEXT, arms TEXT, baseline REAL, result REAL, wins INTEGER, seeds INTEGER, decision TEXT,
+    note TEXT, applied TEXT, finished REAL, status TEXT);
+CREATE TABLE IF NOT EXISTS dev_cycles (id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL, key TEXT, problem TEXT, metric TEXT, value0 REAL,
+    stages TEXT, status TEXT, updated REAL);
+CREATE TABLE IF NOT EXISTS diagnostics (id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL, metric TEXT, value REAL, threshold REAL, n INTEGER,
+    weak INTEGER, cause TEXT, detail TEXT);
+CREATE INDEX IF NOT EXISTS ix_diag ON diagnostics(metric, ts);
 """
+# سجلات التطور «للإضافة بس»: ما ينحذف منها شي — ولا حتى تعديل كود ناجح بالاختبارات يقدر يمسحها عشان يخفي فشل.
+HISTORY_TABLES = ("config_versions", "limit_changes", "improvements", "dev_cycles", "diagnostics", "debates")
+GUARD_SQL = "".join(
+    "CREATE TRIGGER IF NOT EXISTS keep_%s BEFORE DELETE ON %s BEGIN SELECT RAISE(ABORT, 'سجل التطور للإضافة بس (%s)'); END;\n" % (t, t, t)
+    for t in HISTORY_TABLES) + (
+    "CREATE TRIGGER IF NOT EXISTS keep_limit_changes_u BEFORE UPDATE ON limit_changes BEGIN SELECT RAISE(ABORT, 'سجل الحدود ما يتعدّل'); END;\n")
+MIGRATIONS = ("ALTER TABLE hypotheses ADD COLUMN sources INTEGER DEFAULT 1", "ALTER TABLE hypotheses ADD COLUMN topic TEXT",
+              "ALTER TABLE strategies ADD COLUMN regimes TEXT")
 
 
 def jd(v):
@@ -57,9 +79,19 @@ class Store:
         s.lk = threading.RLock()
         s.c = sqlite3.connect(path, check_same_thread=False, timeout=30)
         s.c.execute("PRAGMA journal_mode=WAL")
-        s.c.executescript(SCHEMA)
-        s.c.commit()
+        s._ensure()
         s.listeners = []
+
+    def _ensure(s):
+        with s.lk:
+            s.c.executescript(SCHEMA)
+            for m in MIGRATIONS:
+                try:
+                    s.c.execute(m)
+                except sqlite3.OperationalError:
+                    pass                      # العمود موجود من قبل
+            s.c.executescript(GUARD_SQL)
+            s.c.commit()
 
     def exec(s, sql, args=()):
         with s.lk:
@@ -151,6 +183,7 @@ class Store:
             src.backup(s.c)
         src.close()
         os.remove(tmp)
+        s._ensure()                       # نسخة قديمة؟ الجداول الجديدة وحماية السجلات ترجع
         s.log("restore", "رجعت من نسخة احتياطية: %s" % os.path.basename(zp), ref=zp)
 
     def close(s):

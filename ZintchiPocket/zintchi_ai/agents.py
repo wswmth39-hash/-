@@ -177,6 +177,10 @@ class Master(Agent):
             done.append(c.submit("evolve_system", {}, 2, s.id, key="evolve_system:%d" % (now // 10800), heavy=True))
         if c.evo_enabled and c.code_evo and due("code_evolution", 6 * 3600):
             done.append(c.submit("evolve_code", {}, 1, s.id, key="evolve_code:%d" % (now // 21600), heavy=True))
+        if due("diagnose", 3600):
+            done.append(c.submit("diagnose", {}, 3, s.id, key="diagnose:%d" % (now // 3600), heavy=True))
+        if due("risk_audit", 1800):
+            done.append(c.submit("risk_audit", {}, 6, s.id, key="risk_audit:%d" % (now // 1800)))
         if not dsq["ok"]:
             s.remember("blocked", dsq["why"])
         c.st.kv_set("plan_last", last)
@@ -219,7 +223,8 @@ class Research(Agent):
 
     def run(s, task):
         c = s.core
-        r = c.research.cycle(c.feats(), lambda why, spec, d, kid: c.hyp_add(why, spec, "%s: %s" % (d["source"], d["title"][:80]), kid, s.id), s.id)
+        r = c.research.cycle(c.feats(), lambda why, spec, d, kid: c.hyp_add(why, spec, "%s: %s" % (d["source"], d["title"][:80]), kid, s.id,
+                                                                            topic="inbox" if d["type"] == "inbox" else c.research.cur_topic), s.id)
         s.remember("cycles", r)
         if r["err"] and not r["docs"]:
             s.remember("unreachable", r["err"])
@@ -287,7 +292,7 @@ class Creator(Agent):
         focus = dict(s.focus())
         made = []
         if p.get("from_hyp"):
-            for hid, text, spec in c.st.rows("SELECT id, text, spec FROM hypotheses WHERE status='new' ORDER BY id LIMIT 3"):
+            for hid, text, spec in c.st.rows("SELECT id, text, spec FROM hypotheses WHERE status='new' ORDER BY COALESCE(sources,1) DESC, id LIMIT 3"):
                 spec = jl(spec)
                 sid = c.strat_add(spec, "hypothesis", s.id, hyp=hid, name="فرضية #%d" % hid)
                 c.st.exec("UPDATE hypotheses SET status=? WHERE id=?", ("testing" if sid else "duplicate", hid))
@@ -378,6 +383,12 @@ class Critic(Agent):
         sim = c.similar_failures(spec)
         if sim >= 3:
             problems.append("تشبه %d استراتيجيات فشلت قبل" % sim)
+        floor = c.cfg.get("critic_floor")          # قاعدة تبنّاها التشخيص الذاتي بعد تجربة (تنحذف تلقائيًا لو الرجوع)
+        if floor:
+            Lr = c.st.kv_get("learn", {}) or {}
+            rs = [Lr.get("f:" + cd["f"]) for cd in spec["conds"]]
+            if rs and all(r and r["n"] >= 8 and r["pos"] / r["n"] < floor for r in rs):
+                problems.append("كل مؤشراتها نسبة نجاحها تحت %.0f%% من تاريخ الاختبارات" % (100 * floor))
         ok = not problems
         eid = c.exp_add(sid, "critic", {"checks": ["thresholds", "contradictions", "duplicates", "horizon", "similar_failures"]}, s.id)
         c.exp_done(eid, {"problems": problems}, "pass" if ok else "fail", "؛ ".join(problems))
@@ -451,7 +462,7 @@ class Statistician(Agent):
         v, why = lab.verdict(res, n_tests, e["stage"])
         c.exp_done(eid, res, v, why)
         st = c.strat(sid)
-        upd = {"metrics": dict(st["metrics"], **{e["stage"]: {k: res.get(k) for k in ("n", "wr", "ev", "wilson_lo", "max_dd", "p_value", "fold_pos", "breakeven")}})}
+        upd = {"metrics": dict(st["metrics"], **{e["stage"]: {k: res.get(k) for k in ("n", "wr", "ev", "wilson_lo", "wilson_hi", "max_dd", "p_value", "fold_pos", "fold_cv", "breakeven", "regimes", "real_data")}})}
         if e["stage"] == "search":
             upd["status"] = {"promising": "promising", "insufficient_data": "insufficient", "rejected": "rejected"}[v]
             if v == "promising":
@@ -470,10 +481,45 @@ class Statistician(Agent):
 
 
 class Risk(Agent):
-    handles = ("risk_review", "live_review")
+    handles = ("risk_review", "live_review", "risk_audit")
 
     def run(s, task):
+        if task["kind"] == "risk_audit":
+            return s.audit()
         return s.review(task["payload"]) if task["kind"] == "risk_review" else s.live_review()
+
+    def audit(s, now=None):
+        """ذكاء المخاطر المستقل: خسائر متتالية ← إيقاف مؤقت لتنفيذ الذكاء · قرارات «ادخل» بأدلة ضعيفة ← تنبيه · جودة البيانات."""
+        c = s.core
+        now = now or time.time()
+        L = security.LIMITS
+        out = {"paused": False, "flags": [], "data": None}
+        k = int(L["ai_max_consec_losses"])
+        rec = [r[0] for r in c.st.rows("SELECT result FROM live_signals WHERE mode='exec' AND result IN ('win','loss') ORDER BY id DESC LIMIT ?", (k,))]
+        pause = c.st.kv_get("risk_pause") or {}
+        if len(rec) == k and all(r == "loss" for r in rec) and pause.get("until", 0) < now and pause.get("after_n") != c.st.val(
+                "SELECT COUNT(*) FROM live_signals WHERE mode='exec' AND result IN ('win','loss')", (), 0):
+            n_all = c.st.val("SELECT COUNT(*) FROM live_signals WHERE mode='exec' AND result IN ('win','loss')", (), 0)
+            c.st.kv_set("risk_pause", {"until": now + 3600, "why": "%d خسائر متتالية لصفقات الذكاء" % k, "ts": now, "after_n": n_all})
+            c.st.log("veto", "🛑 ذكاء المخاطر: %d خسائر متتالية — أوقفت تنفيذ الذكاء ساعة (الاختبار الورقي يكمل)" % k, agent=s.id)
+            out["paused"] = True
+        for did, sid, ops, p, be in c.st.rows("SELECT id, strategy_id, opinions, p_final, breakeven FROM debates WHERE decision='take' AND ts>? "
+                                              "ORDER BY id DESC LIMIT 50", (now - 86400,)):
+            fin = [o for o in jl(ops, []) if o.get("role") == "final"]
+            ana = [o for o in jl(ops, []) if o.get("role") == "analyst"]
+            n_ev = max([e.get("n", 0) for o in ana for e in o.get("evidence", [])] or [0])
+            if (fin and fin[0].get("q", 0) < 0.5) or n_ev < L["min_trades_holdout"]:
+                out["flags"].append({"debate": did, "sid": sid, "why": "قرار «ادخل» بأدلة ضعيفة (جودة %.2f، أكبر عينة %d)" % (
+                    fin[0].get("q", 0) if fin else 0, n_ev)})
+        if out["flags"]:
+            c.st.kv_set("risk_flags", out["flags"][:20])
+            c.st.log("risk", "⚠️ ذكاء المخاطر: %d قرار بأدلة ضعيفة آخر 24 ساعة" % len(out["flags"]), agent=s.id)
+        dq = c.data_status()
+        out["data"] = dq
+        if dq.get("ok") and not dq.get("real"):
+            s.say("master", "warning", "كل البيانات محاكاة — أي قرار تداول ما له دليل حقيقي")
+        c.st.kv_set("risk_audit", {"ts": now, "flags": len(out["flags"]), "paused": out["paused"], "data_real": dq.get("real")})
+        return out
 
     def review(s, p):
         c = s.core
@@ -551,6 +597,9 @@ class Risk(Agent):
             return "فيه صفقة مفتوحة"
         if acc_state.get("pnl", 0) <= -L["ai_daily_loss_frac"] * acc_state.get("stop_loss", 50):
             return "خسارة اليوم وصلت حد الذكاء"
+        pause = s.core.st.kv_get("risk_pause") or {}
+        if pause.get("until", 0) > time.time():
+            return "توقف مؤقت من ذكاء المخاطر: %s" % pause.get("why", "")
         st = s.core.strat(sid)
         if not st or st["status"] != "live":
             return "الاستراتيجية مو معتمدة للتنفيذ"
@@ -665,6 +714,7 @@ class MemoryKeeper(Agent):
     def run(s, task):
         c = s.core
         gc = c.mem.stm_gc()
+        merged = c.mem.consolidate(agent=s.id)
         trimmed = c.st.trim_activity(60)
         conf = c.mem.contradictions()
         for a, b, title in conf[:5]:
@@ -677,7 +727,7 @@ class MemoryKeeper(Agent):
         stale = c.st.exec("UPDATE tasks SET status='failed', err='انتهى وقتها' WHERE status='running' AND started < ?", (time.time() - 3600,)).rowcount
         c.st.exec("DELETE FROM tasks WHERE status IN ('done','failed','dup') AND finished < ? AND kind IN ('plan','market_scan','create')",
                   (time.time() - 7 * 86400,))
-        return {"stm_gc": gc, "activity_trimmed": trimmed, "conflicts": len(conf), "backup": bk, "stale_tasks": stale}
+        return {"stm_gc": gc, "merged": merged, "activity_trimmed": trimmed, "conflicts": len(conf), "backup": bk, "stale_tasks": stale}
 
 
 class Evaluator(Agent):
@@ -700,13 +750,14 @@ class Evaluator(Agent):
                 base = c.agent_quality(c.agent("creator"))
                 if base is not None and q < base * 0.5:
                     c.factory.pause(a.id, "أداؤه أقل من نص المبتكر العام (%.2f مقابل %.2f)" % (q, base), by=s.id)
+        cons = c.factory.consolidate(s.id)
         gaps = c.factory.detect_gaps()
         for g in gaps:
             if g["type"] == "skill":
                 s.propose_skill(g["why"])
             else:
                 s.propose_agent(g)
-        return {"ratings": ratings, "gaps": [g["why"] for g in gaps]}
+        return {"ratings": ratings, "gaps": [g["why"] for g in gaps], "consolidated": cons}
 
 
 class DataQuality(Agent):
@@ -735,5 +786,5 @@ AGENT_CLASSES = {"master": Master, "research": Research, "market": Market, "pric
                  "specialist": Specialist}
 
 # المهام اللي ما لها وكيل (ينفّذها العقل المركزي نفسه)
-CORE_TASKS = ("evolve_system", "evolve_code")
+CORE_TASKS = ("evolve_system", "evolve_code", "diagnose")
 

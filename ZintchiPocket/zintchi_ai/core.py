@@ -19,7 +19,11 @@ from . import lab, security
 from .agents import AGENT_CLASSES, CORE_TASKS, DEFS
 from .codevo import CodeEvolution
 from .learning import LearningEngine
+from .analytics import Analytics
+from .debate import Debate
+from .diagnostics import Diagnostics
 from .evolution import DEFAULT_CFG, Evolution
+from .experiments import ExperimentLab
 from .factory import Factory
 from .memory import Memory
 from .models import ModelRouter
@@ -40,7 +44,7 @@ class Core:
         s.host = host
         s.st = Store(path)
         tot, _ = ram()
-        s.res = Resources(max_workers=workers or (1 if (tot or 8000) < 12000 else 2))
+        s.res = Resources(max_workers=workers or (1 if (tot or 8000) < 12000 else 3 if (tot or 0) >= 14000 and (os.cpu_count() or 2) >= 8 else 2))
         s.router = ModelRouter(s.st, enabled=llm)
         s.mem = Memory(s.st, s.router)
         s.skills = Skills(s.st)
@@ -53,6 +57,10 @@ class Core:
         security.load_limits(s.cfg.get("limits"))
         s.code_evo = code_evo
         s.learn = LearningEngine(s)
+        s.xlab = ExperimentLab(s)
+        s.debate = Debate(s)
+        s.analytics = Analytics(s)
+        s.diag = Diagnostics(s)
         s.codevo = CodeEvolution(s, root=code_root, backup_dir=os.path.join(backup_dir, "code") if code_root is None else None)
         s.lk = threading.RLock()
         s.locks = set()
@@ -148,7 +156,7 @@ class Core:
                     cands = s._candidates(kind, ag)
                     if not cands:
                         continue
-                if heavy and not s.res.admit(heavy=True):
+                if (heavy or pr <= 2) and not s.res.admit(heavy=bool(heavy), priority=pr):
                     s.counters["deferred"] += 1
                     continue
                 if heavy and not s.res.heavy.acquire(blocking=False):
@@ -165,7 +173,9 @@ class Core:
         t0 = time.time()
         task = {"id": tid, "key": key, "kind": kind, "payload": p}
         try:
-            if kind == "evolve_system":
+            if kind == "diagnose":
+                res = s.diag.run()
+            elif kind == "evolve_system":
                 res = {"params": s.evo.run(), "limits": s.evo.adapt_limits()}
             elif kind == "evolve_code":
                 res = s.codevo.cycle()
@@ -201,7 +211,7 @@ class Core:
         s.stop_ev.clear()
         s.codevo.on_boot()
         for i in range(s.res.max_workers):
-            th = threading.Thread(target=s._worker, name="ai-worker-%d" % i, daemon=True)
+            th = threading.Thread(target=s._worker, args=(i,), name="ai-worker-%d" % i, daemon=True)
             th.start()
             s.threads.append(th)
         th = threading.Thread(target=s._scheduler, name="ai-scheduler", daemon=True)
@@ -220,8 +230,11 @@ class Core:
         s.stop()
         s.st.close()
 
-    def _worker(s):
+    def _worker(s, idx=0):
         while not s.stop_ev.is_set():
+            if idx >= s.res.target_workers():          # تحت الضغط: العمّال الزيادة يرتاحون (ما نطيّح الجهاز)
+                s.stop_ev.wait(5)
+                continue
             try:
                 did = s.step()
             except Exception:
@@ -369,14 +382,51 @@ class Core:
             ev[stage] = verdict
         return ev
 
-    def hyp_add(s, text, spec, origin, kid, agent):
-        cur = s.st.exec("INSERT OR IGNORE INTO hypotheses (ts, text, origin, knowledge_id, spec, spec_hash, status, agent) VALUES (?,?,?,?,?,?,?,?)",
-                        (time.time(), text[:400], origin[:200], kid, jd(spec), lab.spec_hash(spec), "new", agent))
+    @staticmethod
+    def spec_sig(spec):
+        """بصمة الفكرة بدون العتبات: نفس المؤشرات والاتجاهات والإطار والمدة = نفس الفكرة تقريبًا."""
+        return (spec.get("tf"), spec.get("h"), spec.get("dir"), tuple(sorted((c["f"], c["op"]) for c in spec.get("conds", []))))
+
+    def hyp_add(s, text, spec, origin, kid, agent, topic=None):
+        """فرضية جديدة — مع كشف الجِدّة: لو نفس الفكرة (أو قريبة: نفس المؤشرات والاتجاه) موجودة من مصدر ثاني ← «تأكيد متعدد المصادر»
+        يرفع أولويتها بدل ما نكرر. يرجع True لو جديدة."""
+        sig = s.spec_sig(spec)
+        for hid, sp, org, kk in s.st.rows("SELECT id, spec, origin, knowledge_id FROM hypotheses WHERE status IN ('new','testing','parked') "
+                                          "ORDER BY id DESC LIMIT 800"):
+            if s.spec_sig(jl(sp, {})) == sig:
+                if origin.split(":")[0][:40] != (org or "").split(":")[0][:40]:
+                    s.st.exec("UPDATE hypotheses SET sources=COALESCE(sources,1)+1 WHERE id=?", (hid,))
+                    if kid and kk:
+                        s.mem.link(kid, kk, "corroborates", 1.0, agent)
+                    s.st.log("hypothesis", "🔁 تأكيد من مصدر ثاني للفرضية #%d (%s) — أولويتها ارتفعت" % (hid, origin[:60]), agent=agent, ref=hid)
+                s.counters["dup"] += 1
+                return False
+        cur = s.st.exec("INSERT OR IGNORE INTO hypotheses (ts, text, origin, knowledge_id, spec, spec_hash, status, agent, sources, topic) "
+                        "VALUES (?,?,?,?,?,?,?,?,?,?)", (time.time(), text[:400], origin[:200], kid, jd(spec), lab.spec_hash(spec), "new", agent, 1, topic))
         if cur.rowcount:
-            s.st.log("hypothesis", "💡 فرضية: %s" % text[:150], agent=agent, ref=cur.lastrowid)
+            s.st.log("hypothesis", "💡 فرضية جديدة: %s" % text[:150], agent=agent, ref=cur.lastrowid)
             return True
         s.counters["dup"] += 1
         return False
+
+    def change_limit(s, key, value, by, why=""):
+        """تغيير حد — من أي جهة (المسؤول/التطور/التشخيص). كل محاولة تنسجل (حتى المرفوضة) بسجل للإضافة بس مع الجهة اللي طلبت."""
+        old = security.LIMITS.get(key)
+        v, bad = security.check_limit(key, value)
+        status = "refused" if bad else "applied" if v != old else "same"
+        s.st.exec("INSERT INTO limit_changes (ts, key, old, new, by, why, status) VALUES (?,?,?,?,?,?,?)",
+                  (time.time(), key, jd(old), jd(value if bad else v), str(by)[:80], (why or bad or "")[:300], status))
+        if bad:
+            s.st.log("limits", "🔒 رفض تغيير الحد %s ← %s (طلب %s): %s" % (key, value, by, bad), agent=str(by)[:40])
+            return False, bad
+        if status == "applied":
+            cfg = json.loads(json.dumps(s.cfg))
+            lim = dict(cfg.get("limits") or {})
+            lim[key] = v
+            cfg["limits"] = lim
+            s.set_cfg(cfg)
+            s.st.log("limits", "📏 الحد %s: %s ← %s (طلب: %s) %s" % (key, old, v, by, why), agent=str(by)[:40])
+        return True, v
 
     def similar_failures(s, spec):
         fs = sorted(set(c["f"] for c in spec["conds"]))
@@ -471,11 +521,21 @@ class Core:
     def _signal(s, st, sym, tc, now):
         h = s.host
         sp = st["spec"]
-        s.st.exec("INSERT INTO live_signals (ts, strategy_id, sym, dir, h, p0, p1, result, mode, uid, trade_id) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                  (tc, st["id"], sym, sp["dir"], sp["h"], None, None, None, "paper", "", ""))
-        s.st.log("live_signal", "📡 إشارة «%s» على %s: %s لمدة %ds" % (st["name"][:60], sym, "شراء" if sp["dir"] == "BUY" else "بيع", sp["h"]),
-                 agent="core", ref=st["id"])
+        rid = s.st.exec("INSERT INTO live_signals (ts, strategy_id, sym, dir, h, p0, p1, result, mode, uid, trade_id) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                        (tc, st["id"], sym, sp["dir"], sp["h"], None, None, None, "paper", "", "")).lastrowid
+        try:
+            dbt = s.debate.run(st, sym, signal_id=rid, now=now)       # نقاش الوكلاء على كل إشارة (حتى الورقية — عشان يتعلّم دقة كل دور)
+        except Exception as e:
+            dbt = {"take": False, "id": None, "p": None, "be": None, "confidence": 0, "reasons": ["النقاش فشل: %s" % e], "veto": []}
+            s.st.log("error", "نقاش الوكلاء فشل: %s" % e, agent="debate")
+        s.st.log("live_signal", "📡 إشارة «%s» على %s: %s لمدة %ds · 🗣 النقاش: %s (احتمال %s، ثقة %.2f)" % (
+            st["name"][:60], sym, "شراء" if sp["dir"] == "BUY" else "بيع", sp["h"], "ادخل" if dbt["take"] else "لا",
+            "%.1f%%" % (100 * dbt["p"]) if dbt.get("p") is not None else "—", dbt.get("confidence") or 0), agent="core", ref=st["id"])
         done = []
+        if st["status"] == "live" and not dbt["take"]:
+            why = "النقاش رفض: " + "؛ ".join(dbt["reasons"][:2])
+            s.st.log("live_trade", "🗣⛔ ما نفّذت إشارة «%s»: %s" % (st["name"][:60], why), agent="debate", ref=st["id"])
+            return {"sid": st["id"], "sym": sym, "tc": tc, "exec": [("*", "blocked", why)], "debate": dbt.get("id")}
         if st["status"] == "live":
             risk = s.agent("risk")
             for acc in h.ai_accounts():
@@ -488,7 +548,7 @@ class Core:
                           (tc, st["id"], sym, sp["dir"], sp["h"], None, None, None if ok else "rejected", "exec", h.acc_id(acc), tid or ""))
                 s.st.log("live_trade", "%s صفقة الذكاء على %s (%s): %s" % ("💹" if ok else "⚠️", sym, h.acc_id(acc), msg), agent="risk", ref=st["id"])
                 done.append((h.acc_id(acc), "placed" if ok else "rejected", msg))
-        return {"sid": st["id"], "sym": sym, "tc": tc, "exec": done}
+        return {"sid": st["id"], "sym": sym, "tc": tc, "exec": done, "debate": dbt.get("id")}
 
     def _settle(s, now):
         h = s.host
@@ -514,6 +574,8 @@ class Core:
                 continue
             res = "tie" if p1 == p0 else "win" if (p1 > p0) == (d == "BUY") else "loss"
             s.st.exec("UPDATE live_signals SET p1=?, result=? WHERE id=?", (p1, res, rid))
+            if mode == "paper":
+                s.debate.settle(rid, res)          # دقة كل دور بالنقاش على النتيجة الفعلية
 
     # ================= العرض =================
     def dashboard(s):

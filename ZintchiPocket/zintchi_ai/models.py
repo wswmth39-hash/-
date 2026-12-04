@@ -80,6 +80,15 @@ class ModelRouter:
             return None
         cap, _ = TASKS.get(task, (9, False))
         cands = [m for m in ms if m["b"] <= cap] or ms[:1]
+        try:                         # ذاكرة كرت الشاشة الفاضية الحين: نموذج ما يركب = يقلب على المعالج ويبطّئ كل شي
+            from .monitor import gpu
+            g = gpu()
+            if g and len(cands) > 1:
+                free = g["total"] - g["used"]
+                fits = [m for m in cands if m["name"] == getattr(s, "last_model", None) or m["b"] * 700 + 600 <= free]
+                cands = fits or [min(cands, key=lambda m: m["b"])]
+        except Exception:
+            pass
 
         def score(m):
             st = s.stats.get("%s|%s" % (m["name"], task), {"ok": 1, "n": 2, "ms": 3000})
@@ -101,6 +110,7 @@ class ModelRouter:
         model = s.pick(task)
         if model is None:
             return None
+        s.last_model = model
         want_json = TASKS.get(task, (0, False))[1] if want_json is None else want_json
         if not s.sem.acquire(timeout=timeout):
             return None

@@ -23,11 +23,13 @@ DEFAULT_LIMITS = {
     "min_folds_positive": 0.75,       # نسبة فترات الاختبار المتحرك اللي لازم تكون رابحة
     "max_drawdown_units": 25.0,       # أقصى تراجع مسموح (بوحدات مبلغ الصفقة)
     "holdout_frac": 0.25,             # آخر 25% من كل بيانات = عينة نهائية محجوزة ما يشوفها البحث
+    "ai_max_consec_losses": 4,        # بعد كذا خسارة متتالية لصفقات الذكاء ← توقف ساعة (ذكاء المخاطر)
     "real_needs_consent": True,       # الحساب الحقيقي ما يتداول فيه الذكاء إلا بموافقة صاحبه (ثابت)
 }
 # القاعدة: ("range", أقل، أعلى) أو ("tighten", اتجاه التشديد +1 = يزيد بس / -1 = ينقص بس، الحد) أو ("fixed",)
 LIMIT_RULES = {
     "ai_max_trades_hour": ("range", 1, 30), "ai_max_open": ("range", 1, 3), "ai_daily_loss_frac": ("range", 0.1, 1.0),
+    "ai_max_consec_losses": ("range", 2, 10),
     "min_trades_validation": ("tighten", +1, 2000), "min_trades_holdout": ("tighten", +1, 1000), "min_forward_trades": ("tighten", +1, 500),
     "alpha": ("tighten", -1, 0.001), "min_folds_positive": ("tighten", +1, 1.0), "max_drawdown_units": ("tighten", -1, 5.0),
     "holdout_frac": ("fixed",), "real_needs_consent": ("fixed",),

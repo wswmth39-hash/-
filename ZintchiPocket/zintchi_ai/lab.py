@@ -211,10 +211,58 @@ def stats(trades, payout, alpha=0.05, folds=None):
     return out
 
 
+# ---------- نظام السوق (لكل صفقة: وش كان وضع السوق وقتها؟) ----------
+REGIMES = {"trend": "ترند", "range": "تذبذب", "volatile": "تقلب عالي"}
+REG_N = 30          # نافذة دقائق
+
+
+def regime_series(c, n=REG_N):
+    """تصنيف كل شمعة دقيقة: volatile (التقلب القصير > 1.6× الطويل) / trend (كفاءة الحركة > 0.3) / range. من الماضي بس."""
+    m = len(c)
+    out = [None] * m
+    if m < 3 * n + 1:
+        return out
+    ad = [0.0] + [abs(c[i] - c[i - 1]) for i in range(1, m)]
+    pre = [0.0] * (m + 1)
+    for i in range(m):
+        pre[i + 1] = pre[i] + ad[i]
+    for i in range(3 * n, m):
+        path = pre[i + 1] - pre[i - n + 1]
+        long_ = (pre[i + 1] - pre[i - 3 * n + 1]) / 3.0
+        er = abs(c[i] - c[i - n]) / path if path > 0 else 0.0
+        out[i] = "volatile" if long_ > 0 and path / long_ > 1.6 else "trend" if er > 0.3 else "range"
+    return out
+
+
+def regime_label(c):
+    """نظام السوق الحالي من إغلاقات شموع الدقيقة (للمباشر)."""
+    s = regime_series(c[-(3 * REG_N + 5):])
+    return s[-1] if s else None
+
+
+def regime_at(ds, t):
+    if "_reg" not in ds.__dict__:
+        tt, _, _, _, cc = ds.candles(60)
+        ds._reg = ([x + 60 for x in tt], regime_series(cc))
+    ts, lab_ = ds._reg
+    i = bisect.bisect_right(ts, t) - 1
+    return lab_[i] if i >= 0 else None
+
+
+def regime_stats(trades_by_reg, payout):
+    out = {}
+    for r, tr in trades_by_reg.items():
+        w = sum(1 for x in tr if x[1] == "win")
+        lo_ = sum(1 for x in tr if x[1] == "loss")
+        out[r] = {"n": len(tr), "w": w, "l": lo_, "wr": round(100.0 * w / (w + lo_), 1) if w + lo_ else None,
+                  "ev": round(sum(x[2] for x in tr) / len(tr), 4) if tr else 0.0}
+    return out
+
+
 def evaluate(spec, datasets, skills, stage="search", alpha=0.05, rng_seed=1):
     """Walk-Forward على fold1..fold3 (أو holdout) لكل بيانات حقيقية + مجموعة ضابطة عشوائية بنفس عدد الصفقات."""
     rng = random.Random(rng_seed)
-    allt, ctrl, folds, used = [], [], [], []
+    allt, ctrl, folds, used, byreg = [], [], [], [], {}
     names = ("fold1", "fold2", "fold3") if stage == "search" else ("holdout",) if stage == "holdout" else ("fold0",)
     for ds in datasets:
         q = ds.quality()
@@ -226,11 +274,14 @@ def evaluate(spec, datasets, skills, stage="search", alpha=0.05, rng_seed=1):
             tr = run_trades(spec, ds, skills, per)
             folds.append(dict(stats(tr, ds.payout), name="%s/%s" % (ds.sym, nm)))
             allt += tr
+            for x in tr:
+                byreg.setdefault(regime_at(ds, x[0]) or "unknown", []).append(x)
             if tr:
                 ctrl += run_trades(spec, ds, skills, per, rng=rng, n_random=len(tr))
     pay = statistics.mean([u["payout"] for u in used]) if used else DEFAULT_PAYOUT
     res = stats(allt, pay, alpha, [{"name": f["name"], "n": f["n"], "ev": f["ev"], "wr": f["wr"]} for f in folds])
     res["control"] = stats(ctrl, pay, alpha)
+    res["regimes"] = regime_stats(byreg, pay)
     res["datasets"] = used
     res["stage"] = stage
     res["real_data"] = bool(used) and all(u["real"] for u in used)

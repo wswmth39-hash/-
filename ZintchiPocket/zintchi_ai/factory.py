@@ -8,8 +8,16 @@ import time
 from . import lab, security
 from .store import jd, jl
 
-MAX_SPECIALISTS = 8          # حد عملي (كل متخصص يستهلك وقت اختبار) — يرتفع لو الموارد تسمح
+MAX_SPECIALISTS = 8          # الحد الافتراضي لو ما قدرنا نقيس الذاكرة — الفعلي ديناميكي (max_specialists)
 TRIAL_K = 6
+
+
+def max_specialists(ram_free_mb=None, workers=1):
+    """عدد المتخصصين حسب الموارد: المتخصص ما يشتغل إلا لما توصله مهمة (ما يشتغلون كلهم بنفس الوقت)، بس كل واحد ياخذ وقت اختبار.
+    ~0.75GB متاحة لكل متخصص فوق 2GB احتياط، بين 2 و 16."""
+    if ram_free_mb is None:
+        return MAX_SPECIALISTS
+    return int(max(2, min(16, (ram_free_mb - 2000) // 750 + workers)))
 
 
 def batch_score(results):
@@ -37,10 +45,11 @@ class Factory:
         have = {jd(jl(p, {}).get("focus")) for p, st, _ in specs if st in ("active", "trial")}
         recent_rej = {jd(jl(p, {}).get("focus")) for p, st, u in specs if st in ("rejected", "retired") and time.time() - (u or 0) < 86400}
         n_active = sum(1 for _, st, _ in specs if st in ("active", "trial"))
+        cap = s.cap()
         if total >= 40 and pos == 0:
             gaps.append({"type": "skill", "key": "skill:%d" % (time.time() // 86400),
                          "why": "%d استراتيجية انختبرت وولا وحدة واعدة — المؤشرات الحالية ما تكفي، نحتاج مهارة جديدة" % total})
-        if n_active >= MAX_SPECIALISTS or total < 20:
+        if n_active >= cap or total < 20:
             return gaps
         all_fams = {f["meta"].get("family") for f in c.feats()}
         avg = total / max(1, len(all_fams))
@@ -60,6 +69,41 @@ class Factory:
                 _, tf, h = k.split(":")
                 add({"tf": int(tf), "h": int(h)}, "إطار %ss ومدة %ss فيها نتائج واعدة (%d)" % (tf, h, v["pos"]), "tfh:%s:%s" % (tf, h))
         return gaps[:3]
+
+    def cap(s):
+        from .monitor import ram
+        return max_specialists(ram()[1], s.core.res.max_workers)
+
+    def seed_knowledge(s, spec, k=5):
+        """تزويد الوكيل الجديد بالمعرفة الموجودة عن مجاله (بدل ما يبدأ من الصفر أو يعيد البحث)."""
+        f = spec["params"]["focus"]
+        q = ("%s indicator %s" % (f.get("family", ""), " ".join(x["id"] for x in s.core.feats() if x["meta"].get("family") == f.get("family"))[:200])
+             if "family" in f else "timeframe %s horizon %s" % (f.get("tf"), f.get("h")))
+        return [r["id"] for r in s.core.mem.search(q, k=k)]
+
+    def consolidate(s, by="architect"):
+        """دمج/تقاعد: متخصصين بنفس التركيز ← يبقى الأفضل والباقي «merged». متخصص نتيجته أقل من نص المبتكر العام على 10+ مهام ← تقاعد."""
+        c = s.core
+        out = {"merged": [], "retired": []}
+        groups = {}
+        for a in c.agent_objs():
+            if a.kind == "specialist" and a.status in ("active", "paused"):
+                groups.setdefault(jd(a.params.get("focus")), []).append(a)
+        for _, ags in groups.items():
+            if len(ags) < 2:
+                continue
+            ags.sort(key=lambda a: (c.agent_quality(a) or 0, a.stats.get("done", 0)), reverse=True)
+            for a in ags[1:]:
+                s._set(a.id, "merged", "🔗 دمج", "نفس تركيز %s — يبقى الأفضل" % ags[0].name, by)
+                out["merged"].append(a.id)
+        base = c.agent_quality(c.agent("creator"))
+        for a in c.agent_objs():
+            if a.kind == "specialist" and a.status == "paused" and a.stats.get("done", 0) >= 10:
+                q = c.agent_quality(a)
+                if base is not None and q is not None and q < 0.5 * base:
+                    s._set(a.id, "retired", "🏁 تقاعد", "أداؤه %.2f أقل من نص المبتكر العام %.2f" % (q, base), by)
+                    out["retired"].append(a.id)
+        return out
 
     # ---------- إنشاء وكيل ----------
     def spec_for(s, gap):
@@ -88,9 +132,12 @@ class Factory:
             return {"routed": "skill"}
         c = s.core
         n_active = c.st.val("SELECT COUNT(*) FROM agents WHERE kind='specialist' AND status IN ('active','trial')", (), 0)
-        if n_active >= MAX_SPECIALISTS:
-            return {"refused": "وصلنا الحد العملي للمتخصصين (%d)" % MAX_SPECIALISTS}
-        aid = s.create(s.spec_for(gap), by.id if hasattr(by, "id") else by)
+        cap = s.cap()
+        if n_active >= cap:
+            return {"refused": "وصلنا حد المتخصصين حسب الموارد الحالية (%d)" % cap}
+        spec = s.spec_for(gap)
+        spec["params"]["knowledge"] = s.seed_knowledge(spec)
+        aid = s.create(spec, by.id if hasattr(by, "id") else by)
         c.submit("factory_trial", {"agent_id": aid}, 4, "architect", key="factory_trial:%s" % aid, agent="architect", heavy=True)
         return {"agent": aid}
 

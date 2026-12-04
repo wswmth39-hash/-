@@ -19,6 +19,21 @@ QUERIES = ["short-term price predictability foreign exchange", "mean reversion i
            "technical analysis trading rules profitability", "candlestick patterns predictive power", "relative strength index trading rule",
            "bollinger bands mean reversion", "volatility clustering intraday", "time of day effects intraday returns",
            "binary options returns", "data snooping technical trading rules", "market microstructure short horizon return reversal"]
+# أجندة البحث المستمر: مواضيع بفئات — الاختيار بينها بسحب Thompson من «كم فرضية من هالفئة صمدت»، والفجوات/نقاط الضعف تدخل قبلها
+TOPICS = {
+    "price_action": ["price action support resistance short term reversal", "market microstructure short horizon return reversal",
+                     "intraday breakout trading range", "liquidity sweeps stop hunting intraday"],
+    "candlesticks": ["candlestick patterns predictive power", "japanese candlestick reversal patterns test", "doji hammer engulfing statistical"],
+    "market_behavior": ["volatility clustering intraday", "time of day effects intraday returns", "regime switching intraday returns",
+                        "short-term price predictability foreign exchange", "intraday momentum mean reversion regime"],
+    "methods": ["data snooping technical trading rules", "technical analysis trading rules profitability", "walk forward validation trading",
+                "multiple testing correction trading strategies"],
+    "strategies": ["mean reversion intraday returns", "momentum high frequency returns", "relative strength index trading rule",
+                   "bollinger bands mean reversion", "binary options returns"],
+}
+TOPIC_AR = {"price_action": "حركة السعر", "candlesticks": "الشموع اليابانية", "market_behavior": "سلوك السوق", "methods": "طرق التحليل",
+            "strategies": "الاستراتيجيات", "agenda": "أجندة (فجوة/ضعف)", "inbox": "ملفاتك", "wiki": "مفاهيم"}
+REUSE_DAYS = 7          # نفس الاستعلام خلال أسبوع والذاكرة فيها نتائجه ← نستخدم الموجود بدل ما نبحث من جديد
 WIKI = ["Technical_analysis", "Mean_reversion_(finance)", "Momentum_(finance)", "Relative_strength_index", "Bollinger_Bands",
         "Candlestick_pattern", "Stochastic_oscillator", "Volatility_clustering", "Data_dredging", "Kelly_criterion",
         "Efficient-market_hypothesis", "Walk_forward_optimization", "Multiple_comparisons_problem", "Average_true_range"]
@@ -58,6 +73,58 @@ class Research:
         s.fetch = fetch or http_get
         s.online = online
         s.last_err = ""
+        s.cur_topic = None
+
+    # ---------- الأجندة ----------
+    def agenda(s):
+        return s.st.kv_get("research_agenda") or []
+
+    def agenda_push(s, q, why):
+        ag = s.agenda()
+        if q and not any(a["q"] == q for a in ag):
+            ag.append({"q": q, "why": why, "ts": time.time()})
+            s.st.kv_set("research_agenda", ag[-20:])
+            return True
+        return False
+
+    def topic_yield(s):
+        out = {}
+        for tp, st_, n in s.st.rows("SELECT COALESCE(topic,'?'), status, COUNT(*) FROM hypotheses WHERE status IN ('supported','refuted') "
+                                    "GROUP BY 1, 2"):
+            d = out.setdefault(tp, {"tested": 0, "supported": 0})
+            d["tested"] += n
+            d["supported"] += n if st_ == "supported" else 0
+        return out
+
+    def pick_category(s, rng):
+        y = s.topic_yield()
+        best, bv = None, -1.0
+        for cat in sorted(TOPICS):
+            d = y.get(cat, {"tested": 0, "supported": 0})
+            v = rng.betavariate(1 + d["supported"], 2 + d["tested"] - d["supported"])
+            if v > bv:
+                best, bv = cat, v
+        return best
+
+    def agenda_novel(s):
+        """موضوع ما انبحث كثير: أقل فئة اختبارات ← أول استعلام فيها ما انجاب قبل."""
+        y = s.topic_yield()
+        seen = s.st.kv_get("query_seen") or {}
+        cat = min(sorted(TOPICS), key=lambda k: y.get(k, {"tested": 0})["tested"])
+        for q in TOPICS[cat]:
+            if q not in seen:
+                return q
+        return TOPICS[cat][0]
+
+    def reliability(s, typ):
+        """موثوقية نوع المصدر: الأساس الثابت، وبعد 5 فرضيات محسومة يتعدّل من نتائجها الفعلية."""
+        base = RELIABILITY.get(typ, 0.4)
+        r = s.st.one("SELECT SUM(CASE WHEN h.status='supported' THEN 1 ELSE 0 END), COUNT(*) FROM hypotheses h JOIN knowledge k ON k.id=h.knowledge_id "
+                     "WHERE k.source_type=? AND h.status IN ('supported','refuted')", (typ,))
+        if r and r[1] and r[1] >= 5:
+            learned = (r[0] + 1) / (r[1] + 2) * 2.0          # نسبة 50% صمود = موثوقية 1.0 (نادر جدًا بالتداول)
+            return round(min(0.9, max(0.1, 0.5 * base + 0.5 * learned)), 3)
+        return base
 
     # ---------- المصادر ----------
     def arxiv(s, query, n=8):
@@ -127,8 +194,9 @@ class Research:
     def ingest(s, docs, feats, agent="research", hyp_cb=None):
         """يحفظ المصادر والمعرفة (غير مؤكدة) ويحوّل الأفكار لفرضيات. يرجع ملخص."""
         n_k = n_h = 0
+        rels = {}
         for d in docs:
-            rel = RELIABILITY.get(d["type"], 0.4)
+            rel = rels.setdefault(d["type"], s.reliability(d["type"]))
             lessons, ideas = s.extract(d, feats)
             kid, new = s.mem.add("unverified", d["title"], d["text"][:1500], source=d["source"], source_type=d["type"], url=d["url"],
                                  confidence=rel * 0.6, tags=[d["type"], d.get("date", "")], agent=agent)
@@ -144,10 +212,25 @@ class Research:
                       (d["url"], d["title"][:200], d["type"], rel, time.time(), len(ideas)))
         return {"docs": len(docs), "knowledge": n_k, "hypotheses": n_h}
 
+    def next_query(s, i, rng):
+        """الأولوية: الأجندة (فجوات ونقاط ضعف) ← فئة بسحب Thompson ← استعلام ما انجاب قريب. يرجع (استعلام، فئة، سبب)."""
+        ag = s.agenda()
+        if ag:
+            a = ag.pop(0)
+            s.st.kv_set("research_agenda", ag)
+            return a["q"], "agenda", a["why"]
+        cat = s.pick_category(rng)
+        seen = s.st.kv_get("query_seen") or {}
+        qs = sorted(TOPICS[cat], key=lambda q: seen.get(q, 0))
+        return qs[0], cat, "سحب Thompson من عائد الفئات"
+
     def cycle(s, feats, hyp_cb, agent="research"):
-        """دورة بحث وحدة: الملفات المحلية دائمًا + مصدر إنترنت واحد بالدور (لو مسموح)."""
+        """دورة بحث وحدة: الملفات المحلية دائمًا + مصدر إنترنت واحد بالدور (لو مسموح). قبل أي بحث: هل عندنا المعرفة أصلاً؟"""
+        import random as _r
         docs = s.inbox_docs()
         src_note = "inbox"
+        s.cur_topic = "inbox"
+        reused = False
         if s.online:
             i = int(s.st.kv_get("research_i", 0) or 0)
             s.st.kv_set("research_i", i + 1)
@@ -155,15 +238,32 @@ class Research:
                 if i % 3 == 2:
                     docs += s.wikipedia(WIKI[(i // 3) % len(WIKI)])
                     src_note = "Wikipedia"
+                    s.cur_topic = "wiki"
                 else:
-                    docs += s.arxiv(QUERIES[i % len(QUERIES)])
-                    src_note = "arXiv: " + QUERIES[i % len(QUERIES)]
+                    q, cat, why = s.next_query(i, _r.Random())
+                    seen = s.st.kv_get("query_seen") or {}
+                    known = [r for r in s.mem.search(q, k=8) if r["score"] >= 0.3]
+                    if time.time() - seen.get(q, 0) < REUSE_DAYS * 86400 and len(known) >= 2:
+                        reused = True                     # استرجاع قبل البحث: المعرفة موجودة — ما نعيد نفس البحث
+                        src_note = "الذاكرة (موجود: %s)" % q
+                        s.st.log("research", "♻️ «%s» انبحث قبل %d يوم و الذاكرة فيها %d نتيجة — استخدمت الموجود بدل بحث جديد" % (
+                            q, (time.time() - seen[q]) // 86400, len(known)), agent=agent)
+                        s.st.kv_set("research_reuse", int(s.st.kv_get("research_reuse", 0) or 0) + 1)
+                    else:
+                        docs += s.arxiv(q)
+                        seen[q] = time.time()
+                        s.st.kv_set("query_seen", seen)
+                        src_note = "arXiv [%s]: %s" % (TOPIC_AR.get(cat, cat), q)
+                    s.cur_topic = cat
+                    s.st.kv_set("research_now", {"q": q, "cat": cat, "why": why, "ts": time.time(), "reused": reused})
                 s.last_err = ""
             except Exception as e:
                 s.last_err = "%s: %s" % (type(e).__name__, str(e)[:120])
                 s.st.log("research_error", "المصدر ما رد (%s) — نكمل بالملفات المحلية" % s.last_err, agent=agent)
         r = s.ingest(docs, feats, agent, hyp_cb)
         r["source"] = src_note
+        r["topic"] = s.cur_topic
+        r["reused"] = reused
         r["err"] = s.last_err
         return r
 

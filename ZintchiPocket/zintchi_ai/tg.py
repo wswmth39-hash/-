@@ -7,7 +7,6 @@ import time
 
 from . import security
 from .core import STATUS_AR
-from .factory import MAX_SPECIALISTS
 from .memory import KINDS
 from .models import RECOMMENDED
 from .store import jl
@@ -172,13 +171,13 @@ def page_factory(x, arg):
     rows = c.st.rows("SELECT id, name, status, stats, created FROM agents WHERE kind='specialist' ORDER BY created DESC LIMIT 12")
     gaps = c.factory.detect_gaps()
     L = ["🏭 <b>مصنع الوكلاء</b>", "يكتشف الفجوة ← يقرر وكيل أو مهارة ← مواصفات ← تجربة معزولة ← مقارنة بخط الأساس ← تفعيل بس لو تفوّق (وإلا يرفض ويحفظ السجل).",
-         "الحد العملي: %d متخصصين نشطين بنفس الوقت." % MAX_SPECIALISTS, ""]
+         "الحد حسب الموارد الحالية: %d متخصصين نشطين (ديناميكي: يزيد مع الذاكرة المتاحة، ويدمج المتشابهين ويقاعد الضعيفين)." % c.factory.cap(), ""]
     if not rows:
         L.append("لسا ما صنع وكلاء — يحتاج يجرب 20 استراتيجية على الأقل عشان يشوف وين الفجوات.")
     kb = []
     for aid, nm, stt, stats, ts in rows:
         t = jl(stats, {}).get("trial") or {}
-        L.append("%s <b>%s</b> — %s · %s%s" % ({"active": "🟢", "trial": "🧪", "rejected": "❌", "paused": "⏸", "retired": "⚫"}.get(stt, "•"), e(nm), e(stt), ago(ts),
+        L.append("%s <b>%s</b> — %s · %s%s" % ({"active": "🟢", "trial": "🧪", "rejected": "❌", "paused": "⏸", "retired": "⚫", "merged": "🔗"}.get(stt, "•"), e(nm), e(stt), ago(ts),
                                              (" · %s" % e(t.get("why"))) if t else ""))
         kb.append([x.B(nm[:45], "ai:a:" + aid)])
     L.append("\n🔎 <b>الفجوات الحالية:</b>")
@@ -302,6 +301,17 @@ def page_research(x, arg):
     if last:
         r = jl(last[1], {})
         L.append("آخر دورة %s: %s مستند · %s معرفة جديدة · %s فرضية (%s)" % (ago(last[0]), r.get("docs"), r.get("knowledge"), r.get("hypotheses"), e(r.get("source"))))
+    from .research import TOPIC_AR
+    rn = c.st.kv_get("research_now") or {}
+    if rn:
+        L.append("🔎 الحين/آخر موضوع: «%s» [%s] — %s" % (e(rn.get("q")), e(TOPIC_AR.get(rn.get("cat"), rn.get("cat"))), e(rn.get("why"))))
+    ag = c.research.agenda()
+    L.append("📋 أجندة البحث (من الفجوات ونقاط الضعف): %s" % ("، ".join("«%s»" % e(a["q"]) for a in ag[:4]) or "فاضية — يختار الفئة بسحب Thompson من عائدها"))
+    ty = c.research.topic_yield()
+    if ty:
+        L.append("📊 عائد الفئات (فرضيات صمدت/انحسمت): " + " · ".join("%s %d/%d" % (e(TOPIC_AR.get(k, k)), v["supported"], v["tested"]) for k, v in ty.items()))
+    L.append("♻️ مرات استخدم المعرفة الموجودة بدل بحث جديد: %d · 🔁 فرضيات تأكدت من أكثر من مصدر: %d" % (
+        int(c.st.kv_get("research_reuse", 0) or 0), c.st.val("SELECT COUNT(*) FROM hypotheses WHERE COALESCE(sources,1)>1", (), 0)))
     L.append("\n<b>آخر المصادر (الموثوقية):</b>")
     L += ["• [%s %.0f%%] %s" % (e(tp), 100 * (rel or 0), e((t or u)[:90])) for u, t, tp, rel, f, n in srcs] or ["• لسا ما فيه"]
     hy = c.st.rows("SELECT text, status FROM hypotheses ORDER BY id DESC LIMIT 5")
@@ -503,7 +513,10 @@ def page_resources(x, arg):
     m = c.router.status()
     L = ["🖥 <b>مراقب الموارد</b>", "RAM: %s متاح من %s · البوت يستخدم %s" % (mb(r["ram_free"]), mb(r["ram_total"]), mb(r["proc_mb"])),
          "GPU: %s" % ("%s · %s/%s · حمل %s%%" % (e(g.get("name")), mb(g.get("used")), mb(g.get("total")), g.get("util")) if g else "غير مكتشف (nvidia-smi)"),
-         "المعالج: %d أنوية · عمّال الذكاء: %d · مهمة ثقيلة وحدة بنفس الوقت · نموذج لغوي واحد بنفس الوقت" % (r["cpu"], r["workers"]),
+         "المعالج: %d أنوية · الاستخدام: الجهاز %s · البوت %s" % (r["cpu"], "%s%%" % r["cpu_sys"] if r.get("cpu_sys") is not None else "—",
+                                                               "%s%%" % r["cpu_proc"] if r.get("cpu_proc") is not None else "—"),
+         "عمّال الذكاء: %d فعّال من %d · مهمة ثقيلة وحدة بنفس الوقت · نموذج لغوي واحد بنفس الوقت" % (r["active_workers"], r["workers"]),
+         "الضغط: %s · تأجيل مهام قليلة الأولوية: %d" % (e(r["pressure"]) or "ما فيه ✅", r["deferred_low"]),
          "المهام الثقيلة تتأجل لو الذاكرة المتاحة أقل من %s (والنموذج أقل من %s)." % (mb(c.res.min_free_mb), mb(c.res.min_free_llm_mb)),
          "", "🤖 <b>النماذج المحلية (Ollama):</b> %s" % ("، ".join("%s (%sB)" % (e(a["name"]), a["b"]) for a in m["models"]) or "ما فيه — " + e(m["err"] or "مطفي")),
          "Embedding: %s" % e(m["embed"] or "—"),
@@ -655,3 +668,282 @@ ADMIN_ACTIONS = {"ap": _pause, "ar": _resume, "arb": _arb, "fx": _fx, "sx": _sx,
 PAGE_FN = {"": page_dashboard, "ag": page_agents, "a": page_agent, "fa": page_factory, "cv": page_conv, "lc": page_learning, "sk": page_skills,
            "kb": page_knowledge, "rs": page_research, "sl": page_lab, "st": page_strategy, "bt": page_backtests, "lv": page_live, "pa": page_perf,
            "me": page_memory, "ev": page_evolution, "cd": page_code, "hl": page_health, "rm": page_resources, "log": page_log, "se": page_settings, "ks": page_search_prompt}
+
+
+# ================= 🧬 مركز التطور (5.3) =================
+EVO_PAGES = [("ai:now", "⚡ وش يسوي الحين"), ("ai:ie", "🧬🧠 تطور الذكاء"), ("ai:rs", "🔬 البحث الذاتي"), ("ai:fa", "🏭 مصنع الوكلاء"),
+             ("ai:pf", "📊 أداء الوكلاء"), ("ai:db", "🗣 نقاش الوكلاء"), ("ai:sv", "📈 تطور الاستراتيجيات"), ("ai:sk", "🧩 تطور المهارات"),
+             ("ai:me", "🗂 مستكشف الذاكرة"), ("ai:xc", "🧪 مركز التجارب"), ("ai:cd", "🧬💻 تطوير الكود"), ("ai:rk", "🛡 ذكاء المخاطر"),
+             ("ai:rm", "🖥 الموارد"), ("ai:log", "📜 السجل المباشر")]
+
+
+def _wr(m):
+    from .analytics import fmt
+    return fmt(m)
+
+
+def _ci(d):
+    if not d:
+        return "—"
+    return "%.1f%% (n=%d، ثقة %.0f–%.0f%%)%s" % (d["rate"], d["n"], d["ci"][0], d["ci"][1], " ⚠️ عينة صغيرة" if d["small"] else "")
+
+
+def page_evo_center(x, arg):
+    c = x.core
+    xs = c.xlab.stats()
+    cyc = dict(c.st.rows("SELECT status, COUNT(*) FROM dev_cycles GROUP BY status"))
+    weak = [k for k, v in c.diag.latest().items() if v["weak"]]
+    from .diagnostics import METRIC_AR
+    L = ["🧬 <b>مركز التطور الذاتي</b>", "كل رقم هنا من قاعدة البيانات — النتائج السلبية تنعرض مثل الإيجابية.",
+         "🩺 نقاط ضعف حالية: %s" % ("، ".join(METRIC_AR.get(w, w) for w in weak) or "ما فيه (أو البيانات ما تكفي للحكم)"),
+         "🔁 دورات التطوير: %s" % (" · ".join("%s %d" % (k, v) for k, v in cyc.items()) or "لسا"),
+         "🧪 تجارب التحسين: %s" % (" · ".join("%s %d" % (k, v) for k, v in xs.items()) or "لسا"),
+         "🗣 نقاشات: %(n)d (ادخل %(take)d · جولتين %(two_rounds)d · محسومة %(settled)d)" % c.debate.stats()]
+    kb, row = [], []
+    for cb, nm in EVO_PAGES:
+        row.append(x.B(nm, cb))
+        if len(row) == 2:
+            kb.append(row)
+            row = []
+    if row:
+        kb.append(row)
+    kb.append(back(x.B))
+    return "\n".join(L), kb
+
+
+def page_now(x, arg):
+    c = x.core
+    run = c.st.rows("SELECT kind, agent, started FROM tasks WHERE status='running' ORDER BY started")
+    q = c.st.rows("SELECT kind, COUNT(*) FROM tasks WHERE status='queued' GROUP BY kind ORDER BY 2 DESC LIMIT 6")
+    rn = c.st.kv_get("research_now") or {}
+    from .research import TOPIC_AR
+    L = ["⚡ <b>وش يسوي النظام الحين</b>", "<b>شغّال:</b>"]
+    L += ["• %s ← %s (من %s)" % (e(k), e(a), ago(t)) for k, a, t in run] or ["• ولا مهمة بهاللحظة (ينتظر الدورة الجاية)"]
+    L.append("<b>بالطابور:</b> " + (" · ".join("%s %d" % (e(k), n) for k, n in q) or "فاضي"))
+    if rn:
+        L.append("🔬 <b>يبحث عن:</b> «%s» [%s] — %s %s" % (e(rn.get("q")), e(TOPIC_AR.get(rn.get("cat"), rn.get("cat"))), e(rn.get("why")), ago(rn.get("ts"))))
+    oc = c.st.rows("SELECT id, problem, status, stages FROM dev_cycles WHERE status IN ('open','applied','waiting') ORDER BY updated DESC LIMIT 3")
+    if oc:
+        L.append("🧬 <b>يطوّر:</b>")
+        for i, p, s_, sg in oc:
+            st_ = jl(sg, [])
+            L.append("• #%d %s ← المرحلة: %s" % (i, e(p[:90]), e(st_[-1]["s"] if st_ else "—")))
+    le = c.st.one("SELECT id, metric, decision, ts FROM improvements ORDER BY id DESC LIMIT 1")
+    if le:
+        L.append("🧪 آخر تجربة: #%d %s ← %s (%s)" % (le[0], e(le[1]), e(le[2]), ago(le[3])))
+    ld = c.st.one("SELECT id, sym, decision, p_final, breakeven, ts FROM debates ORDER BY id DESC LIMIT 1")
+    if ld:
+        L.append("🗣 آخر نقاش: #%d %s ← %s (%.1f%% مقابل %.1f%%) %s" % (ld[0], e(ld[1]), "ادخل" if ld[2] == "take" else "لا", 100 * ld[3], 100 * ld[4], ago(ld[5])))
+    lc = c.st.one("SELECT id, file, status, ts FROM code_versions ORDER BY id DESC LIMIT 1")
+    if lc:
+        L.append("💻 آخر تعديل كود: #%d %s ← %s (%s)" % (lc[0], e(lc[1]), e(lc[2]), ago(lc[3])))
+    ag = [a for a in c.agent_objs() if a.kind == "specialist" and a.status in ("active", "trial")]
+    L.append("🏭 متخصصين نشطين: %d من حد %d (حسب الموارد)" % (len(ag), c.factory.cap()))
+    L.append("\n📜 <b>السجل المباشر:</b>")
+    L += ["%s [%s] %s" % (time.strftime("%H:%M:%S", time.localtime(ts)), e(k), e(m[:120])) for i, ts, k, a, ref, m in c.st.activity(10)]
+    return "\n".join(L), [[x.B("🔄 تحديث", "ai:now")], back(x.B, "ai:ec")]
+
+
+def page_intel(x, arg):
+    c = x.core
+    from .diagnostics import METRIC_AR, STAGE_AR
+    L = ["🧬🧠 <b>تطور الذكاء — التشخيص الذاتي</b>", "يقيس جودة تفكيره كل ساعة ← نقطة ضعف ← سبب ← تجربة ← يتبنّى اللي ثبت ← يتحقق على بيانات جديدة ← يرجع لو ساء.", ""]
+    for k, v in c.diag.latest().items():
+        L.append("%s <b>%s</b>: %s" % ("🔴" if v["weak"] else "🟢" if v["value"] is not None else "⚪", e(METRIC_AR.get(k, k)), e(v["detail"])))
+    L.append("\n<b>دورات التطوير:</b>")
+    kb = []
+    for cy in c.diag.cycles(6):
+        L.append("#%d [%s] %s — %d مرحلة" % (cy["id"], e(cy["status"]), e(cy["problem"][:80]), len(cy["stages"])))
+        kb.append([x.B("🔁 دورة #%d" % cy["id"], "ai:cy:%d" % cy["id"])])
+    if len(L) and L[-1] == "<b>دورات التطوير:</b>":
+        L.append("لسا ما فيه — تبدأ لما يلقى نقطة ضعف بعينة كافية.")
+    _ = STAGE_AR
+    if x.adm:
+        kb.append([x.B("🩺 شخّص الحين", "ai:dg")])
+    kb.append(back(x.B, "ai:ec"))
+    return "\n".join(L), kb
+
+
+def page_cycle(x, cid):
+    from .diagnostics import STAGE_AR
+    cy = x.core.diag.cycle(int(cid or 0))
+    if not cy:
+        return "ما لقيت الدورة", [back(x.B, "ai:ie")]
+    L = ["🔁 <b>دورة تطوير #%d</b> — %s" % (cy["id"], e(cy["status"])), e(cy["problem"]), "القيمة عند البداية: %s" % e(cy["value0"]), ""]
+    L += ["%s <b>%s</b>: %s" % (time.strftime("%m-%d %H:%M", time.localtime(s_["t"])), e(STAGE_AR.get(s_["s"], s_["s"])), e(s_["d"])) for s_ in cy["stages"]]
+    return "\n".join(L), [back(x.B, "ai:ie")]
+
+
+def page_xc(x, arg):
+    c = x.core
+    L = ["🧪 <b>مركز التجارب (تحسين النظام نفسه)</b>", "كل تجربة: مشكلة ← فرضية ← طريقة ← بيانات ← ذراعين (أساس/مرشّح) بنفس البذور ← قرار ← حفظ. المقبول والمرفوض والمرجوع عنه كله هنا.", ""]
+    rows = c.xlab.history(12)
+    for i, ts, metric, dec, b, r, w, n, stt, prob in rows:
+        L.append("#%d %s %s <b>%s</b>: أساس %s ← مرشّح %s · فاز %s/%s · %s" % (
+            i, ago(ts), {"adopt": "✅", "reject": "❌", "insufficient_data": "⚪", "refused": "🔒"}.get(dec, "•"), e(metric),
+            "—" if b is None else "%.4f" % b, "—" if r is None else "%.4f" % r, w if w is not None else "—", n if n is not None else "—",
+            {"rolled_back": "↩️ انرجع عنه", "applied": "مطبّق", "done": "منتهي", "running": "شغّالة"}.get(stt, stt)))
+    if not rows:
+        L.append("لسا ما فيه تجارب تحسين — تبدأ من التشخيص الذاتي.")
+    return "\n".join(L), [back(x.B, "ai:ec")]
+
+
+def page_debates(x, arg):
+    c = x.core
+    from .debate import ROLE_AR
+    acc = c.debate.role_accuracy()
+    W = c.debate.weights()
+    L = ["🗣 <b>نقاش الوكلاء</b>", "6 أدوار تناقش كل إشارة. القرار = أدلة موزونة بالجودة (العينة، خارج العينة، حقيقية) × دقة الدور — مو تصويت.",
+         "الإحصاء: %(n)d نقاش · ادخل %(take)d · احتاج جولة ثانية %(two_rounds)d · محسوم %(settled)d" % c.debate.stats(), "",
+         "<b>دقة كل دور على النتائج الفعلية</b> (Brier: أقل = أدق، 0.25 = عملة):"]
+    L += ["• %s: %.4f (n=%d) · الوزن %.2f" % (e(ROLE_AR.get(r, r)), v["brier"], v["n"], W.get(r, 1.0)) for r, v in acc.items()] or ["• لسا ما انحسم شي"]
+    kb = []
+    rows = c.st.rows("SELECT id, ts, sym, decision, p_final, breakeven, confidence, rounds, outcome FROM debates ORDER BY id DESC LIMIT 6")
+    if rows:
+        L.append("\n<b>آخر النقاشات:</b>")
+    for i, ts, sym, d, p, be, cf, rd, oc in rows:
+        L.append("#%d %s %s ← %s %.1f%% (التعادل %.1f%%، ثقة %.2f، %d جولة) %s" % (i, ago(ts), e(sym), "✅ادخل" if d == "take" else "⛔لا", 100 * p, 100 * be, cf,
+                                                                            rd, ("النتيجة: " + e(oc)) if oc else "⏳"))
+        kb.append([x.B("🗣 نقاش #%d" % i, "ai:dx:%d" % i)])
+    kb.append(back(x.B, "ai:ec"))
+    return "\n".join(L), kb
+
+
+def page_debate(x, did):
+    from .debate import ROLE_AR
+    r = x.core.st.one("SELECT id, ts, strategy_id, sym, dir, rounds, opinions, decision, p_final, breakeven, confidence, reasons, outcome FROM debates WHERE id=?",
+                      (int(did or 0),))
+    if not r:
+        return "ما لقيت النقاش", [back(x.B, "ai:db")]
+    L = ["🗣 <b>نقاش #%d</b> — استراتيجية #%d على %s (%s)" % (r[0], r[2], e(r[3]), e(r[4])), ""]
+    for o in jl(r[6], []):
+        L.append("<b>%s</b>%s: %s" % (e(ROLE_AR.get(o["role"], o["role"])), " (جولة 2)" if o.get("round") else "", e(o.get("text", ""))))
+        if o.get("weak"):
+            L.append("   ⚠️ " + e("؛ ".join(o["weak"])[:200]))
+        if o.get("p") is not None and o["role"] != "final":
+            L.append("   احتمال %.1f%% · جودة الدليل %.2f" % (100 * o["p"], o.get("q", 0)))
+    L.append("\n<b>القرار:</b> %s · احتمال %.1f%% مقابل تعادل %.1f%% · ثقة %.2f" % ("✅ ادخل" if r[7] == "take" else "⛔ لا", 100 * r[8], 100 * r[9], r[10]))
+    L += ["• " + e(z) for z in jl(r[11], [])]
+    L.append("النتيجة الفعلية: %s" % e(r[12] or "لسا"))
+    return "\n".join(L), [back(x.B, "ai:db")]
+
+
+def page_strat_evo(x, arg):
+    c = x.core
+    from .lab import REGIMES
+    lg = c.analytics.strategy_league(8)
+    con = c.analytics.concentration()
+    L = ["📈 <b>تطور الاستراتيجيات</b>", "دوري بثلاث مراحل: البحث (داخل العينة) · المحجوزة (خارج العينة) · المباشر. فجوة كبيرة بين البحث والمحجوزة = إفراط تحسين.",
+         "الاعتماد على وحدة: %s" % ("أكبر استراتيجية %.0f%% من %d صفقة تنفيذ (%d استراتيجية)" % (100 * con["top_share"], con["n"], con["strategies"]) if con["n"] else "ما فيه تنفيذ بعد"),
+         ""]
+    kb = []
+    for r in lg:
+        se, ho = r["search"], r["holdout"]
+        L.append("<b>#%d</b> [%s · جيل %d%s] %s" % (r["id"], e(STATUS_AR.get(r["status"], r["status"])), r["gen"] or 0,
+                                                ("، من #%d" % r["parent"]) if r["parent"] else "", e(r["name"][:60])))
+        L.append("   بحث: %s · محجوزة: %s" % ("فوز %s%% n=%s EV %s" % (se.get("wr"), se.get("n"), se.get("ev")) if se else "—",
+                                            "فوز %s%% n=%s EV %s [%s–%s%%]" % (ho.get("wr"), ho.get("n"), ho.get("ev"), ho.get("wilson_lo"), ho.get("wilson_hi")) if ho else "—"))
+        L.append("   مباشر: %s%s" % (_wr(r["live"]), (" · فجوة %.3f" % r["oos_gap"]) if r["oos_gap"] is not None else ""))
+        rg = r["regimes"]
+        if rg:
+            L.append("   حسب نظام السوق: " + " · ".join("%s %s%% (n=%d)" % (e(REGIMES.get(k, k)), v.get("wr"), v.get("n", 0)) for k, v in rg.items() if k != "unknown"))
+        kb.append([x.B("🧬 سلالة #%d" % r["id"], "ai:ln:%d" % r["id"])])
+    if not lg:
+        L.append("لسا ما فيه استراتيجيات واعدة.")
+    kb.append(back(x.B, "ai:ec"))
+    return "\n".join(L), kb
+
+
+def page_lineage(x, sid):
+    rows = x.core.analytics.lineage(int(sid or 0))
+    L = ["🧬 <b>سلالة الاستراتيجية #%s</b> (من الأحدث للأصل)" % e(sid), ""]
+    L += ["جيل %d · #%d [%s · %s] %s" % (g or 0, i, e(STATUS_AR.get(s_, s_)), e(o), e(n[:70])) for i, n, s_, o, p, g in rows] or ["ما لقيت"]
+    return "\n".join(L), [[x.B("📄 التفاصيل", "ai:st:%s" % sid)], back(x.B, "ai:sv")]
+
+
+def page_agent_perf(x, arg):
+    c = x.core
+    a = c.analytics
+    L = ["📊 <b>أداء الوكلاء والمهارات والأسواق</b>", "كل نسبة معها n وفترة ثقة 95%. «عينة صغيرة» = لا تعتمد عليها.", "", "<b>الوكلاء</b> (نسبة الأفكار الواعدة · فشل المهام · الزمن):"]
+    for ag, v in sorted(a.by_agent().items(), key=lambda z: -(z[1]["tasks"] or 0))[:10]:
+        L.append("• %s: %s · فشل %s · %s" % (e(ag), _ci(v["ideas"]), "%s%% من %d" % (v["fail_rate"], v["tasks"]) if v["fail_rate"] is not None else "—",
+                                            "%dms" % v["ms"] if v["ms"] else "—"))
+    sk = sorted(a.by_skill().items(), key=lambda z: -z[1]["n"])[:6]
+    if sk:
+        L.append("\n<b>المهارات (المؤشرات) الأكثر استخدامًا:</b>")
+        L += ["• %s: %s" % (e(k), _ci(v)) for k, v in sk]
+    for title, d in (("الأسواق (مباشر)", a.by_asset()), ("الإطار/المدة (مباشر)", a.by_timeframe())):
+        if d:
+            L.append("\n<b>%s:</b>" % title)
+            L += ["• %s: %s" % (e(k), e(_wr(v))) for k, v in sorted(d.items(), key=lambda z: -z[1]["n"])[:5]]
+    cv = a.by_code_version()
+    if cv:
+        L.append("\n<b>إصدارات الكود (الأخطاء/ساعة قبل ← بعد):</b>")
+        L += ["• #%d %s [%s]: %s ← %s" % (i, e(v["file"]), e(v["status"]), e(v["err_before"]), e(v["err_after"])) for i, v in list(cv.items())[:5]]
+    return "\n".join(L), [back(x.B, "ai:ec")]
+
+
+LIMIT_STEP = {"ai_max_trades_hour": 1, "ai_max_open": 1, "ai_daily_loss_frac": 0.1, "ai_max_consec_losses": 1, "min_trades_validation": 20,
+              "min_trades_holdout": 20, "min_forward_trades": 10, "alpha": 0.01, "min_folds_positive": 0.05, "max_drawdown_units": 5.0}
+
+
+def page_risk(x, arg):
+    c = x.core
+    L = ["🛡 <b>ذكاء المخاطر</b>", "مستقل: يراجع القرارات، يوقف بعد خسائر متتالية، يفحص البيانات، والفيتو ما يتجاوزه أحد.",
+         "🔒 حدود حسابك أنت (المبلغ، حد الخسارة اليومي…) من ⚙️ الإعدادات بالبوت — النظام ما يلمسها.", ""]
+    pause = c.st.kv_get("risk_pause") or {}
+    if pause.get("until", 0) > time.time():
+        L.append("⏸ <b>تنفيذ الذكاء موقوف</b> لين %s: %s" % (time.strftime("%H:%M", time.localtime(pause["until"])), e(pause.get("why"))))
+    au = c.st.kv_get("risk_audit") or {}
+    if au:
+        L.append("آخر مراجعة %s: %d قرار بأدلة ضعيفة · بيانات حقيقية: %s" % (ago(au.get("ts")), au.get("flags", 0), au.get("data_real")))
+    for f in (c.st.kv_get("risk_flags") or [])[:3]:
+        L.append("⚠️ نقاش #%s: %s" % (f["debate"], e(f["why"])))
+    L.append("\n📏 <b>الحدود</b> (القاعدة):")
+    for k, v in security.LIMITS.items():
+        rule = security.LIMIT_RULES.get(k, ("?",))
+        rs = {"range": "نطاق %s–%s" % rule[1:] if len(rule) == 3 else "", "tighten": "تتشدد بس", "fixed": "ثابت"}.get(rule[0], "")
+        L.append("• %s = <b>%s</b> (%s%s)" % (e(k), e(v), rs, "" if v == security.DEFAULT_LIMITS[k] else "، الأصل %s" % e(security.DEFAULT_LIMITS[k])))
+    rows = c.st.rows("SELECT ts, key, old, new, by, why, status FROM limit_changes ORDER BY id DESC LIMIT 8")
+    L.append("\n📜 <b>سجل تغيير الحدود</b> (مين طلب ولماذا — ما ينحذف):")
+    L += ["• %s %s: %s ← %s · %s · %s%s" % (ago(ts), e(k), e(o), e(n), e(by), {"applied": "✅", "refused": "🔒 مرفوض", "same": "="}.get(s_, s_),
+                                         (" — " + e(w[:80])) if w else "") for ts, k, o, n, by, w, s_ in rows] or ["• لسا ما تغيّر شي"]
+    kb = []
+    if x.adm:
+        for k in LIMIT_STEP:
+            kb.append([x.B("➖ %s" % k[:22], "ai:lm:%s|-" % k), x.B("➕ %s" % k[:22], "ai:lm:%s|+" % k)])
+        kb.append([x.B("🛡 راجع الحين", "ai:ra")] + ([x.B("▶️ ألغِ التوقف المؤقت", "ai:rp")] if pause.get("until", 0) > time.time() else []))
+    kb.append(back(x.B, "ai:ec"))
+    return "\n".join(L), kb
+
+
+def _lm(x, arg):
+    k, _, d = (arg or "").partition("|")
+    if k not in LIMIT_STEP:
+        return "حد غير معروف", "rk", ""
+    v = security.LIMITS[k] + (LIMIT_STEP[k] if d == "+" else -LIMIT_STEP[k])
+    v = round(v, 4) if isinstance(security.LIMITS[k], float) else int(v)
+    ok, msg = x.core.change_limit(k, v, by="admin:" + x.acc["uid"], why="من تيليجرام")
+    return ("✅ %s = %s" % (k, msg)) if ok else ("🔒 " + str(msg)), "rk", ""
+
+
+def _ra(x, arg):
+    t = x.core.submit("risk_audit", {}, 7, "admin", key="risk_audit:admin:%d" % (time.time() // 60))
+    return "🛡 المراجعة بدأت" if t else "انطلبت قبل شوي", "rk", ""
+
+
+def _rp(x, arg):
+    x.core.st.kv_set("risk_pause", {"until": 0, "why": "ألغاه المسؤول", "ts": time.time()})
+    x.core.st.log("risk", "▶️ المسؤول ألغى التوقف المؤقت لتنفيذ الذكاء", agent="admin:" + x.acc["uid"])
+    return "▶️ انلغى التوقف", "rk", ""
+
+
+def _dg(x, arg):
+    t = x.core.submit("diagnose", {}, 7, "admin", key="diagnose:admin:%d" % (time.time() // 120), heavy=True)
+    return "🩺 التشخيص بدأ" if t else "انطلب قبل شوي", "ie", ""
+
+
+PAGES.insert(0, ("ai:ec", "🧬 مركز التطور الذاتي"))
+ADMIN_ACTIONS.update({"lm": _lm, "ra": _ra, "rp": _rp, "dg": _dg})
+PAGE_FN.update({"ec": page_evo_center, "now": page_now, "ie": page_intel, "cy": page_cycle, "xc": page_xc, "db": page_debates, "dx": page_debate,
+                "sv": page_strat_evo, "ln": page_lineage, "pf": page_agent_perf, "rk": page_risk})

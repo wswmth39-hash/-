@@ -170,12 +170,11 @@ class Evolution:
         c.st.kv_set("limits_adapt_n", st["n"])
         if not applied:
             return {"unchanged": st}
-        cfg = json.loads(json.dumps(c.cfg))
-        cfg["limits"] = lim
         note = "حدود: " + "، ".join("%s %s→%s" % (k, a, b) for k, (a, b) in applied.items())
+        for k, (a, b) in applied.items():          # كل تغيير حد ينسجل مع الجهة (التطور) والسبب
+            c.change_limit(k, b, "evolution", "من نتائج %d صفقة فعلية (z=%.2f، EV %.3f)" % (st["n"], st["z"], st["ev"]))
         c.st.exec("INSERT INTO config_versions (ts, config, change, score_old, score_new, status, note) VALUES (?,?,?,?,?,?,?)",
-                  (time.time(), jd(cfg), note, st["z"], None, "accepted", "من نتائج %d صفقة فعلية (EV %.3f)" % (st["n"], st["ev"])))
-        c.set_cfg(cfg)
+                  (time.time(), jd(c.cfg), note, st["z"], None, "accepted", "من نتائج %d صفقة فعلية (EV %.3f)" % (st["n"], st["ev"])))
         c.st.log("evolution", "🧬 %s — %s" % ("شدّد حدوده بعد نتائج ضعيفة" if st["z"] < 0 else "وسّع حدوده بحذر بعد نتائج قوية", note),
                  agent="evolution", data=st)
         return {"applied": {k: list(v) for k, v in applied.items()}, "stats": st}

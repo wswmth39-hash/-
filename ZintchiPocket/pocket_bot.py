@@ -51,7 +51,7 @@ try:
 except Exception:
     pass
 
-VERSION = "5.2"
+VERSION = "5.3"
 
 # ============ الإعدادات (تتغير من الصفحة، وتنحفظ في settings.json) ============
 PORT = 8000
@@ -117,6 +117,9 @@ SETTINGS = {   # الاسم: (النوع، أقل، أعلى، الوصف)
 SIM = "--sim" in sys.argv
 if SIM:
     DB_PATH = "zintchi_sim.db"
+SMOKE = "--smoke" in sys.argv      # تشغيل تجريبي لنسخة معزولة (تطوير الكود): بدون إنترنت للذكاء ولا نموذج لغوي ولا تطوير كود
+if "--port" in sys.argv:
+    PORT = int(sys.argv[sys.argv.index("--port") + 1])
 
 
 def _num(v, default=None):
@@ -5231,10 +5234,13 @@ def ai_start(start_threads=True):
     """يشغّل نظام الذكاء (لو فشل لأي سبب، البوت الأساسي يكمل عادي ويظهر الخطأ)."""
     try:
         import zintchi_ai
-        c = zintchi_ai.Core(host=AIHost(), path=AI_DB, online=AI_ONLINE, llm=AI_LLM, inbox="inbox", backup_dir="ai_backups", evo=AI_EVOLVE,
-                            enabled=AI_ENABLED, code_evo=AI_CODE_EVOLVE, code_root=os.path.dirname(os.path.abspath(__file__)))
+        c = zintchi_ai.Core(host=AIHost(), path=AI_DB, online=AI_ONLINE and not SMOKE, llm=AI_LLM and not SMOKE, inbox="inbox", backup_dir="ai_backups",
+                            evo=AI_EVOLVE and not SMOKE, enabled=AI_ENABLED, code_evo=AI_CODE_EVOLVE and not SMOKE,
+                            code_root=os.path.dirname(os.path.abspath(__file__)))
         AI[0] = c
-        if start_threads:
+        if start_threads and SMOKE:
+            c.start()
+        elif start_threads:
             c.start()
             threading.Thread(target=qwen_setup_loop, args=(c,), name="qwen-setup", daemon=True).start()
         return c
@@ -5321,7 +5327,7 @@ def main():
         print("يتعلّم من آخر %d يوم (أول مرة ياخذ وقت للتحميل)…" % days)
         pretrain(days)
         return
-    old = running_instance()
+    old = running_instance(PORT if "--port" in sys.argv else None)
     if old:                      # البوت شغّال من قبل ← نفتح صفحته بس (ما نشغّل نسخة ثانية تتعارض معه)
         print("البوت شغّال أصلاً — فتحت صفحته: http://localhost:%d" % old)
         if "--no-browser" not in sys.argv:
@@ -5608,6 +5614,9 @@ def _test_ai(check, tmp):
     import zintchi_ai.tests as ai_tests
     n = ai_tests.run(verbose=False)
     check(n >= 100, "اختبارات نظام الذكاء الكاملة (%d فحص)" % n)
+    import zintchi_ai.tests_intel as intel_tests
+    n2 = intel_tests.run(verbose=False)
+    check(n2 >= 70, "اختبارات 5.3: التشخيص الذاتي، النقاش، التجارب، البحث، الذاكرة، تطوير الكود (مع تشغيل فعلي)، المخاطر، الموارد (%d فحص)" % n2)
     old_db, old_tok, old_adm = AI_DB, TG_TOKEN, TG_ADMINS[:]
     AI_DB = os.path.join(tmp, "ai_int.db")
     cwd = os.getcwd()

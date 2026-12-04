@@ -88,7 +88,54 @@ class Memory:
                         (time.time(), kind, title[:300], body[:4000], source[:300], source_type, url[:500], float(confidence), "active", ver,
                          parent, jd(vec), jd(ev) if ev else None, jd(list(tags)), hsh, jd(evidence or [])))
         s.st.log("knowledge", "%s: %s" % (KINDS.get(kind, kind), title[:120]), agent=agent, ref=cur.lastrowid)
+        s.autolink(cur.lastrowid, vec, agent)
         return cur.lastrowid, True
+
+    # ---------- ربط المعرفة ----------
+    def link(s, a, b, rel, w=1.0, agent=""):
+        if a and b and a != b:
+            s.st.exec("INSERT OR REPLACE INTO mem_links (a, b, rel, w, ts, agent) VALUES (?,?,?,?,?,?)", (int(a), int(b), rel, float(w), time.time(), agent))
+
+    def autolink(s, kid, vec, agent=""):
+        """كل معرفة جديدة تنربط بأقرب 3 معارف بالمعنى (مو مكررة — المكرر ينمنع قبل)."""
+        best = []
+        for oid, v in s.st.rows("SELECT id, vec FROM knowledge WHERE status='active' AND id!=? ORDER BY id DESC LIMIT 600", (kid,)):
+            sc = cos(vec, jl(v, []))
+            if 0.45 <= sc < s.dedupe:
+                best.append((sc, oid))
+        for sc, oid in sorted(best, reverse=True)[:3]:
+            s.link(kid, oid, "similar", round(sc, 3), agent)
+
+    def related(s, kid, limit=10):
+        rows = s.st.rows("SELECT l.b, l.rel, l.w, k.title, k.kind FROM mem_links l JOIN knowledge k ON k.id=l.b WHERE l.a=? UNION "
+                         "SELECT l.a, l.rel, l.w, k.title, k.kind FROM mem_links l JOIN knowledge k ON k.id=l.a WHERE l.b=? ORDER BY 3 DESC LIMIT ?",
+                         (kid, kid, limit))
+        return [{"id": r[0], "rel": r[1], "w": r[2], "title": r[3], "kind": r[4]} for r in rows]
+
+    def consolidate(s, thr=0.85, limit=300, agent="memory"):
+        """دمج الذاكرة: معارف غير مؤكدة/آراء متقاربة جدًا بالمعنى ← نبقي الأعلى ثقة (أو الأحدث) والثانية تتعلّم «مدموجة» مع رابط
+        (ما ينمسح شي). يرجع عدد المدموج."""
+        rows = s.st.rows("SELECT id, kind, vec, confidence FROM knowledge WHERE status='active' AND kind IN ('unverified','opinion') "
+                         "ORDER BY id DESC LIMIT ?", (limit,))
+        gone, n = set(), 0
+        vs = [(r[0], r[1], jl(r[2], []), r[3] or 0) for r in rows]
+        for i, (a, ka, va, ca) in enumerate(vs):
+            if a in gone:
+                continue
+            for b, kb, vb, cb in vs[i + 1:]:
+                if b in gone or kb != ka:
+                    continue
+                if cos(va, vb) >= thr:
+                    keep, drop = (a, b) if (ca, a) >= (cb, b) else (b, a)
+                    s.st.exec("UPDATE knowledge SET status='merged' WHERE id=?", (drop,))
+                    s.link(drop, keep, "merged_into", 1.0, agent)
+                    gone.add(drop)
+                    n += 1
+                    if drop == a:
+                        break
+        if n:
+            s.st.log("memory", "🗂 دمج الذاكرة: %d معرفة متقاربة اندمجت (ما انمسح شي — مربوطة بالأصل)" % n, agent=agent)
+        return n
 
     def revise(s, kid, kind=None, confidence=None, evidence=None, agent=""):
         """إصدار جديد من معرفة (ما يمسح القديمة — يحفظ تاريخها)."""
@@ -133,11 +180,13 @@ class Memory:
             for b in neg:
                 if cos(va, jl(b[2], [])) > 0.9:
                     out.append((a[0], b[0], a[1]))
+                    s.link(a[0], b[0], "contradicts", 1.0, "memory")
         return out
 
     def stats(s):
         r = dict(s.st.rows("SELECT kind, COUNT(*) FROM knowledge WHERE status='active' GROUP BY kind"))
-        return {"by_kind": r, "total": sum(r.values()), "versions": s.st.val("SELECT COUNT(*) FROM knowledge", (), 0),
+        return {"by_kind": r, "total": sum(r.values()), "links": s.st.val("SELECT COUNT(*) FROM mem_links", (), 0),
+                "merged": s.st.val("SELECT COUNT(*) FROM knowledge WHERE status='merged'", (), 0), "versions": s.st.val("SELECT COUNT(*) FROM knowledge", (), 0),
                 "experiments": s.st.val("SELECT COUNT(*) FROM experiments", (), 0),
                 "failed": s.st.val("SELECT COUNT(*) FROM experiments WHERE verdict IN ('rejected','fail')", (), 0),
                 "skills": s.st.val("SELECT COUNT(DISTINCT id) FROM skills WHERE status='approved'", (), 0),
