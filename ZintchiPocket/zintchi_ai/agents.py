@@ -171,7 +171,7 @@ class Master(Agent):
         last = c.st.kv_get("plan_last", {}) or {}
 
         def due(k, every):
-            if k not in last and k in ("evolution", "pa_mine", "code_evolution", "bench", "matrix", "learn_eval", "world_model"):
+            if k not in last and k in ("evolution", "pa_mine", "code_evolution", "bench", "matrix", "learn_eval", "world_model", "skill_maint"):
                 last[k] = now - every / 2          # أول تطوير/تعدين بعد ما يتجمّع شوية تعلّم
             if now - last.get(k, 0) >= every:
                 last[k] = now
