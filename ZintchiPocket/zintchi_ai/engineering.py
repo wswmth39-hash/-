@@ -236,11 +236,14 @@ class Engineering:
 
     @staticmethod
     def write_tests(modname, rec):
-        L = ["# اختبارات توصيفية مولّدة تلقائيًا (golden) — من تشغيل فعلي", "import json, unittest", "import %s as M" % modname, "",
+        L = ["# اختبارات توصيفية مولّدة تلقائيًا (golden) — من تشغيل فعلي", "import importlib, json, sys, unittest",
+             "M = sys.modules.get(%r) or importlib.import_module(%r)" % (modname, modname), "",
              "CASES = json.loads(%r)" % json.dumps(rec), "", "", "class Golden(unittest.TestCase):"]
         for n in rec:
             L += ["    def test_%s(self):" % n, "        for c in CASES[%r]:" % n,
                   "            out = json.loads(json.dumps(M.%s(*c['args'], **c['kwargs'])))" % n, "            self.assertEqual(out, c['out'])", ""]
+        if not rec:
+            L.append("    pass")
         return "\n".join(L) + "\n"
 
     @staticmethod
@@ -267,6 +270,9 @@ class Engineering:
         import types
         rec = s.record_calls(module, names, workload)
         rec = {k: v for k, v in rec.items() if v}
+        if not rec:
+            return {"source": "", "functions": [], "cases": 0, "pass_now": False, "tests": 0, "mutation_kill": None,
+                    "why": "ما انسجلت حالات: المخرجات مو قابلة للتحويل JSON أو الدوال ما انستدعت"}
         src = s.write_tests(module.__name__, rec)
         ok, n = s.run_generated(src, module)
         killed = None

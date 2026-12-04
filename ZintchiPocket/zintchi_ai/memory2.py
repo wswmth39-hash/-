@@ -15,7 +15,7 @@ import math
 import re
 import time
 
-from .memory import cos, hvec, tokens
+from .memory import cos, hvec, text_hash, tokens
 from .store import jd, jl
 
 LAYERS = {"episodic": "🎞 تجارب النظام", "semantic": "📘 معلومات", "procedural": "🛠 طرق تنفيذ", "strategic": "♟ خطط واستراتيجيات",
@@ -152,13 +152,17 @@ class Memory2:
 
     # ---------- التجارب والفشل والتعاون ----------
     def episode(s, agent, problem, method, ok, why="", scope="shared", data=None):
+        """الحلقة حدث (مو ادعاء) ← تنحفظ كل مرة بدون دمج «المكرر»، عشان التكرار نفسه دليل يُحسب."""
         lay = "episodic" if ok else "failure"
-        t = "%s: %s بطريقة %s" % ("نجاح" if ok else "فشل", problem, method)
-        r = s.mem.add("experimental", t, "%s · %s · %s" % (why, jd(data or {})[:600], time.strftime("%Y-%m-%d %H:%M")), source="episode",
-                      source_type=lay, confidence=0.7, tags=["layer:" + lay, "problem:" + problem, "method:" + method, "ok:%d" % bool(ok)], agent=agent)
-        if r[1]:
-            s.st.exec("UPDATE knowledge SET layer=?, scope=?, reliability=0.9 WHERE id=?", (lay, scope, r[0]))
-        return r[0]
+        n = (s.st.val("SELECT COUNT(*) FROM knowledge WHERE source='episode' AND tags LIKE ? AND tags LIKE ?",
+                      ('%%"problem:%s"%%' % problem, '%%"method:%s"%%' % method), 0) or 0) + 1
+        t = "%s: %s بطريقة %s (حلقة %d)" % ("نجاح" if ok else "فشل", problem, method, n)
+        body = "%s · %s · %s" % (why, jd(data or {})[:600], time.strftime("%Y-%m-%d %H:%M"))
+        tags = ["layer:" + lay, "problem:" + problem, "method:" + method, "ok:%d" % bool(ok)]
+        return s.st.exec("INSERT INTO knowledge (ts, kind, title, body, source, source_type, confidence, status, version, vec, tags, hash, evidence, "
+                         "layer, scope, reliability, uses) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                         (time.time(), "experimental", t[:300], body[:4000], "episode", lay, 0.7, "active", 1, jd(hvec(t)), jd(tags),
+                          text_hash(t + body + str(time.time())), "[]", lay, scope, 0.9, 0)).lastrowid
 
     def social(s, a, b, task, ok, note=""):
         return s.put("social", "تعاون %s + %s على %s: %s" % (a, b, task, "ناجح" if ok else "فاشل"), note, source="team", reliability=0.9, agent=a)

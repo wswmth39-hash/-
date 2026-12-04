@@ -32,6 +32,7 @@ import time
 TESTS = ("memory_recall", "misinformation", "contradictions", "math", "tool_use", "planning_project", "programming", "causal",
          "learning_from_mistakes", "collaboration", "multi_project", "multimodal", "hidden_confounder")
 ABSENT = "غير موجود بهالإصدار"
+LIMITS = ("hidden_confounder",)          # اختبارات حدود: تنعرض بشفافية لكن ما تدخل بالمجموع (نجاحها مو متوقع منطقيًا)
 
 
 def _core(Z, path):
@@ -401,8 +402,9 @@ def run(target=None, only=None):
             os.chdir(cwd)
             shutil.rmtree(tmp, ignore_errors=True)
         out[name] = {"score": round(float(sc), 3), "note": note, "sec": round(time.time() - ts, 1)}
-    total = round(100 * sum(v["score"] for v in out.values()) / len(out), 1)
-    return {"version": ver, "total": total, "tests": out, "sec": round(time.time() - t0, 1), "ts": time.time()}
+    core_t = {k: v for k, v in out.items() if k not in LIMITS}
+    total = round(100 * sum(v["score"] for v in core_t.values()) / max(1, len(core_t)), 1)
+    return {"version": ver, "total": total, "tests": out, "limits": [k for k in out if k in LIMITS], "sec": round(time.time() - t0, 1), "ts": time.time()}
 
 
 def record(core, out):
@@ -430,4 +432,4 @@ if __name__ == "__main__":
     else:
         print("Z-CAP %s = %.1f (%.0fث)" % (o["version"], o["total"], o["sec"]))
         for k, v in o["tests"].items():
-            print("  %-24s %5.0f%%  %s" % (k, 100 * v["score"], v["note"]))
+            print("  %-24s %5.0f%%  %s%s" % (k, 100 * v["score"], v["note"], "  [حدود — خارج المجموع]" if k in LIMITS else ""))

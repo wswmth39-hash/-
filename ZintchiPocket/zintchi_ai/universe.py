@@ -227,7 +227,9 @@ class Universe:
         t0 = time.time()
         fns = [s._s_health, s._s_review, s._s_weak, s._s_opps, s._s_choose, s._s_teams, s._s_research, s._s_tools, s._s_test, s._s_save,
                s._s_report, s._s_next]
-        while D["step"] < len(fns) and time.time() - t0 < budget:
+        first = True
+        while D["step"] < len(fns) and (first or time.time() - t0 < budget):    # خطوة وحدة على الأقل بكل استدعاء ← تقدّم مضمون
+            first = False
             i = D["step"]
             ts = time.time()
             try:

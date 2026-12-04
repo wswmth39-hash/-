@@ -6529,13 +6529,17 @@ def _test_ai(check, tmp):
     import zintchi_ai.tests_v56 as v56_tests
     n5 = v56_tests.run(verbose=False)
     check(n5 >= 40, "اختبارات 5.6: نموذج العالم، الاكتشاف المشروط، مصفوفة التطور، تقييم التعلّم، منظومة المهارات، الجدولة المتعلّمة (%d فحص)" % n5)
+    import zintchi_ai.tests_v58 as v58_tests
+    n8 = v58_tests.run(verbose=False)
+    check(n8 >= 70, "اختبارات 5.8: الذاكرة 2.0، الدماغ الفوقي، السببية والعلم، مصنع الأدوات، التوأم، الهندسة الذاتية، الوسائط، الفرق، المشاريع، "
+                    "الأهداف، قاطع الدائرة، الدورة اليومية والاستمرار (%d فحص)" % n8)
     old_db, old_tok, old_adm = AI_DB, TG_TOKEN, TG_ADMINS[:]
     AI_DB = os.path.join(tmp, "ai_int.db")
     cwd = os.getcwd()
     os.chdir(tmp)
     try:
         c = ai_start(start_threads=False)
-        check(c is not None and len(c.agents) == 16, "الذكاء يشتغل داخل البوت")
+        check(c is not None and len(c.agents) == 26 and hasattr(c, "u"), "الذكاء يشتغل داخل البوت (16 وكيل + 10 أدوار + كون 5.8)")
         # البيانات من أرشيف البوت (الحقيقي منفصل عن المحاكاة)
         t0 = int(time.time()) - 3 * 3600
         archive_bars("AIX_otc", [[t0 + 5 * i, 1.0, 1.001, 0.999, 1.0 + 0.0001 * ((i * 7) % 13)] for i in range(2500)], "live")
@@ -6639,7 +6643,7 @@ def _test_ai(check, tmp):
         okr_, msr_ = AIHost().restart()
         check(not okr_ and "الحارس" in msr_ and not RESTART_REQ[0], "إعادة التشغيل تحتاج الحارس")
         js = api_state(acc, full=True)
-        check(js["ai"] and js["ai"]["agents"] == 16 and json.dumps(js, default=str), "الصفحة/التطبيق فيها ملخص الذكاء")
+        check(js["ai"] and js["ai"]["agents"] == 26 and json.dumps(js, default=str), "الصفحة/التطبيق فيها ملخص الذكاء")
         check('id="aiCard"' in PAGE, "بطاقة الذكاء بالصفحة")
     finally:
         os.chdir(cwd)
