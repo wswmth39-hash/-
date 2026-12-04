@@ -51,7 +51,7 @@ try:
 except Exception:
     pass
 
-VERSION = "5.3"
+VERSION = "5.3.1"
 
 # ============ الإعدادات (تتغير من الصفحة، وتنحفظ في settings.json) ============
 PORT = 8000
@@ -198,11 +198,9 @@ def srv():
 PO_SSID = os.environ.get("PO_SSID", "")
 PO_URLS = ["wss://demo-api-eu.po.market/socket.io/?EIO=4&transport=websocket",
            "wss://try-demo-eu.po.market/socket.io/?EIO=4&transport=websocket"]   # سيرفرات الديمو
-# سيرفرات الحساب الحقيقي (من مكتبات مفتوحة المصدر — ما قدرت أتحقق منها من بيئة التطوير؛ عدّلها لو تغيّرت)
-PO_URLS_REAL = ["wss://api-eu.po.market/socket.io/?EIO=4&transport=websocket",
-                "wss://api-sc.po.market/socket.io/?EIO=4&transport=websocket",
-                "wss://api-hk.po.market/socket.io/?EIO=4&transport=websocket",
-                "wss://api-fr.po.market/socket.io/?EIO=4&transport=websocket"]
+# سيرفرات الحساب الحقيقي (من مكتبات مفتوحة المصدر محدّثة — المتصفح يختار واحد منها حسب المنطقة، فنجربها كلها)
+PO_URLS_REAL = ["wss://api-%s.po.market/socket.io/?EIO=4&transport=websocket" % r for r in (
+    "eu", "sc", "asia", "l", "fr", "fr2", "hk", "in", "fin", "msk", "spb", "c", "us-north", "us-south", "us2", "us3", "us4")]
 PO_ORIGIN = "https://pocketoption.com"
 PO_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
 PO_DEFAULT_ASSETS = ["EURUSD_otc", "GBPUSD_otc", "AUDCAD_otc", "EURJPY_otc", "USDJPY_otc", "AUDUSD_otc"]
@@ -325,12 +323,160 @@ def po_login_gate(key=""):
     return True
 
 
+def po_login_undo(key=""):
+    """محاولة ما وصلت للسيرفر أصلاً (ما انرسل توكن) — ما تنحسب من حد الدخول."""
+    q = PO_LOGINS if not key else PO_LOGINS_BY.get(key)
+    if q:
+        q.pop()
+
+
+PO_NET = {"how": ""}      # آخر طريقة اتصال نجحت (مباشر / بروكسي / DNS بديل) — للتشخيص
+
+
+def _sys_proxy(host):
+    """بروكسي النظام (ويندوز: من الريجستري، أو متغيرات HTTPS_PROXY) — بعض برامج VPN تشتغل كبروكسي."""
+    try:
+        if urllib.request.proxy_bypass(host):
+            return None
+        pr = urllib.request.getproxies().get("https") or urllib.request.getproxies().get("http")
+    except Exception:
+        return None
+    if not pr:
+        return None
+    u = urllib.parse.urlsplit(pr if "://" in pr else "http://" + pr)
+    return (u.hostname, u.port or 8080) if u.hostname and u.scheme in ("http", "https") else None
+
+
+def doh_resolve(host, timeout=8):
+    """DNS بديل عبر HTTPS (Cloudflare ثم Google) — لو مزوّد الإنترنت حاجب اسم السيرفر بالـDNS."""
+    ips = []
+    for url in ("https://1.1.1.1/dns-query?name=%s&type=A", "https://dns.google/resolve?name=%s&type=A",
+                "https://1.0.0.1/dns-query?name=%s&type=A"):
+        try:
+            rq = urllib.request.Request(url % urllib.parse.quote(host), headers={"accept": "application/dns-json", "User-Agent": "Mozilla/5.0"})
+            d = json.loads(urllib.request.urlopen(rq, timeout=timeout).read().decode())
+            ips = [a["data"] for a in d.get("Answer", []) if a.get("type") == 1]
+        except Exception:
+            ips = []
+        if ips:
+            break
+    return ips
+
+
+def net_connect(host, port, timeout=15):
+    """اتصال TCP: مباشر ← لو فشل: عبر بروكسي النظام ← لو اسم السيرفر محجوب: DNS بديل. يرجع (socket, الطريقة)."""
+    errs = []
+    px = _sys_proxy(host)
+    order = (["proxy", "direct"] if px else ["direct"]) + ["doh"]
+    if PO_NET.get("pref") in order:                    # الطريقة اللي نجحت آخر مرة أول
+        order.remove(PO_NET["pref"])
+        order.insert(0, PO_NET["pref"])
+    for how in order:
+        try:
+            if how == "direct":
+                sk = socket.create_connection((host, port), timeout=timeout)
+                PO_NET["pref"] = "direct"
+                return sk, "مباشر"
+            if how == "proxy":
+                raw = socket.create_connection(px, timeout=timeout)
+                raw.sendall(("CONNECT %s:%d HTTP/1.1\r\nHost: %s:%d\r\n\r\n" % (host, port, host, port)).encode())
+                buf = b""
+                while b"\r\n\r\n" not in buf and len(buf) < 8192:
+                    c = raw.recv(1024)
+                    if not c:
+                        break
+                    buf += c
+                if b" 200" not in buf.split(b"\r\n", 1)[0]:
+                    raw.close()
+                    raise ConnectionError("البروكسي رفض: %s" % buf.split(b"\r\n", 1)[0].decode("latin1", "replace")[:60])
+                PO_NET["pref"] = "proxy"
+                return raw, "بروكسي النظام %s:%d" % px
+            if time.time() - PO_NET.get("doh_fail", 0) < 120:
+                raise ConnectionError("DNS البديل فشل قبل شوي")
+            ips = doh_resolve(host)
+            if not ips:
+                PO_NET["doh_fail"] = time.time()
+                raise ConnectionError("DNS البديل ما لقى عنوان")
+            for ip in ips[:3]:
+                try:
+                    sk = socket.create_connection((ip, port), timeout=timeout)
+                    PO_NET["pref"] = "doh"
+                    return sk, "DNS بديل (%s)" % ip
+                except OSError as e:
+                    errs.append("%s: %s" % (ip, e))
+            raise ConnectionError("كل عناوين DNS البديل فشلت")
+        except Exception as e:
+            errs.append("%s: %s" % ({"direct": "مباشر", "proxy": "بروكسي", "doh": "DNS بديل"}[how], e))
+    raise ConnectionError(" | ".join(errs)[:300])
+
+
+def po_check(ssid=None, wait=12):
+    """🔎 فحص الاتصال بالمنصة خطوة بخطوة — يقول وين المشكلة بالضبط (الإنترنت / الحجب / السيرفر / التوكن)."""
+    out = []
+    add = out.append
+    try:
+        urllib.request.urlopen(urllib.request.Request("https://www.google.com/generate_204", headers={"User-Agent": "Mozilla/5.0"}), timeout=8)
+        add("✅ الإنترنت شغّال")
+    except Exception as e:
+        add("❌ الإنترنت: %s" % str(e)[:80])
+    px = _sys_proxy("api-eu.po.market")
+    add("ℹ️ بروكسي النظام: %s" % ("%s:%d" % px if px else "ما فيه"))
+    auth = None
+    if ssid:
+        try:
+            auth = po_auth(ssid)
+            add("✅ التوكن مقروء — نوع الحساب: %s · طوله %d · uid=%s" % ("حقيقي 💵" if po_is_real(auth) else "تجريبي 🧪", len(str(auth["session"])), auth.get("uid") or "؟"))
+        except ValueError as e:
+            add("❌ التوكن: %s" % e)
+    urls = (PO_URLS_REAL if auth and po_is_real(auth) else PO_URLS + PO_URLS_REAL)[:7]
+    reach = []
+    for url in urls:
+        h = urllib.parse.urlsplit(url).hostname
+        try:
+            socket.getaddrinfo(h, 443)
+            dns = "DNS ✓"
+        except OSError:
+            dns = "DNS ✗ (محجوب؟ يجرب البديل)"
+        got = []
+        try:
+            ws = WSClient(url, {"Origin": PO_ORIGIN, "User-Agent": PO_UA}, on_text=lambda t, g=got: g.append(t), timeout=10)
+            ws.connect()
+            for _ in range(50):
+                if got:
+                    break
+                time.sleep(0.1)
+            ws.close()
+            ok = bool(got) and got[0].startswith("0")
+            add("%s %s — %s · اتصال %s · %s" % ("✅" if ok else "🟡", h, dns, ws.how, "السيرفر رد (socket.io)" if ok else "اتصل بس ما رد"))
+            if ok:
+                reach.append(url)
+        except Exception as e:
+            add("❌ %s — %s · %s" % (h, dns, redact(str(e))[:140]))
+    if not reach:
+        add("\n⛔ ولا سيرفر وصلناه. الأسباب المحتملة: مزوّد الإنترنت حاجب المنصة، أو جدار حماية/مضاد فيروسات يمنع بايثون. "
+            "الحل: شغّل VPN (أي دولة مسموحة) ثم أعد المحاولة، أو اسمح لـ Python بجدار الحماية.")
+    elif auth:
+        f = POFeed(ssid, urls=reach, connect=False, pref={}, on_pref=lambda: None)
+        f.connect(wait)
+        if f.authed:
+            add("✅ الدخول نجح على %s — الرصيد: %s" % (urllib.parse.urlsplit(f.url).hostname, f.balance if f.balance is not None else "ينتظر"))
+        else:
+            add("❌ الدخول: %s" % redact(f.err)[:300])
+            if f.unauth:
+                add("💡 السيرفر يوصل بس رفض التوكن: افتح pocketoption.com، سجّل دخول، اختر الحساب (ديمو/حقيقي)، وانسخ رسالة "
+                    "42[\"auth\",{...}] كاملة من جديد (F12 ← Network ← WS ← socket.io ← Messages). ولا تسوي تسجيل خروج بعدها.")
+        f.close()
+    else:
+        add("ℹ️ السيرفرات توصل — الحين اربط التوكن (/link) وأعد الفحص.")
+    return "\n".join(out)
+
+
 class WSClient:
     """عميل WebSocket بمكتبات بايثون الأساسية."""
 
     def __init__(s, url, headers=None, on_text=None, on_binary=None, on_close=None, timeout=15):
         s.url, s.headers, s.on_text, s.on_binary, s.on_close, s.timeout = url, headers or {}, on_text, on_binary, on_close, timeout
-        s.sock, s.buf, s.alive, s.err = None, b"", False, ""
+        s.sock, s.buf, s.alive, s.err, s.how = None, b"", False, "", ""
         s.lk = threading.Lock()
         s.last_rx = time.time()
 
@@ -338,7 +484,8 @@ class WSClient:
         u = urllib.parse.urlsplit(s.url)
         sec = u.scheme == "wss"
         host, port = u.hostname, u.port or (443 if sec else 80)
-        raw = socket.create_connection((host, port), timeout=s.timeout)
+        raw, s.how = net_connect(host, port, s.timeout)
+        PO_NET["how"] = s.how
         if sec:
             raw = ssl.create_default_context().wrap_socket(raw, server_hostname=host)
         key = base64.b64encode(os.urandom(16)).decode()
@@ -615,7 +762,9 @@ class POFeed(BaseFeed):
         s.closed = False
         s.real_seen = po_is_real(s.auth)
         s.mismatch = ""
-        s.urls = [u for u in (urls or (PO_URLS_REAL if s.real_seen else PO_URLS)) if po_url_ok(u)]
+        # الديمو: سيرفرات الديمو أول، وبعدها العامة احتياط (لو سيرفر الديمو محجوب/طايح)
+        s.urls = [u for u in (urls or (PO_URLS_REAL if s.real_seen else PO_URLS + PO_URLS_REAL)) if po_url_ok(u)]
+        s.n_primary = len(PO_URLS) if not urls and not s.real_seen else len(s.urls)   # الاحتياط بس لو الأساسية ما توصل
         s.ws, s.url, s.pending_bin, s.rej_txt, s.t_auth = None, None, None, "", time.time()
         s.by_action, s.samples, s.probe_done, s.subs, s.hist_req = {}, {}, False, [], {}
         s.deep = {}
@@ -630,10 +779,12 @@ class POFeed(BaseFeed):
         if pv is not None and pu is not None and (pv, pu) in plan:
             plan.remove((pv, pu))
             plan.insert(0, (pv, pu))
-        for vi, ui in plan[:6]:
-            if not po_login_gate(s.auth["session"][:24] if s.pref is not PO_PREF else ""):
-                s.err = "دخلت مرات كثيرة بوقت قصير — أنتظر دقايق عشان المنصة ما تقفل الجلسة"
-                return False
+        dead_u, tries = set(), 0
+        for vi, ui in plan:
+            if tries >= 6 or (len(dead_u) >= 5 and tries == 0):   # 5 سيرفرات ما توصل = مشكلة شبكة عندك، مو بالسيرفر
+                break
+            if ui in dead_u or (ui >= s.n_primary and tries):   # سيرفر ما يوصل — أو احتياط والأساسي يوصل
+                continue
             url = s.urls[ui]
             if s.ws is not None:
                 s.ws.close()
@@ -642,6 +793,10 @@ class POFeed(BaseFeed):
 
             def g(f, ref=ref):
                 return lambda *a: f(*a) if (ref[0] is not None and s.ws is ref[0]) else None
+            gk = s.auth["session"][:24] if s.pref is not PO_PREF else ""
+            if not po_login_gate(gk):
+                s.err = "دخلت مرات كثيرة بوقت قصير — أنتظر دقايق عشان المنصة ما تقفل الجلسة"
+                return False
             try:
                 ws = WSClient(url, {"Origin": PO_ORIGIN, "User-Agent": PO_UA}, g(s._on_text), g(s._on_bin), g(s._on_close))
                 ref[0] = ws
@@ -649,8 +804,11 @@ class POFeed(BaseFeed):
                 ws.connect()
             except Exception as e:
                 s.ws = None
+                po_login_undo(gk)
+                dead_u.add(ui)
                 errs.append("%s: %s" % (urllib.parse.urlsplit(url).hostname, e))
                 continue
+            tries += 1
             for _ in range(int(wait * 10)):
                 if s.authed or s.unauth or not ws.alive:
                     break
@@ -3166,6 +3324,7 @@ class TGBot:
                                                   {"command": "auto_off", "description": "إيقاف التداول التلقائي"},
                                                   {"command": "report", "description": "تقرير اليوم"},
                                                   {"command": "link", "description": "ربط حساب بوكت"},
+                                                  {"command": "check", "description": "فحص الاتصال بالمنصة"},
                                                   {"command": "real", "description": "التداول بالحساب الحقيقي (موافقة/إيقاف)"},
                                                   {"command": "ai", "description": "مركز الذكاء الذاتي"}]}, 15)
         except Exception as e:
@@ -3226,6 +3385,9 @@ class TGBot:
             return s.show(acc, *s.scr_real(acc))
         elif cmd == "/link":
             return s.show(acc, *s.scr_link(acc))
+        elif cmd in ("/check", "/pocheck"):
+            s.send(uid, "🔎 أفحص الاتصال بالمنصة… (لين دقيقة)")
+            return threading.Thread(target=s._pocheck, args=(acc,), daemon=True).start()
         elif cmd == "/app":
             if APP_URL[0]:
                 return s.send(uid, "📱 <b>التطبيق</b> — الواجهة الكاملة داخل تيليجرام:", [[BW("✨ افتح التطبيق", APP_URL[0])]])
@@ -3276,6 +3438,14 @@ class TGBot:
         scr = None
         if k == "home":
             scr = s.scr_home(acc)
+        elif k == "pochk":
+            toast = "🔎 أفحص… (لين دقيقة)"
+            threading.Thread(target=s._pocheck, args=(acc,), daemon=True).start()
+        elif k == "porc":
+            acc.reconnect = True
+            PO_LOGINS_BY.clear()
+            toast = "🔄 يعيد الاتصال…"
+            scr = s.scr_link(acc)
         elif k == "auto":
             on = not acc.get("AUTO")
             if on and not acc.authed() and not SIM:
@@ -3566,7 +3736,13 @@ class TGBot:
              "4️⃣ <b>الصقها هنا كرسالة</b> وأنا أتأكد منها (الرسالة فيها isDemo: 1 = تجريبي، 0 = حقيقي).\n"
              "💵 لو حقيقي: البوت ما يتداول فيه لين توافق بنفسك، وبعدها يمشي على حدودك (المبلغ وحد الخسارة اليومي…).\n\n"
              "🔐 أحذف رسالتك فورًا بعد ما أقرأها. ولا تسوي تسجيل خروج من الموقع بعد الربط.") % st
-        return t, [[B("⬅️ رجوع", "home")]]
+        if acc.err and not acc.authed():
+            t += "\n\n⚠️ آخر خطأ: <code>%s</code>" % html_esc(redact(acc.err)[:300])
+        return t, [[B("🔎 فحص الاتصال", "pochk"), B("🔄 أعد المحاولة", "porc")], [B("⬅️ رجوع", "home")]]
+
+    def _pocheck(s, acc):
+        rep = po_check(acc.ssid or None)
+        s.send(acc.uid, "🔎 <b>فحص الاتصال بالمنصة</b>\n" + html_esc(rep), [[B("🔄 أعد المحاولة", "porc"), B("🔗 الربط", "link")]])
 
     def scr_users(s, acc):
         L = ["👥 <b>المستخدمين</b>", ""]
@@ -4524,6 +4700,8 @@ def handle_set(d, acc, full=True, local=True):
         return {"ok": False, "msg": "ما فيه حساب"}
     if "po" in d:
         return link_account(acc, (d["po"] or {}).get("ssid", ""))
+    if "pocheck" in d:
+        return {"ok": True, "msg": po_check(acc.ssid or None)}
     if "unlink" in d:
         acc.ssid, acc.need_ssid = "", True
         acc.cfg["AUTO"] = False
@@ -4883,7 +5061,8 @@ table{width:100%;border-collapse:collapse;font-size:13.5px}td,th{padding:7px 4px
   <li><code>F12</code> ← Network ← WS ← حدّث <code>F5</code> ← اضغط <code>socket.io</code> ← Messages.</li>
   <li>اكتب <code>auth</code> بالفلتر ← كليك يمين على الرسالة ← Copy message ← الصقها تحت.</li></ol>
   <textarea id="ssid" placeholder="الصق رسالة auth أو التوكن"></textarea>
-  <div class="row"><button class="btn-main" id="linkB">ربط الحساب</button><span id="linkM" class="mut"></span></div>
+  <div class="row"><button class="btn-main" id="linkB">ربط الحساب</button><button id="chkB">🔎 فحص الاتصال</button><span id="linkM" class="mut"></span></div>
+  <pre id="chkR" class="mut hide" style="white-space:pre-wrap;direction:rtl;font:12.5px/1.6 inherit"></pre>
   <div class="mut">التوكن ينحفظ على الجهاز اللي شغّال عليه البوت بس. لا تسوي تسجيل خروج من الموقع بعد الربط.</div></div>
  <div class="card opp" id="opp"></div>
  <div class="card"><h2>🧠 العقل بسرعة <span class="mut" id="brS"></span></h2><div id="brQ"></div></div>
@@ -4973,7 +5152,7 @@ function render(){const d=D,me=d.me||{};
   $("hConn").textContent=d.sim?"🧪 وضع المحاكاة":me.authed?(me.real?"💵 متصل بالحساب الحقيقي":"🟢 متصل بالديمو"):me.need_ssid?"🔗 اربط حسابك عشان تبدأ":"🔴 "+(me.conn||"")+(me.err?" — "+me.err:"");
   $("auto").checked=!!me.auto;$("autoTx").innerHTML=me.auto?(me.risk?"⏸ "+esc(me.risk):"🤖 شغّال — يكمل لحاله حتى لو قفلت التطبيق"):"البوت يختار السوق والاتجاه والمدة ولحظة الدخول";
   const t=d.today;$("cN").textContent=t.n;$("cR").textContent=t.rate!=null?t.rate+"%":"—";$("cO").textContent=me.open||0;$("cP").textContent=money(t.pnl);$("cP").className=t.pnl>=0?"up":"dn";
-  $("linkCard").classList.toggle("hide",!me.need_ssid);
+  $("linkCard").classList.toggle("hide",!(me.need_ssid||(!d.sim&&!me.authed)));
   $("realCard").classList.toggle("hide",!(me.real&&!me.real_ok));$("realOn").classList.toggle("hide",!(me.real&&me.real_ok));
   const h=d.hero;$("opp").innerHTML=h?`<h2>🎯 أقوى فرصة الحين <span class="mut">${esc(h.name)} · ${h.price??""}</span></h2>
    <div class="opph"><div class="ring" style="--p:${Math.round(h.conf)}"><b>${Math.round(h.conf)}%</b></div><div class="t"><span class="badge ${h.ok?h.dir:"NONE"}">${h.ok?(h.dir=="BUY"?"▲ شراء":"▼ بيع"):"⏸ انتظار"} · ${durL(h.h)}</span><div style="margin-top:6px"><b>${esc(h.head)}</b></div>${h.cverdict?`<div class="mut">🕯 ${esc(h.cverdict)}</div>`:""}</div></div>
@@ -5043,6 +5222,8 @@ $("unlink").onclick=async()=>{if(!confirm("تفصل حساب بوكت؟"))return
 $("linkB").onclick=async()=>{const v=$("ssid").value.trim();if(!v){$("linkM").textContent="الصق رسالة auth أو التوكن";return}
  $("linkM").textContent="⏳ يدخل المنصة ويتأكد… (لين 45 ثانية)";$("linkB").disabled=true;const r=await post({po:{ssid:v}});
  $("linkB").disabled=false;$("linkM").textContent=(r.ok?"✅ ":"❌ ")+r.msg;if(r.ok){$("ssid").value="";setTimeout(tick,800)}};
+$("chkB").onclick=async()=>{$("chkB").disabled=true;$("chkR").classList.remove("hide");$("chkR").textContent="⏳ يفحص الاتصال بالمنصة… (لين دقيقة)";
+ const r=await post({pocheck:1});$("chkB").disabled=false;$("chkR").textContent=r.msg||"تعذّر الفحص"};
 $("addU").onclick=async()=>{const r=await post({add:{name:$("newU").value}});toast(r.ok?"انضاف ✓":"❌ "+r.msg);if(r.ok){$("newU").value="";U=r.uid;try{localStorage.setItem("zp_u",U)}catch(_){}}tick()};
 $("tgB").onclick=async()=>{const r=await post({tg:{token:$("tgT").value.trim(),admins:$("tgA").value}});toast((r.ok?"✅ ":"❌ ")+r.msg);if(r.ok)$("tgT").value="";tick()};
 $("tun").onchange=async e=>{const r=await post({app:{tunnel:e.target.checked}});toast(r.msg);tick()};
@@ -5313,6 +5494,21 @@ def main():
         import_csv(path, sym)
         learn_from_archive([sym])
         return
+    if "--po-check" in sys.argv:
+        load_settings()
+        ss = PO_SSID
+        try:
+            users_load(start=False)
+            ss = ss or next((a.ssid for a in sorted(ACCOUNTS.values(), key=lambda a: a.role != "admin") if a.ssid), "")
+        except Exception:
+            pass
+        rep = po_check(ss or None)
+        print(rep)
+        try:
+            open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "po_check.txt"), "w", encoding="utf-8").write(rep)
+        except OSError:
+            pass
+        return
     if "--learn-po" in sys.argv:
         learn_from_archive()
         return
@@ -5546,6 +5742,22 @@ def _test_multi(check, an12, br):
         check(len([1 for m, _ in calls if m == "editMessageText"]) == 11 and not bot.err, "كل شاشات البوت تشتغل")
         bot.handle(cbq("222", "users"))
         check("المستخدمين" not in json.dumps(calls[-1][1], ensure_ascii=False), "شاشة المستخدمين للمسؤول بس")
+        _pc = globals()["po_check"]
+        globals()["po_check"] = lambda ssid=None, wait=12: "✅ فحص وهمي للاختبار"
+        try:
+            calls.clear()
+            bot.sync, _sync0 = True, bot.sync
+            bot.handle(cbq("111", "pochk"))
+            for _ in range(30):
+                if any("فحص وهمي" in p_.get("text", "") for m, p_ in calls if m == "sendMessage"):
+                    break
+                time.sleep(0.1)
+            check(any("فحص الاتصال" in p_.get("text", "") and "فحص وهمي" in p_.get("text", "") for m, p_ in calls if m == "sendMessage"),
+                  "زر «فحص الاتصال» بتيليجرام يرسل التقرير")
+            check(handle_set({"pocheck": 1}, get_acc("111"), True, True)["msg"] == "✅ فحص وهمي للاختبار", "فحص الاتصال من الصفحة")
+            bot.sync = _sync0
+        finally:
+            globals()["po_check"] = _pc
 
         # التطبيق: توقيع تيليجرام
         def mk_init(uid, t_, age=0, tamper=False):
@@ -5774,8 +5986,49 @@ def run_tests():
     check(all(v["isDemo"] == 1 for v in po_variants(a)), "صيغ الدخول تحافظ على نوع الحساب")
     check(all(po_url_ok(u) for u in PO_URLS + PO_URLS_REAL) and not po_url_ok("wss://evil.example.com/po.market") and
           not po_url_ok("wss://po.market.evil.com/") and not po_url_ok("ws://api-eu.po.market/"), "يتصل بسيرفرات المنصة الرسمية بس")
-    check(POFeed(SSID.replace('"isDemo":1', '"isDemo":0'), connect=False).urls == PO_URLS_REAL and POFeed(SSID, connect=False).urls == PO_URLS,
-          "يختار سيرفر الحقيقي أو الديمو حسب الحساب")
+    check(POFeed(SSID.replace('"isDemo":1', '"isDemo":0'), connect=False).urls == PO_URLS_REAL and POFeed(SSID, connect=False).urls[:2] == PO_URLS
+          and POFeed(SSID, connect=False).urls[2:] == PO_URLS_REAL, "يختار سيرفر الحقيقي أو الديمو حسب الحساب (والديمو يجرب العامة احتياط)")
+    check(len(PO_URLS_REAL) >= 15 and "wss://api-asia.po.market/socket.io/?EIO=4&transport=websocket" in PO_URLS_REAL, "قائمة سيرفرات محدّثة")
+    _n0, _t0 = len(PO_LOGINS), time.time()
+    _dead = ["ws://127.0.0.1:%d/socket.io/?EIO=4&transport=websocket" % pt for pt in (1, 2, 3, 4, 5, 6, 7)]
+    _old_nc = globals()["net_connect"]
+    globals()["net_connect"] = lambda h, pt, t=15: (_ for _ in ()).throw(ConnectionError("refused %d" % pt))
+    try:
+        _fd = POFeed(SSID, urls=_dead, wait=1)
+    finally:
+        globals()["net_connect"] = _old_nc
+    check(not _fd.authed and not _fd.unauth and "تعذّر" in _fd.err and len(PO_LOGINS) == _n0 and _fd.err.count("refused") == 5
+          and time.time() - _t0 < 5, "سيرفر ما يوصل: ما ينحسب محاولة دخول، ويوقف بعد 5 (مشكلة شبكة) ويقول السبب")
+    _uo = urllib.request.urlopen
+
+    class _R:
+        def read(self):
+            return b'{"Answer":[{"type":5,"data":"x.cdn."},{"type":1,"data":"203.0.113.7"}]}'
+    urllib.request.urlopen = lambda *a, **k: _R()
+    try:
+        check(doh_resolve("api-eu.po.market") == ["203.0.113.7"], "DNS بديل (DoH): يقرأ عنوان السيرفر لو الـDNS محجوب")
+    finally:
+        urllib.request.urlopen = _uo
+    _sc, _calls = socket.create_connection, []
+
+    def _fake_cc(addr, timeout=None):
+        _calls.append(addr[0])
+        if addr[0] == "203.0.113.7":
+            return "SOCK"
+        raise socket.gaierror(-2, "Name or service not known")
+    socket.create_connection, _gp, _dr = _fake_cc, urllib.request.getproxies, globals()["doh_resolve"]
+    urllib.request.getproxies = lambda: {}
+    globals()["doh_resolve"] = lambda h, timeout=8: ["203.0.113.7"]
+    _pref = PO_NET.pop("pref", None)
+    PO_NET.pop("doh_fail", None)
+    try:
+        _sk, _how = net_connect("api-eu.po.market", 443, 5)
+    finally:
+        socket.create_connection, urllib.request.getproxies, globals()["doh_resolve"] = _sc, _gp, _dr
+        PO_NET.pop("pref", None)
+        if _pref:
+            PO_NET["pref"] = _pref
+    check(_sk == "SOCK" and "DNS بديل" in _how and _calls == ["api-eu.po.market", "203.0.113.7"], "الاسم محجوب ← يتصل بالعنوان من DNS البديل")
     check("abc123sessionXYZ" not in redact('{"session":"abc123sessionXYZ"}'), "إخفاء الجلسة")
 
     # 2) الشموع اليابانية
