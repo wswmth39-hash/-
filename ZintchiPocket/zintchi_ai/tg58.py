@@ -6,7 +6,7 @@ import time
 from .store import jl
 from .tg import ADMIN_ACTIONS, EVO_PAGES, PAGE_FN, ago, back, e
 
-U_PAGES = [("ai:ach:h", "⏱ وش أنجز آخر ساعة"), ("ai:ach:d", "📅 آخر يوم"), ("ai:ach:w", "🗓 آخر أسبوع"), ("ai:dy", "🌅 الدورة اليومية"),
+U_PAGES = [("ai:tk", "🧠 فكّر وحل (منسّق التفكير)"), ("ai:ach:h", "⏱ وش أنجز آخر ساعة"), ("ai:ach:d", "📅 آخر يوم"), ("ai:ach:w", "🗓 آخر أسبوع"), ("ai:dy", "🌅 الدورة اليومية"),
            ("ai:br", "🧠 الدماغ الفوقي"), ("ai:tm", "👥 الأدوار والفرق"), ("ai:pj", "📋 المشاريع"), ("ai:gl", "🧭 الأهداف والاكتشافات"),
            ("ai:sci", "🔬 المحرك العلمي"), ("ai:m2", "🗂 الذاكرة 2.0"), ("ai:tl", "🔨 مصنع الأدوات"), ("ai:en", "💻 الهندسة الذاتية"),
            ("ai:tw", "🪞 التوأم والسيناريوهات"), ("ai:gn", "🧬 الجينوم واللعب الذاتي"), ("ai:zc", "🧪 مقياس القدرات Z-CAP"),
@@ -307,6 +307,35 @@ def page_decisions(x, arg):
     return "\n".join(L), [[x.B("🔄 تحديث", "ai:dl")], back(x.B, "ai:uc")]
 
 
+def page_think(x, arg):
+    c = x.core
+    x.host.await_text(x.acc["uid"], "ai_think")
+    ms = [m["name"] for m in c.router.probe()]
+    L = ["🧠 <b>فكّر وحل — منسّق التفكير العميق</b>",
+         "اكتب الحين سؤال أو مسألة (رياضيات، منطق، جدول بيانات CSV، دالة فيها خطأ، مصادر متعارضة، مهام بمدد واعتماديات…).",
+         "المنسّق يمر بـ12 مرحلة: فهم ← سياق ← تفكيك ← فرضيات ← أدلة ← مسارات ← خطة ← أدوات ← تحقق مستقل ← تصحيح ← قرار ← تعلّم.",
+         "النماذج المتاحة: %s" % (" · ".join(e(m) for m in ms) or "❌ ما فيه نموذج (شغّل Ollama) — المنسّق يحتاج نموذج لغوي"),
+         "⏱ على المعالج ممكن ياخذ دقيقة لعدة دقايق."]
+    H = c.st.kv_get("think_history", []) or []
+    if H:
+        L.append("\n<b>آخر الأسئلة:</b>")
+        L += ["• %s ← %s %s" % (e(h["q"][:60]), e(str(h["a"])[:40]), "✅" if h["verified"] else "⚠️") for h in H[-5:][::-1]]
+    return "\n".join(L), [back(x.B, "ai:uc")]
+
+
+def think_reply(core, q):
+    """يشغّل المنسّق على سؤال حر ويرجع ملخص (الجواب + التحقق + مراحل مختصرة) — بدون تفكير داخلي."""
+    out = core.reasoner.solve({"id": "tg-%d" % time.time(), "kind": "user", "question": q[:6000]})
+    H = core.st.kv_get("think_history", []) or []
+    H.append({"ts": time.time(), "q": q[:200], "a": str(out["answer"])[:200], "verified": out["verified"], "model": out["model"], "calls": out["llm_calls"]})
+    core.st.kv_set("think_history", H[-50:])
+    L = ["🧠 <b>الجواب:</b> %s" % e(str(out["answer"])[:1500] if out["answer"] is not None else "ما قدرت أوصل لجواب مدعوم بأدلة"),
+         "%s · النماذج: %s · استدعاءات %d · أدوات: %s" % ("✅ متحقق منه" if out["verified"] else "⚠️ غير متحقق منه (ثقة منخفضة)", e(out["model"] or "—"),
+                                                       out["llm_calls"], e(", ".join(sorted(set(out["tools"]))) or "—")), "", "<b>المراحل:</b>"]
+    L += ["%s. %s: %s" % (s_["n"], e(s_["stage"]), e(s_["summary"][:160])) for s_ in out["steps"]]
+    return "\n".join(L)[:3990]
+
+
 # ---------- أوامر المسؤول ----------
 def _dyp(x, arg):
     D = x.core.st.kv_get("daily") or {}
@@ -334,7 +363,7 @@ def _pjn(x, arg):
 
 
 ADMIN_ACTIONS.update({"dyp": _dyp, "dyr": _dyr, "pjn": _pjn})
-PAGE_FN.update({"uc": page_hub, "ach": page_ach, "dy": page_daily, "br": page_brain, "tm": page_teams, "pj": page_projects, "gl": page_goals,
+PAGE_FN.update({"tk": page_think, "uc": page_hub, "ach": page_ach, "dy": page_daily, "br": page_brain, "tm": page_teams, "pj": page_projects, "gl": page_goals,
                 "sci": page_science, "m2": page_mem2, "tl": page_tools, "en": page_eng, "tw": page_twin, "gn": page_genome, "zc": page_zcap,
                 "r2": page_res2, "dl": page_decisions})
 if ("ai:uc", "🌌 مركز قيادة 5.8") not in EVO_PAGES:

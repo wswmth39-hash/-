@@ -773,7 +773,9 @@ class SkillCreator(Agent):
         sid = "gen_%s_%s_%d" % (tpl, base, n)
         title, code = template_code(tpl, base, n)
         source = "template"
-        if c.router is not None and rng.random() < 0.5:
+        # 5.8 (تشخيص): كانت رمية عملة (50%) تقرر استخدام النموذج. الحين: Thompson بين المصدرين حسب «مهارة نجحت ومفيدة» فعلًا.
+        use_llm = c.router is not None and c.router.enabled and hasattr(c, "brain") and c.brain.choose("skill_source", ["template", "llm"], rng) == "llm"
+        if use_llm:
             got = c.router.generate("code", (
                 "Write a Python function `def feature(t, o, h, l, c):` returning a list (same length as c) of floats or None, computing a "
                 "causal technical indicator (index i may only use data up to i). Allowed helpers: ema(x,n), sma(x,n), stdev(x,n), rsi(x,n), lag(x,n), "
@@ -781,12 +783,18 @@ class SkillCreator(Agent):
             if isinstance(got, str) and "def feature" in got:
                 code = got.strip().strip("`").replace("python\n", "", 1)
                 sid, title, source = "llm_%d" % int(time.time()), "مؤشر من نموذج لغوي: %s" % (why or title)[:60], "llm"
+            elif hasattr(c, "brain"):
+                c.brain.reward("skill_source", "llm", False)          # النموذج ما عطى كود صالح ← فشل يُحسب عليه (مو على القالب)
         passed, rep = c.skills.create(sid, title, "مهارة مولّدة (%s) — %s" % (source, why), code, s.id, source=source,
                                       meta={"params": {}, "space": {}, "thr": (-1, 1), "family": "generated", "why": why})
         if passed:
             useful = c.calibrate_skill(sid)
+            if hasattr(c, "brain"):
+                c.brain.reward("skill_source", source, bool(useful))
             s.remember("created", [sid, useful])
             return {"created": sid, "useful": useful}
+        if hasattr(c, "brain"):
+            c.brain.reward("skill_source", source, False)
         s.remember("failed", [sid, rep.get("checks") if isinstance(rep, dict) else rep])
         return {"created": None, "failed": sid, "report": rep}
 

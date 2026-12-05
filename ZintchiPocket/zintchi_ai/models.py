@@ -13,6 +13,7 @@ import urllib.request
 
 # نوع المهمة ← (الحد الأقصى لحجم النموذج بالمليار، يحتاج JSON؟)
 TASKS = {"classify": (4, True), "extract": (8, True), "summarize": (4, False), "plan": (9, True), "code": (9, False), "critique": (9, True)}
+ROLE_OF = {"classify": "understand", "extract": "extract", "summarize": "format", "plan": "direct", "code": "program", "critique": "review"}
 RECOMMENDED = [("qwen3.5:9b", "Qwen 3.5 — التحليل والتخطيط وكتابة الكود (الأساسي) — ~6.6GB"),
                ("qwen3.5:4b", "Qwen 3.5 — المهام السريعة والتصنيف — ~3.4GB"),
                ("nomic-embed-text", "Embedding للبحث الدلالي — ~0.3GB")]
@@ -90,10 +91,19 @@ class ModelRouter:
         except Exception:
             pass
 
-        def score(m):
-            st = s.stats.get("%s|%s" % (m["name"], task), {"ok": 1, "n": 2, "ms": 3000})
-            fam = 0.15 if m["name"].startswith(PREFERRED_FAMILY) else 0.0     # Qwen 3.5 مفضّل (لين تثبت القياسات غير كذا)
-            return (st["ok"] + 1) / (st["n"] + 2) + fam - 0.00002 * st["ms"] - (0.02 * m["b"] if task in ("classify", "summarize") else 0)
+        # 5.8 (تشخيص): قبل كان «النجاح» = المخرج انقرا (مو صحيح)، ومع التعادل max يرجع أصغر نموذج ← 0.8B لكل شي حتى التخطيط والكود.
+        # الحين: الجودة من **دقة مقاسة** (kv model_quality من مقياس التفكير/المعايرة)، والسرعة تكسر التعادل بين المتقاربين بس.
+        Q = (s.store.kv_get("model_quality", {}) or {}).get(ROLE_OF.get(task, "program")) or {}
+        measured = [m for m in cands if m["name"] in Q]
+        if measured:
+            best = max(Q[m["name"]]["acc"] for m in measured)
+            good = [m for m in measured if Q[m["name"]]["acc"] >= best - 0.05]
+            return min(good, key=lambda m: Q[m["name"]].get("sec", 1e9))["name"]
+
+        def score(m):                      # بدون قياس: الحجم المناسب للمهمة (المهام الخفيفة ← الأصغر، التخطيط والكود ← الأكبر المسموح)
+            fam = 0.15 if m["name"].startswith(PREFERRED_FAMILY) else 0.0
+            light = task in ("classify", "summarize")
+            return fam + (-m["b"] if light else m["b"])
         return max(cands, key=score)["name"]
 
     def _record(s, model, task, ok, ms):
@@ -129,6 +139,34 @@ class ModelRouter:
             s.err = "%s: %s" % (model, type(e).__name__)
             return None
         finally:
+            s.sem.release()
+
+    def call(s, model, prompt, system="", want_json=False, max_tokens=700, temperature=0.2, think=False, timeout=600, seed=0):
+        """استدعاء بنموذج محدد (للمنسّق: كل مرحلة تختار نموذجها). يرجع (المخرج أو None، {model, tokens, ms, err})."""
+        meta = {"model": model, "tokens": 0, "ms": 0, "err": None}
+        if not s.enabled or not model:
+            meta["err"] = "no_model"
+            return None, meta
+        if not s.sem.acquire(timeout=timeout):
+            meta["err"] = "busy"
+            return None, meta
+        t0 = time.time()
+        try:
+            body = {"model": model, "prompt": prompt, "system": system, "stream": False, "think": bool(think),
+                    "options": {"temperature": temperature, "num_ctx": 8192, "num_predict": max_tokens, "seed": seed}}
+            if want_json:
+                body["format"] = "json"
+            r = s._http("/api/generate", body, timeout)
+            out = strip_think(r.get("response", ""))
+            meta["tokens"] = int(r.get("eval_count") or 0) + int(r.get("prompt_eval_count") or 0)
+            if want_json:
+                out = json.loads(out)
+            return out, meta
+        except Exception as e:                                  # noqa: BLE001 — المستدعي يقرر البديل
+            meta["err"] = "%s: %s" % (type(e).__name__, str(e)[:120])
+            return None, meta
+        finally:
+            meta["ms"] = int(1000 * (time.time() - t0))
             s.sem.release()
 
     def embed(s, text):

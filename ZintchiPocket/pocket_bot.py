@@ -3846,6 +3846,19 @@ class TGBot:
             else:
                 threading.Thread(target=s._link, args=(acc, txt), daemon=True).start()
             return
+        if txt and not txt.startswith("/") and acc.ui.get("await") == "ai_think" and AI[0] is not None:
+            acc.ui.pop("await", None)
+            from zintchi_ai import tg58 as ai_tg58
+
+            def _think(core=AI[0], q=txt, uid=uid):
+                try:
+                    msg = ai_tg58.think_reply(core, q)
+                except Exception as ex:                       # noqa: BLE001
+                    msg = "❌ المنسّق ما قدر يكمل: %s" % ex
+                s.send(uid, msg, [[B("🧠 سؤال ثاني", "ai:tk"), B("🌌 المركز", "ai:uc")]])
+            s.send(uid, "🧠 أفكّر… (فهم ← أدوات ← تحقق مستقل). أرسل لك الجواب أول ما يخلص.")
+            threading.Thread(target=_think, daemon=True).start()
+            return
         if txt and not txt.startswith("/") and acc.ui.get("await") == "ai_search" and AI[0] is not None:
             acc.ui.pop("await", None)
             from zintchi_ai import tg as ai_tg
@@ -6533,6 +6546,9 @@ def _test_ai(check, tmp):
     n8 = v58_tests.run(verbose=False)
     check(n8 >= 70, "اختبارات 5.8: الذاكرة 2.0، الدماغ الفوقي، السببية والعلم، مصنع الأدوات، التوأم، الهندسة الذاتية، الوسائط، الفرق، المشاريع، "
                     "الأهداف، قاطع الدائرة، الدورة اليومية والاستمرار (%d فحص)" % n8)
+    import zintchi_ai.tests_reason as rz_tests
+    n9 = rz_tests.run(verbose=False)
+    check(n9 >= 25, "اختبارات منسّق التفكير: العزل، الأدوات، المنتقد، الموجّه، التصحيح الذاتي، الميزانية، المعلومات الناقصة، التعلّم المثبت (%d فحص)" % n9)
     old_db, old_tok, old_adm = AI_DB, TG_TOKEN, TG_ADMINS[:]
     AI_DB = os.path.join(tmp, "ai_int.db")
     cwd = os.getcwd()

@@ -132,6 +132,8 @@ class Universe:
         core.pm = ProjectManager(core, base)
         core.disc = Discovery(core)
         core.res2 = ResourceIntel(core)
+        from .reason import Orchestrator
+        core.reasoner = Orchestrator(core)                  # منسّق التفكير العميق (12 مرحلة)
         core.reload_agents()
 
     # ---------------- الجدولة (يستدعيها القائد) ----------------
@@ -146,7 +148,9 @@ class Universe:
             n += bool(submit("mem2_maint", {}, 2, key="mem2_maint:%d" % (now // 3600)))
         if due("discover", 6 * 3600):
             n += bool(submit("discover", {}, 2, key="discover:%d" % (now // 21600)))
-        if due("role_eval", 3600):
+        # 5.8 (تدقيق الذكاء): الحلقات الدورية ما تشتغل إلا لو بياناتها تغيّرت — قبل كانت تعيد نفس الحساب على نفس البيانات
+        if due("role_eval", 3600) and s._changed("role_eval", sum(a.stats.get("done", 0) + a.stats.get("failed", 0) for a in c.agents.values()
+                                                                    if a.name.startswith("role_"))):
             n += bool(submit("role_eval", {}, 2, key="role_eval:%d" % (now // 3600)))
         if not smoke and due("selfplay", 12 * 3600):
             n += bool(submit("selfplay", {}, 1, key="selfplay:%d" % (now // 43200), heavy=True))
@@ -154,14 +158,23 @@ class Universe:
             n += bool(submit("bench2", {}, 1, key="bench2:%d" % (now // 604800), heavy=True))
         if data_ok and due("science_cycle", 12 * 3600):
             n += bool(submit("science_cycle", {}, 2, key="science_cycle:%d" % (now // 43200), heavy=True))
-        if due("genome", 6 * 3600):
+        if due("genome", 6 * 3600) and s._changed("genome", c.st.val("SELECT COUNT(*)||':'||COALESCE(MAX(id),0) FROM strategies", (), "")):
             n += bool(submit("genome", {}, 2, key="genome:%d" % (now // 21600)))
-        if due("twin_eval", 12 * 3600):
+        if due("twin_eval", 12 * 3600) and s._changed("twin_eval", c.st.val("SELECT COUNT(*) FROM tasks WHERE started IS NOT NULL", (), 0)):
             n += bool(submit("twin_eval", {}, 2, key="twin_eval:%d" % (now // 43200)))
         s.core.res2.breakers()
         if due("unload_idle", 600):
             s.core.res2.unload_idle()                         # يرجع فورًا لو ما فيه كرت شاشة أو الذاكرة تكفي
         return n
+
+    def _changed(s, name, sig):
+        """True لو توقيع البيانات تغيّر من آخر تشغيل (ويحفظ الجديد). يمنع حلقات تعيد نفس النتيجة."""
+        K = s.core.st.kv_get("loop_sigs", {}) or {}
+        if K.get(name) == str(sig):
+            return False
+        K[name] = str(sig)
+        s.core.st.kv_set("loop_sigs", K)
+        return True
 
     # ---------------- تنفيذ المهام ----------------
     def run(s, kind, p):
