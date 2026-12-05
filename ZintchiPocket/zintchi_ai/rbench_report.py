@@ -170,6 +170,121 @@ def mcnemar(a_ok, b_ok, keys):
     return b, c, min(1.0, 2 * p)
 
 
+# ---------------- إحصاء (حسب الخطة المسجّلة مسبقًا) ----------------
+LEAK_DUP = {"learn_b-bizdays-956|b"}           # مكررة حرفيًا من learn_a-bizdays-903 ← تنستبعد من مقياس التعلّم الأساسي
+
+
+def wilson(x, n, z=1.96):
+    if not n:
+        return (0.0, 0.0)
+    ph = x / float(n)
+    d = 1 + z * z / n
+    c = (ph + z * z / (2 * n)) / d
+    h = z * math.sqrt(ph * (1 - ph) / n + z * z / (4 * n * n)) / d
+    return (max(0.0, c - h), min(1.0, c + h))
+
+
+def boot_diff(a_ok, b_ok, keys, B=10000, seed=58):
+    """فرق الدقة (الثاني − الأول) بنقاط مئوية + فاصل 95% بـ bootstrap مزدوج على المسائل."""
+    import random as _r
+    rnd = _r.Random(seed)
+    d = [int(bool(b_ok.get(k))) - int(bool(a_ok.get(k))) for k in keys]
+    n = len(d)
+    if not n:
+        return 0.0, (0.0, 0.0)
+    obs = 100.0 * sum(d) / n
+    bs = sorted(100.0 * sum(d[rnd.randrange(n)] for _ in range(n)) / n for _ in range(B))
+    return obs, (bs[int(0.025 * B)], bs[int(0.975 * B) - 1])
+
+
+def cohen_h(p1, p2):
+    return 2 * math.asin(math.sqrt(p2)) - 2 * math.asin(math.sqrt(p1))
+
+
+def holm(ps):
+    """تصحيح Holm: يرجع p المعدّلة بنفس الترتيب."""
+    idx = sorted(range(len(ps)), key=lambda i: ps[i])
+    adj, run = [0.0] * len(ps), 0.0
+    for r, i in enumerate(idx):
+        run = max(run, min(1.0, (len(ps) - r) * ps[i]))
+        adj[i] = run
+    return adj
+
+
+def cand_keys(r):
+    """مفاتيح المرشحين اللي ولّدها المنسّق (من ملخص التنفيذ/التصحيح)."""
+    ks = []
+    for s0 in r.get("steps", []):
+        if isinstance(s0, dict) and s0.get("n") in (8, 10):
+            m = re.search(r"(?:النتيجة|←) ([^·(]+)", s0.get("summary", ""))
+            if m:
+                ks.append(m.group(1).strip())
+    return ks
+
+
+def same_key(a, b):
+    try:
+        from .reason import _key
+    except Exception:                                   # noqa: BLE001
+        _key = lambda x: str(x).strip().lower()
+    return a is not None and b is not None and _key(a) == _key(b) and _key(a) is not None
+
+
+def attribute(r, trace, solved_by_any):
+    """مصدر الفشل حسب القاعدة المسجّلة مسبقًا (من السجل الخام). يرجع (المصدر، التفصيل)."""
+    if not solved_by_any:
+        sc = "سقف النموذج"
+    else:
+        sc = None
+    causes, typ, meth = failure_cause(r)
+    if r.get("error"):
+        return "الأدوات/التشغيل", causes[0]
+    ev = (trace or {}).get("events", [])
+    if any(isinstance(x, dict) and x.get("stage") == "توقف" for x in r.get("steps", [])):
+        return "الميزانية (المنسّق)", "توقف قبل الدليل"
+    if typ and typ not in EXPECT_TYPE.get(r["kind"], {typ}):
+        return "الفهم (المنسّق)", "فهم النوع %s" % typ
+    if any(c.startswith("الرقم الصحيح موجود") for c in causes):
+        return "الصياغة (المنسّق)", "القيمة صح والصيغة غلط"
+    good_cand = any(same_key(k, r["truth"]) for k in cand_keys(r))
+    if good_cand or r.get("verified"):
+        return "التحقق", ("مرشح صحيح انولّد وما انختار" if good_cand else "المنتقد قبل جواب غلط")
+    tool_err = [x for x in ev if x["type"] == "tool" and x["tool"] == "pyexec" and "'ok': False" in x.get("output", "")]
+    rejected = [x for x in tool_err if "ممنوع" in x.get("output", "") or "غير مسموح" in x.get("output", "") or "تجاوز" in x.get("output", "")]
+    if rejected and len(rejected) == len(tool_err) and tool_err:
+        return "الأدوات", "العزل رفض/قطع البرنامج"
+    if r["kind"] == "learn":
+        st2 = " ".join(stage_summ(r, 2))
+        m = re.search(r"(\d+) درس", st2)
+        if m and m.group(1) == "0":
+            return "الذاكرة/التعلّم", "ما فيه درس مثبت مسترجع"
+        return "الذاكرة/التعلّم", "الدرس انسترجع وما أثّر"
+    return sc or "النموذج الأساسي", "ولا مرشح صحيح (منطق/استخراج النموذج)"
+
+
+def single_cause(r, all_ok):
+    """أسباب فشل «استدعاء واحد» (بدون منسّق)."""
+    a = str(r.get("answer") or "")
+    if r.get("error"):
+        return "انهيار/خطأ تشغيل"
+    if not a.strip() or a == "None":
+        return "ما فيه جواب (النموذج ما رد أو الرد فاضي)"
+    if r["kind"] == "ambiguous":
+        return "ما انتبه إن المعلومة ناقصة (اخترع رقم)" if "insufficient" not in a.lower() else "قال ناقص وهي مو ناقصة / الصيغة غلط"
+    if r["kind"] == "bug_find" and r.get("tools"):
+        return "مراجعة القواعد اختارت الدالة الغلط"
+    if r["kind"] == "contradiction" and r.get("tools") and not r.get("llm_calls"):
+        return "كشف التعارض بالذاكرة ما لقى/لقى غلط"
+    nums = re.findall(r"-?\d+(?:\.\d+)?", a.replace(",", ""))
+    if str(r["truth"]) in nums[:-1]:
+        return "الرقم الصحيح ظهر وسط الكلام والجواب الأخير غلط (صياغة)"
+    if len(a) > 1400:
+        return "رد طويل بدون جواب واضح (انقطع/ثرثرة)"
+    if r["kind"] == "learn":
+        return "ما يعرف القاعدة المحلية (ما فيه تعلّم)"
+    return "استنتاج/حساب غلط من النموذج"
+
+
 def pct(x, n):
     return "%d/%d (%.0f%%)" % (x, n, 100.0 * x / n) if n else "-"
 
@@ -273,27 +388,202 @@ def main(D):
         w("| %s | %d | %d | %d | %d | %d | %d | %d | %d |" % (l, len(good), cls["A"], cls["B"], cls["C"], cls["D"], tr_ok, hard, fv))
     w("\nاحتمال التخمين العشوائي: " + "، ".join("%s %.0f%%" % (k, 100 * v) for k, v in CHANCE.items()) + ".\n")
 
-    # ---- 6) المقارنات المزدوجة ----
-    w("\n## 6) مقارنات مزدوجة على نفس المسائل (McNemar الدقيق)\n")
-    w("b = الأول صح والثاني غلط · c = الثاني صح والأول غلط · p < 0.05 = فرق غالبًا حقيقي (مو صدفة).\n")
-    w("| السؤال | الأول | الثاني | دقة الأول | دقة الثاني | b | c | p |\n|---|---|---|---|---|---|---|---|")
-    PAIRS = [("الأثر الكلي (قبل ← بعد)", "baseline_current", "dro", None), ("تباين النسخة الحالية (نفس الشي مرتين)", "baseline_current", "baseline_current_r2", None),
-             ("أثر النموذج: 0.8b ← 2b", "baseline_current", "baseline_2b", None), ("أثر النموذج: 2b ← 4b", "baseline_2b", "baseline_4b", None),
-             ("أثر المنسّق وحده (نفس 2b)", "baseline_2b", "dro_2b", None), ("طريقة التفكير ضد كثرة الاستدعاءات (نفس 2b ونفس العدد)", "vote_2b", "dro_2b", None),
-             ("أثر الموجّه (2b ثابت ← اختيار حسب المرحلة)", "dro_2b", "dro", None),
-             ("أثر التعلّم (مسائل التعلّم ب فقط)", "dro_nofb", "dro", "learn"), ("إعادة إنتاج المنسّق (غير مسائل التعلّم)", "dro_nofb", "dro", "nolearn")]
-    for name, a, b, only in PAIRS:
-        if a not in runs or b not in runs:
-            w("| %s | %s | %s | لسا | | | | |" % (name, a, b))
+    # ---- 6) المقارنات المزدوجة (حسب الخطة المسجّلة مسبقًا) ----
+    w("\n## 6) مقارنات مزدوجة على نفس المسائل — فاصل ثقة 95% وحجم التأثير\n")
+    w("الفرق = الثاني − الأول (نقاط مئوية)، فاصل الثقة: bootstrap مزدوج (10,000، البذرة 58). Cohen's h: ~0.2 صغير، ~0.5 متوسط، ~0.8 كبير. "
+      "b = الأول صح والثاني غلط، c = العكس. p: McNemar الدقيق؛ H2–H5 مصحّحة بـ Holm.\n")
+    w("| # | السؤال | الأول ← الثاني | n | دقة الأول [95%] | دقة الثاني [95%] | الفرق [95%] | h | c/b | p | p (Holm) | الحكم |\n|---|---|---|---|---|---|---|---|---|---|---|---|")
+    PAIRS = [("H1", "الأثر الكلي: الحالي ← الجديد", "baseline_current", "dro", None),
+             ("H2", "طريقة التفكير ضد كثرة الاستدعاءات (نفس 2b ونفس العدد)", "vote_2b", "dro_2b", None),
+             ("H3", "أثر المنسّق وحده (نفس 2b)", "baseline_2b", "dro_2b", None),
+             ("H4", "أثر التعلّم (مسائل التعلّم ب النظيفة)", "dro_nofb", "dro", "learn_clean"),
+             ("H5a", "أثر النموذج: 0.8b ← 2b", "baseline_current", "baseline_2b", None),
+             ("H5b", "أثر النموذج: 2b ← 4b", "baseline_2b", "baseline_4b", None),
+             ("—", "أثر التعلّم (الـ16 كاملة، ثانوي)", "dro_nofb", "dro", "learn"),
+             ("—", "أثر الموجّه (2b ثابت ← اختيار حسب المرحلة)", "dro_2b", "dro", None),
+             ("—", "ثبات القياس: الحالي مرتين", "baseline_current", "baseline_current_r2", None),
+             ("—", "ثبات المنسّق (غير مسائل التعلّم)", "dro_nofb", "dro", "nolearn")]
+    rows, praw = [], {}
+    for hid, name, a_, b_, only in PAIRS:
+        if a_ not in runs or b_ not in runs:
+            rows.append((hid, name, a_, b_, None))
             continue
-        ks = [p for p in P if p in runs[a]["ok"] and p in runs[b]["ok"]]
+        ks = [p for p in P if p in runs[a_]["ok"] and p in runs[b_]["ok"]]
         if only == "learn":
             ks = [p for p in ks if REC[p]["kind"] == "learn"]
+        elif only == "learn_clean":
+            ks = [p for p in ks if REC[p]["kind"] == "learn" and p not in LEAK_DUP]
         elif only == "nolearn":
             ks = [p for p in ks if REC[p]["kind"] != "learn"]
-        x, y, p = mcnemar(runs[a]["ok"], runs[b]["ok"], ks)
-        w("| %s | %s | %s | %s | %s | %d | %d | %.3g |" % (name, a, b, pct(sum(runs[a]["ok"][k] for k in ks), len(ks)),
-                                                          pct(sum(runs[b]["ok"][k] for k in ks), len(ks)), x, y, p))
+        A_, B_ = sum(runs[a_]["ok"][k] for k in ks), sum(runs[b_]["ok"][k] for k in ks)
+        x, y, pv = mcnemar(runs[a_]["ok"], runs[b_]["ok"], ks)
+        d, ci = boot_diff(runs[a_]["ok"], runs[b_]["ok"], ks)
+        h = cohen_h(A_ / float(len(ks)), B_ / float(len(ks))) if ks else 0
+        res = {"n": len(ks), "A": A_, "B": B_, "b": x, "c": y, "p": pv, "d": d, "ci": ci, "h": h}
+        rows.append((hid, name, a_, b_, res))
+        if hid in ("H2", "H3", "H4", "H5a", "H5b"):
+            praw[hid] = pv
+    hk = list(praw)
+    hadj = dict(zip(hk, holm([praw[k] for k in hk]))) if hk else {}
+    VERDICT = {}
+    for hid, name, a_, b_, res in rows:
+        if res is None:
+            w("| %s | %s | %s ← %s | لسا | | | | | | | | |" % (hid, name, a_, b_))
+            continue
+        n = res["n"]
+        wa, wb = wilson(res["A"], n), wilson(res["B"], n)
+        padj = hadj.get(hid, res["p"] if hid == "H1" else None)
+        if hid == "H1":
+            ok = res["ci"][0] > 0 and res["p"] < 0.05
+        elif hid in hadj:
+            ok = res["ci"][0] > 0 and padj < 0.05
+        else:
+            ok = None
+        v = "—" if ok is None else ("✅ تحسّن مثبت" if ok else ("❌ تراجع مثبت" if res["ci"][1] < 0 and (padj or 1) < 0.05 else "⚪ ما انثبت"))
+        VERDICT[hid] = (ok, res)
+        w("| %s | %s | %s ← %s | %d | %.0f%% [%.0f–%.0f] | %.0f%% [%.0f–%.0f] | %+.1f [%+.1f، %+.1f] | %+.2f | %d/%d | %.3g | %s | %s |" % (
+            hid, name, a_, b_, n, 100.0 * res["A"] / n, 100 * wa[0], 100 * wa[1], 100.0 * res["B"] / n, 100 * wb[0], 100 * wb[1],
+            res["d"], res["ci"][0], res["ci"][1], res["h"], res["c"], res["b"], res["p"], ("%.3g" % padj) if padj is not None else "—", v))
+
+    # ---- حسب النوع مع فواصل الثقة (الحالي ضد الجديد، والضوابط) ----
+    KEY = [l for l in ("baseline_current", "baseline_2b", "baseline_4b", "vote_2b", "dro_2b", "dro") if l in runs]
+    w("\n## 2) النتائج حسب نوع المهمة — مع فاصل Wilson 95%\n")
+    w("| النوع | " + " | ".join(KEY) + " | الفرق الحالي←الجديد [95%] |\n|---|" + "---|" * (len(KEY) + 1))
+    for k in KINDS:
+        ks = [p for p in P if REC[p]["kind"] == k]
+        cells = []
+        for l in KEY:
+            x = sum(runs[l]["ok"].get(p, False) for p in ks)
+            lo, hi = wilson(x, len(ks))
+            cells.append("%d/%d [%.0f–%.0f]" % (x, len(ks), 100 * lo, 100 * hi))
+        dd = ""
+        if "baseline_current" in runs and "dro" in runs:
+            d, ci = boot_diff(runs["baseline_current"]["ok"], runs["dro"]["ok"], ks)
+            dd = "%+.0f [%+.0f، %+.0f]" % (d, ci[0], ci[1])
+        w("| %s | %s | %s |" % (k, " | ".join(cells), dd))
+    w("\n### النوع × الصعوبة التجريبية (الحالي ← الجديد)\n")
+    if "dro" in runs:
+        w("| النوع | سهلة | متوسطة | صعبة |\n|---|---|---|---|")
+        for k in KINDS:
+            cells = []
+            for tier in ("سهلة", "متوسطة", "صعبة"):
+                ks = [p for p in P if REC[p]["kind"] == k and EMP[p][0] == tier]
+                cells.append("%d→%d /%d" % (sum(runs["baseline_current"]["ok"].get(p, 0) for p in ks), sum(runs["dro"]["ok"].get(p, 0) for p in ks), len(ks))
+                             if ks else "—")
+            w("| %s | %s |" % (k, " | ".join(cells)))
+
+    # ---- التكلفة مقابل التحسّن ----
+    w("\n## 5) التكلفة الحاسوبية مقابل التحسّن\n")
+    w("كل شي محلي (التكلفة بالمال = 0). التكلفة هنا = رموز + زمن نموذج + زمن كلي على نفس الجهاز (4 أنوية، نموذج واحد بنفس الوقت).\n")
+    w("| التشغيل | صح | رموز/مسألة | زمن نموذج/مسألة (ث) | زمن كلي/مسألة (ث) | رموز لكل جواب صح | Δصح مقابل الحالي | Δرموز لكل جواب صح إضافي | Δثواني لكل جواب صح إضافي |\n|---|---|---|---|---|---|---|---|---|")
+    base = runs.get("baseline_current_r2") or runs.get("baseline_current")
+    def costs(R):
+        rs = list(R["by"].values())
+        T = [r.get("trace") for r in rs if r.get("trace")]
+        tok = sum(t["prompt_tokens"] + t["completion_tokens"] for t in T) / len(T) if T else None
+        lm = sum(t["llm_ms"] for t in T) / len(T) / 1e3 if T else None
+        return sum(r["ok"] for r in rs), len(rs), tok, lm, sum(r["sec"] for r in rs) / len(rs)
+    bc = costs(base) if base else None
+    for l in L:
+        ok_, n, tok, lm, sec = costs(runs[l])
+        dc = ok_ - bc[0] if bc else 0
+        mt = ("%.0f" % ((tok - bc[2]) * n / dc)) if (bc and tok is not None and bc[2] is not None and dc > 0) else "—"
+        ms_ = ("%.0f" % ((sec - bc[4]) * n / dc)) if (bc and dc > 0) else "—"
+        w("| %s | %d/%d | %s | %s | %.0f | %s | %+d | %s | %s |" % (l, ok_, n, "%.0f" % tok if tok is not None else "—", "%.0f" % lm if lm is not None else "—", sec,
+                                                                   "%.0f" % (tok * n / max(1, ok_)) if tok is not None else "—", dc, mt, ms_))
+    w("\nالمرجع للفرق: `%s` (أول تشغيل للحالي ما فيه سجل رموز).\n" % ("baseline_current_r2" if "baseline_current_r2" in runs else "baseline_current"))
+
+    # ---- أسباب الفشل: أكثر 10 + نسبتها للمصدر ----
+    w("\n## أكثر 10 أسباب لفشل الوكلاء (كل التشغيلات)\n")
+    any_ok = {p: any(runs[l]["ok"].get(p) for l in L) for p in P}
+    C, src = Counter(), defaultdict(Counter)
+    for l in L:
+        for r in runs[l]["by"].values():
+            if r["ok"]:
+                continue
+            if l.startswith("dro"):
+                sc_, det = attribute(r, runs[l]["traces"].get((r["id"], r["phase"])), any_ok[pid(r)])
+                C["[%s] %s" % (sc_, det)] += 1
+                src[l][sc_] += 1
+            else:
+                C[single_cause(r, any_ok[pid(r)])] += 1
+                src[l]["النموذج الأساسي (استدعاء واحد)" if any_ok[pid(r)] else "سقف النموذج"] += 1
+    w("| # | السبب | المرات |\n|---|---|---|")
+    for i, (c0, n) in enumerate(C.most_common(10), 1):
+        w("| %d | %s | %d |" % (i, c0, n))
+    w("\n## مصدر الفشل: النموذج أو المنسّق أو الأدوات أو الذاكرة أو التحقق\n")
+    SRC = ["النموذج الأساسي", "النموذج الأساسي (استدعاء واحد)", "سقف النموذج", "الفهم (المنسّق)", "الصياغة (المنسّق)", "الميزانية (المنسّق)", "الأدوات",
+           "الأدوات/التشغيل", "الذاكرة/التعلّم", "التحقق"]
+    w("| التشغيل | أخطاء | " + " | ".join(SRC) + " |\n|---|---|" + "---|" * len(SRC))
+    for l in L:
+        nb = sum(1 for r in runs[l]["by"].values() if not r["ok"])
+        w("| %s | %d | %s |" % (l, nb, " | ".join(str(src[l].get(x, 0)) or "0" for x in SRC)))
+    w("\n«سقف النموذج» = ولا تشغيل (ولا حتى 4b أو المنسّق) حل المسألة.\n")
+
+    # ---- تسرّب التعلّم: فحص من السجل الخام ----
+    w("\n## 3) منع التسرّب في تقييم التعلّم\n")
+    w("- مسائل التعلّم ب المستبعدة من المقياس الأساسي (مكررة حرفيًا من أ): %s" % "، ".join(sorted(LEAK_DUP)))
+    for l in ("dro", "dro_2b"):
+        if l not in runs:
+            continue
+        st = runs[l].get("state") or {}
+        bodies = [str(x[2]) for x in (st.get("lessons") or []) if x and len(x) > 2 and x[2]]
+        truths_a = {}
+        leaks = 0
+        checked = 0
+        for (rid, ph), e in runs[l]["traces"].items():
+            if ph != "b":
+                continue
+            for x in e.get("events", []):
+                if x["type"] == "llm":
+                    checked += 1
+                    if any(bd and bd in (x.get("prompt") or "") for bd in bodies) or "الصحيح" in (x.get("prompt") or ""):
+                        leaks += 1
+        w("- `%s`: فحصت %d برومبت بمرحلة ب — فيها نص «الجواب الصحيح المخزّن» من مرحلة أ: **%d**." % (l, checked, leaks))
+
+    # ---- عينة المراجعة اليدوية (البذرة 2026) ----
+    import random as _r
+    rr = _r.Random(2026)
+    sample = []
+    for l in ("dro", "dro_2b", "vote_2b", "baseline_current"):
+        if l in runs:
+            good = sorted(p for p, r in runs[l]["by"].items() if r["ok"])
+            sample += [(l, p, True) for p in rr.sample(good, min(12, len(good)))]
+    if "dro" in runs:
+        bad = sorted(p for p, r in runs["dro"]["by"].items() if not r["ok"])
+        sample += [("dro", p, False) for p in rr.sample(bad, min(12, len(bad)))]
+    rv = ["# عينة المراجعة اليدوية (البذرة 2026، محددة بالخطة المسبقة)\n",
+          "لكل بند: (أ) فيه دليل؟ (ب) الاستنتاج يطلع من الدليل؟ (ج) صح بالصدفة؟ — الحكم اليدوي بملف `manual_review.json`.\n"]
+    for l, p, good in sample:
+        r = runs[l]["by"][p]
+        e = runs[l]["traces"].get((r["id"], r["phase"])) or {}
+        cls = evidence_class(r, e)
+        rv.append("\n## %s · %s · %s · تصنيف آلي %s\n" % (l, p, "صح" if good else "غلط", cls[0]))
+        rv.append("**السؤال:**\n```\n%s\n```\n**الصحيح:** `%s` · **الجواب:** `%s` · متحقق: %s" % (r["question"][:1500], r["truth"][:300],
+                                                                                         str(r["answer"])[:600], r.get("verified")))
+        for s0 in r.get("steps", []):
+            rv.append("- %s" % (("[%s] %s: %s" % (s0.get("n"), s0.get("stage"), str(s0.get("summary"))[:400])) if isinstance(s0, dict) else str(s0)[:400]))
+        for x in e.get("events", []):
+            if x["type"] == "llm":
+                rv.append("\n<details><summary>LLM · %s · %s · %s · %dms</summary>\n\n```\n%s\n```\n</details>" % (
+                    x["stage"], x.get("role"), x.get("model"), x["ms"], str(x.get("response"))[:2500]))
+            elif x["tool"] != "check_code":
+                rv.append("- أداة `%s` (%s): مدخل `%s` ← مخرج `%s`" % (x["tool"], x["stage"], " | ".join(x.get("input", []))[:600].replace("\n", "⏎"),
+                                                                     x.get("output", "")[:400].replace("\n", "⏎")))
+    open(os.path.join(D, "review_sample.md"), "w", encoding="utf-8").write("\n".join(rv) + "\n")
+    MR = os.path.join(D, "manual_review.json")
+    if os.path.exists(MR):
+        J = json.load(open(MR, encoding="utf-8"))
+        w("\n## 4) المراجعة اليدوية (%d بند) مقابل التصنيف الآلي\n" % len(J))
+        w("| التشغيل | البنود | فيه دليل (يدوي) | الاستنتاج يطلع من الدليل | صح بالصدفة | تصنيف آلي A/B بس الاستنتاج غلط أو صدفة |\n|---|---|---|---|---|---|")
+        for l in ("dro", "dro_2b", "vote_2b", "baseline_current"):
+            js = [j for j in J if j["run"] == l and j["correct"]]
+            if js:
+                w("| %s | %d | %d | %d | %d | %d |" % (l, len(js), sum(j["evidence"] for j in js), sum(j["valid"] for j in js), sum(j["luck"] for j in js),
+                                                    sum(1 for j in js if j["auto"] in ("A", "B") and (not j["valid"] or j["luck"]))))
+        jb = [j for j in J if not j["correct"]]
+        if jb:
+            w("\nأخطاء المنسّق المراجَعة يدويًا: %d — السبب اليدوي يطابق الآلي في %d." % (len(jb), sum(1 for j in jb if j.get("auto_cause_ok"))))
 
     # ---- التعلّم: الدروس ----
     for l in ("dro", "dro_2b"):
