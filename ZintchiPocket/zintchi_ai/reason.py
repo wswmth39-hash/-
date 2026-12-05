@@ -231,11 +231,22 @@ class Orchestrator:
 
     def pick(s, role, difficulty=1):
         """اختيار نموذج المرحلة من **جودة مقاسة** (kv model_quality من المعايرة) — مو أصغر/أكبر تلقائيًا."""
+        m, why = s._pick(role, difficulty)
+        if m:
+            note = getattr(s.core.router, "note_pick", None)
+            if callable(note):
+                try:
+                    note("reason:" + role, m, why)
+                except Exception:                                  # noqa: BLE001 — المراقبة ما تأثر على الاختيار
+                    pass
+        return m
+
+    def _pick(s, role, difficulty=1):
         ms = s.models()
         if not ms:
-            return None
+            return None, ""
         if s._force:
-            return s._force if role != "review" else s._review or s._force
+            return (s._force if role != "review" else s._review or s._force), "نموذج مفروض (معايرة/مقياس)"
         Q = s.core.st.kv_get("model_quality", {}) or {}
         q = Q.get(role) or {}
         if q:
@@ -243,11 +254,12 @@ class Orchestrator:
             if ok:
                 best = max(q[m]["acc"] for m in ok)
                 good = [m for m in ok if q[m]["acc"] >= best - 0.05]                 # الأسرع بين الأفضل (ضمن 5 نقاط)
-                return min(good, key=lambda m: q[m].get("sec", 1e9))
+                m = min(good, key=lambda m: q[m].get("sec", 1e9))
+                return m, "دقة مقاسة %.0f%% على %d مسألة — الأسرع بين الأدق" % (100 * q[m]["acc"], q[m].get("n", 0))
         size = {m: float(re.findall(r"(\d+(?:\.\d+)?)b", m)[0]) if re.findall(r"(\d+(?:\.\d+)?)b", m) else 4 for m in ms}
         target = {"format": 1, "understand": 3, "extract": 3, "program": 3, "direct": 5, "review": 9}.get(role, 3) + (2 if difficulty > 1 else 0)
         fits = [m for m in ms if size[m] <= target] or [min(ms, key=size.get)]
-        return max(fits, key=size.get)
+        return max(fits, key=size.get), "بدون قياس كافٍ: الأكبر ضمن حد المرحلة (%sB)" % target
 
     def llm(s, S, role, prompt, system="", js=False, max_tokens=700, temperature=0.2, think=False, difficulty=1, model=None):
         if S["calls"] >= s.max_calls or time.time() - S["t0"] > s.budget_s:

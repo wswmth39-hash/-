@@ -10,7 +10,7 @@ U_PAGES = [("ai:tk", "🧠 فكّر وحل (منسّق التفكير)"), ("ai:a
            ("ai:br", "🧠 الدماغ الفوقي"), ("ai:tm", "👥 الأدوار والفرق"), ("ai:pj", "📋 المشاريع"), ("ai:gl", "🧭 الأهداف والاكتشافات"),
            ("ai:sci", "🔬 المحرك العلمي"), ("ai:m2", "🗂 الذاكرة 2.0"), ("ai:tl", "🔨 مصنع الأدوات"), ("ai:en", "💻 الهندسة الذاتية"),
            ("ai:tw", "🪞 التوأم والسيناريوهات"), ("ai:gn", "🧬 الجينوم واللعب الذاتي"), ("ai:zc", "🧪 مقياس القدرات Z-CAP"),
-           ("ai:r2", "🖥 الموارد والقواطع"), ("ai:dl", "📜 سجل القرارات")]
+           ("ai:r2", "🖥 الموارد والقواطع"), ("ai:dl", "📜 سجل القرارات"), ("ai:mon", "🔌 مراقب النماذج (محلي)")]
 WIN = {"h": (3600, "آخر ساعة"), "d": (86400, "آخر يوم"), "w": (7 * 86400, "آخر أسبوع")}
 ROLE_STATE = {"promoted": "🏅 مرقّى", "developing": "🛠 قيد التطوير", "paused": "⏸ موقوف", "normal": "🙂 عادي"}
 P_STATUS = {"active": "🔄 شغّال", "blocked": "⛔ متوقف", "delivered": "📦 مسلَّم", "failed": "❌ فشل القبول"}
@@ -41,9 +41,40 @@ def page_hub(x, arg):
          "📅 <b>آخر 24 ساعة:</b> مهام ✅%d ❌%d · معرفة +%d · أدوات +%d · مشاريع مسلّمة %d · أهداف ✅%d ❌%d · اعتراضات المتحقق %d" % (
              a["tasks_done"], a["tasks_failed"], a["knowledge"], a["tools"], a["projects_delivered"], a["goals_adopted"], a["goals_rejected"],
              a["objections"]),
+         "🔌 <b>النماذج:</b> %s" % _mon_line(c),
          "🌅 الدورة اليومية: %s" % ("⏸ موقوفة" if D.get("paused") else "🔄 #%d بالخطوة %d/12" % (D["cycle"], D["step"]) if D.get("running")
                                     else "آخر دورة #%d %s" % (D.get("cycle", 0), ago(D.get("finished"))) if D else "لسا ما بدأت")]
     return "\n".join(L), _kb(x, U_PAGES, to="ai:ec")
+
+
+def _mon_line(c):
+    try:
+        snap = c.aimon.snapshot()
+        t = (snap.get("tokens") or {}).get("today") or {}
+        a = snap.get("active") or {}
+        return "%s · %s · رموز اليوم %s · مدفوع 0" % ("Ollama ✅" if snap["ollama"]["connected"] else "Ollama ❌", e(a.get("name") or "بدون نموذج"),
+                                                      t.get("total", 0))
+    except Exception as ex:                                     # noqa: BLE001
+        return "ما قدرت أقرا الحالة: %s" % e(str(ex)[:80])
+
+
+def page_aimon(x, arg):
+    from .aimon import short_text
+    c = x.core
+    snap = c.aimon.snapshot()
+    L = ["🔌 <b>مراقب النماذج — محلي فقط</b>", "", e(short_text(snap)), ""]
+    act = [g for g in snap["agents"] if g["calls"]]
+    if act:
+        L.append("<b>مين استخدم النماذج</b> (استدعاءات · رموز · آخر نموذج):")
+        L += ["• %s: %d · %s · %s" % (e(g["name"]), g["calls"], g["tokens"], e(g["last_model"] or "—")) for g in sorted(act, key=lambda g: -g["calls"])[:8]]
+    on = sum(1 for g in snap["agents"] if g["status"] == "active")
+    L.append("🤖 الوكلاء: %d شغّال من %d" % (on, sum(1 for g in snap["agents"] if g["kind"] != "system")))
+    if snap["picks"]:
+        k, v = next(iter(snap["picks"].items()))
+        L.append("🧭 آخر اختيار للموجّه: %s ← %s (%s)" % (e(k), e(v["model"]), e(v["reason"])))
+    if snap["excluded_cloud"]:
+        L.append("☁️ مستبعد (سحابي): %s" % " · ".join(e(m["name"]) for m in snap["excluded_cloud"]))
+    return "\n".join(L), [[x.B("🔄 تحديث", "ai:mon")], back(x.B, "ai:uc")]
 
 
 def page_ach(x, arg):
@@ -365,6 +396,6 @@ def _pjn(x, arg):
 ADMIN_ACTIONS.update({"dyp": _dyp, "dyr": _dyr, "pjn": _pjn})
 PAGE_FN.update({"tk": page_think, "uc": page_hub, "ach": page_ach, "dy": page_daily, "br": page_brain, "tm": page_teams, "pj": page_projects, "gl": page_goals,
                 "sci": page_science, "m2": page_mem2, "tl": page_tools, "en": page_eng, "tw": page_twin, "gn": page_genome, "zc": page_zcap,
-                "r2": page_res2, "dl": page_decisions})
+                "r2": page_res2, "dl": page_decisions, "mon": page_aimon})
 if ("ai:uc", "🌌 مركز قيادة 5.8") not in EVO_PAGES:
     EVO_PAGES.append(("ai:uc", "🌌 مركز قيادة 5.8"))

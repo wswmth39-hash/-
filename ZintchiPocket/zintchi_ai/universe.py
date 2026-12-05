@@ -12,7 +12,6 @@ import json
 import os
 import random
 import time
-import urllib.request
 
 from .causal import market_rows
 from .cognition import MetaBrain, signature
@@ -43,8 +42,7 @@ class ResourceIntel:
         if not r.enabled:
             return {"ollama": False, "loaded": []}
         try:
-            with urllib.request.urlopen(r.url + "/api/ps", timeout=1.5) as f:
-                d = json.loads(f.read())
+            d = r._http("/api/ps", timeout=1.5)                 # عبر الموجّه ← نفس حارس «محلي فقط»
             return {"ollama": True, "loaded": [{"name": m.get("name"), "vram_mb": int((m.get("size_vram") or 0) / 1e6)} for m in d.get("models", [])]}
         except Exception:                                    # noqa: BLE001 — Ollama مو شغّال = عادي
             return {"ollama": False, "loaded": []}
@@ -66,9 +64,7 @@ class ResourceIntel:
         out = []
         for m in s.models()["loaded"]:
             try:
-                req = urllib.request.Request(s.core.router.url + "/api/generate", data=json.dumps({"model": m["name"], "keep_alive": 0}).encode(),
-                                             headers={"Content-Type": "application/json"})
-                urllib.request.urlopen(req, timeout=5).read()
+                s.core.router._http("/api/generate", {"model": m["name"], "keep_alive": 0}, timeout=5)   # تفريغ (بدون prompt ← ما ينعد استدعاء)
                 out.append(m["name"])
             except Exception:                                # noqa: BLE001
                 pass

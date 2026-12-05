@@ -30,6 +30,7 @@ from .experiments import ExperimentLab
 from .factory import Factory
 from .memory import Memory
 from .models import ModelRouter
+from .aimon import AIMonitor
 from .monitor import Resources, ram
 from .research import Research
 from .skills import Skills
@@ -50,6 +51,7 @@ class Core:
         tot, _ = ram()
         s.res = Resources(max_workers=workers or (1 if (tot or 8000) < 12000 else 3 if (tot or 0) >= 14000 and (os.cpu_count() or 2) >= 8 else 2))
         s.router = ModelRouter(s.st, enabled=llm)
+        s.aimon = AIMonitor(lambda: s)          # مراقب النماذج (بيانات حقيقية من Ollama + عدّاد الرموز)
         s.mem = Memory(s.st, s.router)
         s.skills = Skills(s.st)
         s.research = Research(s.st, s.mem, s.router, inbox, fetch, online)

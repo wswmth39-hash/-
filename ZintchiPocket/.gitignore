@@ -11,3 +11,9 @@ ai_backups/
 *.codevo_tmp
 *.manual_*
 .zintchi_payload
+
+# 5.8 launcher runtime (local state, never committed)
+run/
+logs/
+downloads/
+runtime/

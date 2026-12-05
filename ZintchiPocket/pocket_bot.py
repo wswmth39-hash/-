@@ -3777,7 +3777,8 @@ class TGBot:
                                                   {"command": "link", "description": "ربط حساب بوكت"},
                                                   {"command": "check", "description": "فحص الاتصال بالمنصة"},
                                                   {"command": "real", "description": "التداول بالحساب الحقيقي (موافقة/إيقاف)"},
-                                                  {"command": "ai", "description": "مركز الذكاء الذاتي"}]}, 15)
+                                                  {"command": "ai", "description": "مركز الذكاء الذاتي"},
+                                                  {"command": "models", "description": "حالة Ollama والنموذج والرموز المحلية"}]}, 15)
         except Exception as e:
             s.err = redact(str(e))[:120]
         s.menu_url = None
@@ -3867,6 +3868,13 @@ class TGBot:
         if cmd == "/ai":
             sc, _ = s.scr_ai(acc, "ai")
             return s.show(acc, *sc)
+        if cmd in ("/models", "/ollama"):
+            try:
+                short_text = zi_import("zintchi_ai.aimon").short_text
+                msg = "🔌 <b>النماذج — محلي فقط</b>\n" + html_esc(short_text(aimon().snapshot()))
+            except Exception as ex:                       # noqa: BLE001
+                msg = "❗ ما قدرت أقرا حالة النماذج: %s" % html_esc(str(ex)[:120])
+            return s.send(uid, msg, [[B("🔌 التفاصيل", "ai:mon"), B("🏠 القائمة", "home")]] if AI[0] is not None else [[B("🏠 القائمة", "home")]])
         if cmd in ("/auto_on", "/on"):
             s._auto(acc, True)
         elif cmd in ("/auto_off", "/off"):
@@ -5503,6 +5511,19 @@ class Handler(BaseHTTPRequestHandler):
             return s._page(False)
         if path == "/ping":
             return s._send(200, '{"app":"zintchi","v":"%s"}' % VERSION)
+        if path == "/health":
+            return s._send(200, json.dumps(health(), ensure_ascii=False))
+        if path == "/ai-monitor":
+            AIMON_PAGE = zi_import("zintchi_ai.aimon_page").PAGE
+            return s._send(200, AIMON_PAGE.replace("__TOKEN__", API_TOKEN).replace("__VER__", VERSION), "text/html; charset=utf-8",
+                           {"Content-Security-Policy": "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'"})
+        if path == "/api/ai-monitor":
+            if not hmac.compare_digest(s.headers.get("X-Token") or "", API_TOKEN):
+                return s._send(403, '{"err":"token"}')
+            mon = aimon(timeout=10)
+            if mon is None:
+                return s._send(503, '{"err":"loading","msg":"نظام الذكاء يحمّل — ثواني"}')
+            return s._send(200, json.dumps(mon.snapshot(), ensure_ascii=False, default=str))
         if path == "/api":
             if not hmac.compare_digest(s.headers.get("X-Token") or "", API_TOKEN):
                 return s._send(403, '{"err":"token"}')
@@ -5524,6 +5545,11 @@ class Handler(BaseHTTPRequestHandler):
         n = int(s.headers.get("Content-Length") or 0)
         if n > 16384:
             return s._send(413, '{"ok":false,"msg":"كبير"}')
+        if path == "/shutdown":
+            if s._remote() or not hmac.compare_digest(s.headers.get("X-Ctl") or "", CTL_KEY):
+                return s._send(403, '{"ok":false}')
+            STOP_REQ[0] = True
+            return s._send(200, '{"ok":true,"msg":"يحفظ ويوقف"}')
         if path == "/tset":
             uid, acc = s._tg_acc()
             if acc is None or not acc.can_trade():
@@ -5631,7 +5657,7 @@ table{width:100%;border-collapse:collapse;font-size:13.5px}td,th{padding:7px 4px
 @media(max-width:560px){.chips{grid-template-columns:repeat(2,1fr)}.cases{grid-template-columns:1fr}.hero .bal{font-size:28px}.brand small{display:none}}
 </style></head><body><div class="blob"></div><div class="blob b2"></div><div class="w">
 <div class="top"><div class="logo">Z</div><div class="brand"><b>ZINTCHI POCKET</b><small id="ver"></small></div>
-<select id="usel" class="hide" title="الحساب"></select><span class="pill" id="st">…</span></div>
+<select id="usel" class="hide" title="الحساب"></select><a id="aimonl" class="pill" href="/ai-monitor" style="text-decoration:none">🔌 مراقب النماذج</a><span class="pill" id="st">…</span></div>
 
 <div id="gate" class="card gate hide"><div class="e">⏳</div><h2 style="justify-content:center" id="gateT"></h2><div class="mut" id="gateM"></div></div>
 
@@ -5720,6 +5746,7 @@ table{width:100%;border-collapse:collapse;font-size:13.5px}td,th{padding:7px 4px
 <div class="toast" id="toast"></div>
 <script>
 const TOKEN="__TOKEN__",$=i=>document.getElementById(i);
+if(!TOKEN&&$("aimonl"))$("aimonl").remove();
 const W=(window.Telegram&&Telegram.WebApp&&Telegram.WebApp.initData)?Telegram.WebApp:null;
 if(W){try{W.ready();W.expand();W.setHeaderColor&&W.setHeaderColor("#7c5cff");W.setBackgroundColor&&W.setBackgroundColor("#f5f3ff")}catch(_){}}
 let D=null,tab="home",U="",arm=null,armT=0;const OPEN_D={};
@@ -5855,6 +5882,73 @@ tick();setInterval(tick,2500);
 # + حدود حسابك اليومية) ← التداول المباشر (core.live_step) ← المنفّذ (نفس place() اللي يستخدمها البوت — على حسابك التجريبي).
 AI = [None]
 RESTART_REQ = [False]
+STOP_REQ = [False]          # إيقاف منظّم من STOP_ZINTCHI (يحفظ كل شي ويطلع برمز 0 ← الحارس ما يعيد التشغيل)
+T_BOOT = time.time()
+CTL_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "run", "ctl.json")   # مفتاح الإيقاف المحلي (مو سر تيليجرام)
+CTL_KEY = secrets.token_hex(16)
+_AIMON = [None]
+ZI_IMPORT = threading.RLock()   # استيراد zintchi_ai من أكثر من خيط بنفس اللحظة (تشغيل الذكاء + /health) = _DeadlockError ← واحد بعد الثاني
+
+
+def zi_import(name, timeout=-1):
+    """يستورد وحدة من zintchi_ai بأمان بين الخيوط. timeout ← يرجع None لو الاستيراد الثاني لسا شغّال."""
+    import importlib
+    if not ZI_IMPORT.acquire(timeout=timeout):
+        return None
+    try:
+        return importlib.import_module(name)
+    finally:
+        ZI_IMPORT.release()
+
+
+def aimon(timeout=-1):
+    """مراقب النماذج: من نظام الذكاء لو شغّال (فيه عدّاد الرموز)، وإلا مراقب مستقل يقرا Ollama بس."""
+    c = AI[0]
+    if c is not None and getattr(c, "aimon", None) is not None:
+        return c.aimon
+    if _AIMON[0] is None:
+        m = zi_import("zintchi_ai.aimon", timeout)
+        if m is None:
+            return None
+        _AIMON[0] = m.AIMonitor(lambda: AI[0])
+    return _AIMON[0]
+
+
+def health():
+    """فحص صحة محلي (بدون أسرار): يستخدمه المشغّل قبل ما يعلن «جاهز»."""
+    c = AI[0]
+    ol = None                               # None = لسا نظام الذكاء يحمّل (ما نعرف بعد)
+    try:
+        m = aimon(timeout=1.0)
+        if m is not None:
+            ol = bool(m.router()._http("/api/version", timeout=1.5).get("version"))
+    except Exception:
+        ol = False
+    return {"app": "zintchi", "v": VERSION, "pid": os.getpid(), "up_s": int(time.time() - T_BOOT), "sim": SIM,
+            "ai": "off" if not AI_ENABLED or "--no-ai" in sys.argv else "running" if c is not None else ("error" if "الذكاء" in STATE.get("error", "") else "starting"),
+            "agents": len(c.agents) if c is not None else 0, "ollama": ol, "telegram": bool(TG_TOKEN), "stopping": STOP_REQ[0]}
+
+
+def write_ctl(port):
+    try:
+        os.makedirs(os.path.dirname(CTL_FILE), exist_ok=True)
+        with open(CTL_FILE, "w") as f:
+            json.dump({"pid": os.getpid(), "port": port, "key": CTL_KEY, "t": time.time()}, f)
+        try:
+            os.chmod(CTL_FILE, 0o600)
+        except OSError:
+            pass
+    except OSError:
+        pass
+
+
+def clear_ctl():
+    try:
+        with open(CTL_FILE) as f:
+            if json.load(f).get("pid") == os.getpid():
+                os.remove(CTL_FILE)
+    except Exception:
+        pass
 AI_DB = "zintchi_ai_sim.db" if SIM else "zintchi_ai.db"     # المحاكاة ما تختلط بمعرفة السوق الحقيقي
 
 
@@ -6021,7 +6115,7 @@ def qwen_setup_loop(c):
 def ai_start(start_threads=True):
     """يشغّل نظام الذكاء (لو فشل لأي سبب، البوت الأساسي يكمل عادي ويظهر الخطأ)."""
     try:
-        import zintchi_ai
+        zintchi_ai = zi_import("zintchi_ai")
         c = zintchi_ai.Core(host=AIHost(), path=AI_DB, online=AI_ONLINE and not SMOKE, llm=AI_LLM and not SMOKE, inbox="inbox", backup_dir="ai_backups", bench=not SMOKE,
                             evo=AI_EVOLVE and not SMOKE, enabled=AI_ENABLED, code_evo=AI_CODE_EVOLVE and not SMOKE,
                             code_root=os.path.dirname(os.path.abspath(__file__)))
@@ -6139,6 +6233,7 @@ def main():
     t_start = time.time()
     users_load()
     port = serve()
+    write_ctl(port)
     url = "http://localhost:%d" % port
     if "--no-browser" not in sys.argv:          # الصفحة أول شي — والباقي يحمّل وراها
         threading.Thread(target=webbrowser.open, args=(url,), daemon=True).start()
@@ -6154,11 +6249,13 @@ def main():
         threading.Thread(target=_ai_bg, name="ai-boot", daemon=True).start()
     notify_admins("🚀 <b>Zintchi Pocket %s اشتغل</b>\nاكتب /start للقائمة · التطبيق يجهز خلال ثواني (زر 📱 التطبيق)." % VERSION)
     try:
-        while not RESTART_REQ[0]:
+        while not RESTART_REQ[0] and not STOP_REQ[0]:
             time.sleep(1)
     except KeyboardInterrupt:
         pass
     finally:
+        if STOP_REQ[0]:
+            print("طلب إيقاف منظّم — يحفظ كل شي…")
         print("يحفظ التعلّم…")
         brain_save()
         if AI[0] is not None:
@@ -6169,6 +6266,7 @@ def main():
                 p.terminate()
             except Exception:
                 pass
+        clear_ctl()
     if RESTART_REQ[0]:
         print("إعادة تشغيل لتطبيق التحديث…")
         sys.exit(3)          # الحارس (guardian.py) يشغّله من جديد
@@ -6323,6 +6421,11 @@ def _test_multi(check, an12, br):
         calls.clear()
         bot.handle(upd("222", "/start"))
         check(any(p["chat_id"] == "222" and "auto" in json.dumps(p["reply_markup"]) for p in sent()), "القائمة الرئيسية بالأزرار")
+        calls.clear()
+        bot.handle(upd("222", "/models"))
+        mt = " ".join(p.get("text", "") for p in sent() if p["chat_id"] == "222")
+        check("Ollama" in mt and "المدفوعة: 0" in mt and TG_TOKEN not in mt if TG_TOKEN else "Ollama" in mt and "المدفوعة: 0" in mt,
+              "/models: حالة Ollama والنموذج والرموز المحلية (المدفوع 0) بدون أسرار")
         bot.handle(cbq("222", "auto"))
         check(not a2.get("AUTO") and a2.ui.get("await") == "ssid", "التلقائي يطلب ربط الحساب أول")
         calls.clear()
@@ -6549,6 +6652,11 @@ def _test_ai(check, tmp):
     import zintchi_ai.tests_reason as rz_tests
     n9 = rz_tests.run(verbose=False)
     check(n9 >= 25, "اختبارات منسّق التفكير: العزل، الأدوات، المنتقد، الموجّه، التصحيح الذاتي، الميزانية، المعلومات الناقصة، التعلّم المثبت (%d فحص)" % n9)
+    import zintchi_ai.tests_local as lo_tests
+    lo = lo_tests.run(verbose=False)
+    bad = [nm for okk, nm in lo if not okk]
+    check(len(lo) >= 30 and not bad, "محلي فقط: ما فيه مسار سحابي/مدفوع، حارس العنوان، استبعاد السحابي، عدّاد الرموز، المراقب (%d فحص)%s" % (
+        len(lo), (" ✗ " + " | ".join(bad)) if bad else ""))
     old_db, old_tok, old_adm = AI_DB, TG_TOKEN, TG_ADMINS[:]
     AI_DB = os.path.join(tmp, "ai_int.db")
     cwd = os.getcwd()
