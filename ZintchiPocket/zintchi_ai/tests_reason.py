@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """اختبارات منسّق التفكير (بدون نموذج لغوي): الأدوات، العزل، المنتقد، الموجّه، التعلّم المثبت، وحدود الميزانية.
 تشغيل: python -m zintchi_ai.tests_reason"""
+import json
 import os
 import shutil
 import sys
@@ -159,6 +160,77 @@ def _run(check):
     st = c.st.kv_get("lesson_trials", []) or []
     check(not st[-1]["adopted"], "درس ما غيّر النتيجة ← ما انعتمد (تخزين الجواب مو تعلّم)")
     c.close()
+
+    # ---------- السجل الخام (Tracer) يراقب بس: نفس النتائج بوجوده وبدونه ----------
+    from . import models as MD
+    from . import rbench as RB0
+
+    def fake_http(path, body=None, timeout=60):
+        if path == "/api/tags":
+            return {"models": [{"name": "m:2b", "size": 2 * 10 ** 9}, {"name": "m:4b", "size": 4 * 10 ** 9}]}
+        p = body["prompt"]
+        if "Classify the task" in p:
+            out = '{"type": "compute", "needed": [], "hard": true}'
+        elif "Break the problem" in p:
+            out = '{"steps": ["x"]}'
+        elif "Python" in p:
+            out = "```python\nprint('ANSWER:', 6*7 + (1 if 'Proven' in TASK else 0))\n```"
+        else:
+            out = "42"
+        return {"response": out, "prompt_eval_count": len(p) // 4, "eval_count": len(out) // 4}
+
+    def solve_once(traced):
+        c2 = Core(host=None, path="tr%d.db" % traced, online=False, llm=False, inbox="inbox", backup_dir="bk", workers=1, code_evo=False, bench=False)
+        c2.router = MD.ModelRouter(c2.st)
+        c2.router._http = fake_http
+        tr = RB0.Tracer(c2) if traced else None
+        saved = {n: getattr(RZ, n) for n in RB0.Tracer.TOOLS}
+        try:
+            if tr:
+                tr.begin()
+            out = RZ.Orchestrator(c2).solve({"id": "tr", "question": "What is six times seven? Answer with a number."})
+            ev = tr.end() if tr else []
+        finally:
+            for n, f in saved.items():
+                setattr(RZ, n, f)
+            c2.close()
+        return out, ev
+    o1, _ = solve_once(False)
+    o2, ev = solve_once(True)
+    strip = lambda o: (o["answer"], o["verified"], o["llm_calls"], o["tokens"], o["tools"], [(x["n"], x["stage"], x["summary"]) for x in o["steps"]])
+    check(strip(o1) == strip(o2), "السجل الخام ما يغيّر شي: نفس الجواب والخطوات والاستدعاءات بوجوده وبدونه")
+    L = [e for e in ev if e["type"] == "llm"]
+    check(len(L) == o2["llm_calls"] and sum(e["prompt_tokens"] + e["completion_tokens"] for e in L) == o2["tokens"],
+          "السجل الخام يطابق عدّاد المنسّق: %d استدعاء و%d رمز" % (len(L), o2["tokens"]))
+    st = {e["stage"] for e in ev}
+    check({"understanding", "planning", "execution", "verification"} <= st and all(e["prompt"] and e["response"] for e in L),
+          "كل استدعاء محفوظ بنصّه ورده ومرحلته (%s)" % "، ".join(sorted(st)))
+    check(any(e["type"] == "tool" and e["tool"] == "pyexec" and e["stage"] == "verification" for e in ev),
+          "إعادة تنفيذ المنتقد للبرنامج مسجّلة كتحقق (مو تنفيذ)")
+    ts = RB0.trace_summary(ev, 5.0)
+    check(ts["calls"] == len(L) and ts["llm_ms"] + ts["tool_ms"] + ts["other_ms"] >= 0 and set(ts["by_stage"]) == st - {None},
+          "ملخص الزمن مفصول حسب المرحلة")
+
+    # ---------- أداة التحليل ----------
+    from . import rbench_report as RR
+    check(RR.mcnemar({1: 1, 2: 1, 3: 0}, {1: 1, 2: 1, 3: 0}, [1, 2, 3]) == (0, 0, 1.0), "McNemar: نفس النتائج ← ما فيه فرق")
+    a = {i: 0 for i in range(10)}
+    b = {i: 1 for i in range(10)}
+    x, y, p = RR.mcnemar(a, b, list(range(10)))
+    check((x, y) == (0, 10) and abs(p - 2 / 1024.0) < 1e-9, "McNemar الدقيق: 10 تحسّن مقابل 0 ← p=0.002")
+    check(RR.mcnemar({1: 1, 2: 0}, {1: 0, 2: 1}, [1, 2])[2] == 1.0, "McNemar: تحسّن واحد وتراجع واحد ← ما يثبت شي")
+    D = os.path.abspath("rr")
+    os.makedirs(D)
+    mk = lambda ok, ver: {"label": "", "records": [
+        {"id": "test-math-1", "kind": "math", "phase": "", "question": "2+2? Answer with a number.", "truth": "4", "answer": "4" if ok else "5", "ok": ok,
+         "tools": ["python"] if ver else [], "llm_calls": 3 if ver else 1, "tokens": 0, "sec": 1.0, "verified": ver,
+         "steps": [{"n": 1, "stage": "فهم", "summary": "النوع compute"}, {"n": 11, "stage": "قرار", "summary": "4 · الطريقة program · متحقق"}] if ver else ["x"]}]}
+    json.dump(mk(False, None), open(os.path.join(D, "baseline_current_test.json"), "w"))
+    json.dump(mk(True, True), open(os.path.join(D, "dro_test.json"), "w"))
+    RR.main(D)
+    txt = open(os.path.join(D, "analysis.md"), encoding="utf-8").read()
+    check(os.path.exists(os.path.join(D, "problems.csv")) and os.path.exists(os.path.join(D, "failures.md")) and "الأثر الكلي" in txt and "| dro | 1 | 1 |" in txt,
+          "أداة التحليل تقرا الملفات الخام وتطلع الجداول والمقارنات وتصنيف الدليل")
 
     # ---------- المقياس نفسه صادق ----------
     from . import rbench as RB

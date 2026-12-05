@@ -10,6 +10,7 @@ import os
 import random
 import re
 import resource
+import sys
 import time
 from fractions import Fraction
 
@@ -307,19 +308,121 @@ def _run_fix(x, nm):
         return out.returncode == 0 and "OK" in out.stdout
 
 
+# ======================= السجل الخام لكل محاولة (مراقبة فقط) =======================
+STAGE_OF = (("validate_lesson", "learning"), ("feedback", "learning"), ("check", "verification"), ("understand", "understanding"),
+            ("lessons", "retrieval"), ("decompose", "planning"), ("format", "decision"))
+
+
+class Tracer:
+    """يسجّل **كل** استدعاء نموذج (النص المرسل كامل، الرد كامل، الرموز، الزمن، المرحلة اللي طلبته) و**كل** تنفيذ أداة (الكود، المخرج،
+    الخطأ، الزمن). مراقبة بس: يلف طبقة النقل والأدوات بدون ما يغيّر مدخلاتها أو مخرجاتها أو قرارات النظام."""
+    TOOLS = ("pyexec", "order_solver", "dag_finish", "triple_conflicts", "check_code")
+
+    def __init__(s, core):
+        s.ev, s.on = [], False
+        r = core.router
+        http0 = r._http
+
+        def http(path, body=None, timeout=60):
+            t0, res, err = time.time(), None, None
+            try:
+                res = http0(path, body, timeout)
+                return res
+            except Exception as e:                          # noqa: BLE001 — ينسجل ويرجع يطيح كالعادة
+                err = "%s: %s" % (type(e).__name__, str(e)[:200])
+                raise
+            finally:
+                if s.on and path == "/api/generate" and body and body.get("prompt") is not None:
+                    w = s._where()
+                    s.ev.append({"type": "llm", "t": round(t0 - s.t0, 3), "ms": int(1000 * (time.time() - t0)), "stage": w["stage"], "fn": w["fn"],
+                                 "role": w["role"], "model": body.get("model"), "system": body.get("system", ""), "prompt": body.get("prompt"),
+                                 "options": body.get("options"), "format": body.get("format"), "think": body.get("think"),
+                                 "response": (res or {}).get("response"), "prompt_tokens": (res or {}).get("prompt_eval_count"),
+                                 "completion_tokens": (res or {}).get("eval_count"), "err": err})
+        r._http = http
+        try:
+            from . import reason
+        except Exception:                                   # noqa: BLE001
+            reason = None
+        if reason is not None:
+            for name in s.TOOLS:
+                setattr(reason, name, s._wrap_tool(name, getattr(reason, name)))
+
+    def _wrap_tool(s, name, fn):
+        def tool(*a, **k):
+            t0 = time.time()
+            res = fn(*a, **k)
+            if s.on:
+                w = s._where()
+                s.ev.append({"type": "tool", "tool": name, "t": round(t0 - s.t0, 3), "ms": int(1000 * (time.time() - t0)), "stage": w["stage"],
+                             "fn": w["fn"], "input": [str(x)[:4000] for x in a], "output": str(res)[:4000]})
+            return res
+        return tool
+
+    @staticmethod
+    def _where():
+        """المرحلة من مكدس الاستدعاء (مين طلب): فهم/استرجاع/تخطيط/تنفيذ/تصحيح/تحقق/قرار/تعلّم."""
+        f, names, role, critique = sys._getframe(2), [], None, None
+        while f is not None:
+            if f.f_code.co_filename.endswith("reason.py"):
+                names.append(f.f_code.co_name)
+                if f.f_code.co_name == "llm" and role is None:
+                    role = f.f_locals.get("role")
+                if f.f_code.co_name == "run_method" and critique is None:
+                    critique = f.f_locals.get("critique")
+            f = f.f_back
+        stage = None
+        for key, st in STAGE_OF:                            # الأبعد أولوية (مثلًا: تحقق داخل اختبار درس = تعلّم)
+            if key in names:
+                stage = st
+                break
+        if stage is None:
+            stage = ("correction" if critique else "execution") if any(n.startswith("m_") or n == "_spec_tests" for n in names) else (
+                "execution" if names else "single_call")
+        fn = next((n for n in names if n not in ("llm", "tool", "http")), None)
+        return {"stage": stage, "fn": fn, "role": role}
+
+    def begin(s):
+        s.ev, s.on, s.t0 = [], True, time.time()
+
+    def end(s):
+        s.on = False
+        ev, s.ev = s.ev, []
+        return ev
+
+
+def trace_summary(ev, sec):
+    """ملخص السجل: استدعاءات، رموز (مرسلة/مولّدة)، وزمن كل مرحلة مفصول (زمن النموذج وزمن الأدوات).
+    check_code ينحسب داخل pyexec (متداخل) فما ينجمع مرتين."""
+    llm = [e for e in ev if e["type"] == "llm"]
+    tools = [e for e in ev if e["type"] == "tool" and e["tool"] != "check_code"]
+    by = {}
+    for e in llm + tools:
+        d = by.setdefault(e["stage"], {"llm_ms": 0, "tool_ms": 0, "calls": 0})
+        d["llm_ms" if e["type"] == "llm" else "tool_ms"] += e["ms"]
+        d["calls"] += e["type"] == "llm"
+    lm, tm = sum(e["ms"] for e in llm), sum(e["ms"] for e in tools)
+    return {"calls": len(llm), "prompt_tokens": sum(e["prompt_tokens"] or 0 for e in llm), "completion_tokens": sum(e["completion_tokens"] or 0 for e in llm),
+            "llm_ms": lm, "tool_ms": tm, "other_ms": max(0, int(1000 * sec) - lm - tm), "by_stage": by,
+            "models": sorted({e["model"] for e in llm}), "llm_errors": sum(1 for e in llm if e["err"])}
+
+
 # ======================= التشغيل والتسجيل =======================
-def run(solver, split="test", label="", kinds=None, log=None, learn=True):
-    """solver(task_dict) ← {"answer", "model", "tools", "steps", "llm_calls", "tokens"}. يرجع النتائج كاملة + ملخص."""
+def run(solver, split="test", label="", kinds=None, log=None, learn=True, tracer=None):
+    """solver(task_dict) ← {"answer", "model", "tools", "steps", "llm_calls", "tokens"}. يرجع النتائج كاملة + ملخص.
+    tracer (اختياري): سجل خام لكل محاولة ينكتب بملف <log>.trace.jsonl، وملخصه ينضاف للسجل."""
     recs = []
     T = [t for t in tasks(split) if not kinds or t["kind"] in kinds]
     for t in T:
-        recs.append(_one(solver, t, log))
+        recs.append(_one(solver, t, log, tracer=tracer))
     if learn and (not kinds or "learn" in kinds):
-        recs += learn_protocol(solver, log)
+        recs += learn_protocol(solver, log, tracer)
     return {"label": label, "split": split, "ts": time.time(), "records": recs, "summary": summarize(recs)}
 
 
-def _one(solver, t, log=None, phase=""):
+def _one(solver, t, log=None, phase="", tracer=None):
+    if tracer:
+        tracer.begin()
     ru0, t0 = resource.getrusage(resource.RUSAGE_SELF), time.time()
     try:
         out = solver({k: t[k] for k in ("id", "kind", "question")} | ({"feedback": t.get("feedback")} if t.get("feedback") else {})) or {}
@@ -332,25 +435,40 @@ def _one(solver, t, log=None, phase=""):
            "ok": ok, "model": out.get("model"), "tools": out.get("tools", []), "steps": out.get("steps", []), "llm_calls": out.get("llm_calls", 0),
            "tokens": out.get("tokens", 0), "sec": round(time.time() - t0, 2), "cpu": round(ru1.ru_utime - ru0.ru_utime + ru1.ru_stime - ru0.ru_stime, 2),
            "rss_mb": int(ru1.ru_maxrss / 1024), "verified": out.get("verified"), "error": err}
+    if tracer:
+        ev = tracer.end()
+        rec["trace"] = trace_summary(ev, rec["sec"])
+        if log:
+            with open(log[:-6] + ".trace.jsonl" if log.endswith(".jsonl") else log + ".trace", "a", encoding="utf-8") as f:
+                f.write(json.dumps({"id": t["id"], "phase": phase, "ok": ok, "events": ev}, ensure_ascii=False) + "\n")
     if log:
         with open(log, "a", encoding="utf-8") as f:
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
     return rec
 
 
-def learn_protocol(solver, log=None):
+def learn_protocol(solver, log=None, tracer=None):
     """المرحلة أ: يحل مسائل فيها فخ ويستلم التصحيح (السبب الصحيح) لو غلط. المرحلة ب: مسائل **جديدة** من نفس النوع.
     الدرجة = دقة المرحلة ب. تخزين جواب سابق ما ينفع (الأرقام مختلفة)."""
     recs = []
     for t in learn_tasks("learn_a"):
-        rec = _one(solver, t, log, "a")
+        rec = _one(solver, t, log, "a", tracer)
         recs.append(rec)
         fb = getattr(solver, "feedback", None)
         if fb:
+            if tracer:                                      # التعلّم من التغذية (واختبار الدرس A/B) له سجل خاص
+                tracer.begin()
+                t1 = time.time()
             fb({"id": t["id"], "kind": "learn", "question": t["question"], "ok": rec["ok"], "truth": t["truth"], "lesson": t["lesson"],
                 "answer": rec["answer"]})
+            if tracer:
+                ev = tracer.end()
+                if log:
+                    with open(log[:-6] + ".trace.jsonl", "a", encoding="utf-8") as f:
+                        f.write(json.dumps({"id": t["id"], "phase": "feedback", "sec": round(time.time() - t1, 2), "events": ev,
+                                            "summary": trace_summary(ev, time.time() - t1)}, ensure_ascii=False) + "\n")
     for t in learn_tasks("learn_b"):
-        recs.append(_one(solver, t, log, "b"))
+        recs.append(_one(solver, t, log, "b", tracer))
     return recs
 
 
@@ -385,13 +503,15 @@ def summarize(recs):
 
 
 # ======================= خط الأساس: اللي يقدر عليه 5.8 الحالي بالضبط (قبل إعادة البناء) =======================
-def current_solver(core, force_model=None):
+def current_solver(core, force_model=None, samples=1, temperature=0.7):
     """يعيد إنتاج المسار الموجود: المكوّن المتخصص لو موجود (مراجعة الكود بالقواعد، كشف التعارض بالذاكرة)، وإلا استدعاء واحد
     للنموذج عبر الموجّه نفسه (بدون رسالة نظام، بدون أدوات، بدون تحقق — مثل research/learning/forge). force_model للمقارنة بين النماذج."""
     from . import engineering
     r = core.router
 
     def llm(q):
+        if samples > 1:
+            return vote(q)
         if force_model:
             old = r.pick
             r.pick = lambda task: force_model
@@ -402,6 +522,22 @@ def current_solver(core, force_model=None):
         finally:
             if force_model:
                 r.pick = old
+
+    def vote(q):
+        """ضابط «نفس الاستدعاءات بدون منسّق»: N عينات مستقلة من نفس النموذج (بذور مختلفة) ← تصويت الأغلبية على الجواب الموحّد.
+        يقيس هل التحسّن من **طريقة التفكير** أو بس من **كثرة الاستدعاءات**."""
+        from .reason import _key
+        t0, outs = time.time(), []
+        model = force_model or r.pick("plan")
+        for i in range(samples):
+            out, meta = r.call(model, q, max_tokens=1024, temperature=temperature, seed=i + 1, timeout=600)
+            if isinstance(out, str) and out.strip():
+                outs.append(out)
+        if not outs:
+            return None, model, time.time() - t0
+        keys = [_key(o) for o in outs]
+        best = max(set(keys), key=lambda k: (keys.count(k), -keys.index(k)))
+        return outs[keys.index(best)], model, time.time() - t0
 
     def solve(t):
         steps, tools = [], []
@@ -425,6 +561,6 @@ def current_solver(core, force_model=None):
             if cf:
                 return {"answer": "%d,%d" % (ids[cf[0]["a"]], ids[cf[0]["b"]]), "model": None, "tools": tools, "steps": steps}
         out, model, sec = llm(q)
-        steps.append("استدعاء واحد للنموذج (%.0fث)" % sec)
-        return {"answer": out, "model": model, "tools": tools, "steps": steps, "llm_calls": 1}
+        steps.append(("استدعاء واحد للنموذج (%.0fث)" % sec) if samples == 1 else ("%d عينة + تصويت (%.0fث)" % (samples, sec)))
+        return {"answer": out, "model": model, "tools": tools, "steps": steps, "llm_calls": samples}
     return solve
