@@ -328,13 +328,45 @@ def _run(check, tmp, smoke):
     monitor._CPU["t"] = 0
     cs, cp = monitor.cpu()
     check(cs is not None and 0 <= cs <= 100 and cp is not None and cp >= 0, "مراقبة المعالج: الجهاز %.0f%% والبوت %.0f%%" % (cs, cp))
-    c.st.exec("DELETE FROM tasks")
+    # تأجيل المهام تحت الضغط: Fixture داخل الاختبار بس — قراءة المعالج تنتحكم هنا عشان النتيجة ما تعتمد على حمل الجهاز وقت الاختبار.
+    # منطق المراقبة الحقيقي (monitor.cpu / pressure / admit) ما تغيّر؛ الـ fixture ينشال بـ finally.
+    from .agents import MemoryKeeper
+    fake = {"cpu": 10.0}
+    real_cpu, real_run = monitor.cpu, MemoryKeeper.run
+    runs = []
+
+    def counted_run(self, task):
+        runs.append(task["key"])
+        return real_run(self, task)
+    monitor.cpu = lambda: (fake["cpu"], 1.0)
+    MemoryKeeper.run = counted_run
     old = c.res.min_free_mb
-    c.res.min_free_mb = 10 ** 9
-    c.submit("memory_maint", {}, 2, "test", key="low")
-    check(not c.step() and c.res.deferred_low >= 1 and c.res.target_workers() == 1, "تحت الضغط: المهام قليلة الأولوية تتأجل والعمّال ينقصون")
-    c.res.min_free_mb = old
-    check(c.step(), "لما يروح الضغط: المهمة المؤجلة تشتغل")
+    try:
+        c.st.exec("DELETE FROM tasks")
+        state = lambda: c.st.rows("SELECT status, started FROM tasks WHERE key='low'")
+        # أ) ضغط معالج (95%)
+        fake["cpu"] = 95.0
+        d0 = c.res.deferred_low
+        c.submit("memory_maint", {}, 2, "test", key="low")
+        check(c.res.pressure().startswith("المعالج") and not c.step() and c.step() is False, "ضغط المعالج: المهمة قليلة الأولوية ما تنفّذ")
+        check(c.res.deferred_low - d0 == 2 and c.res.target_workers() == 1 and state() == [("queued", None)] and runs == [],
+              "ضغط المعالج: تأجّلت (عدّاد التأجيل +2) والعمّال نقصوا لواحد، والمهمة لسا بالطابور وما انلمست")
+        # ب) ضغط ذاكرة (المعالج طبيعي)
+        fake["cpu"] = 10.0
+        c.res.min_free_mb = 10 ** 9
+        check("ذاكرة" in c.res.pressure() and not c.step() and state()[0][0] == "queued" and runs == [], "ضغط الذاكرة: نفس الشي، تتأجل")
+        # ج) زال الضغط ← تنفّذ مرة وحدة بالضبط
+        c.res.min_free_mb = old
+        check(c.res.pressure() == "" and c.res.target_workers() == c.res.max_workers, "زال الضغط: العمّال رجعوا لعددهم")
+        check(c.step() is True and runs == ["low"] and state()[0][0] == "done" and state()[0][1] is not None, "زال الضغط: المهمة المؤجلة تشتغل وتخلص")
+        check(c.step() is False and runs == ["low"], "ما تتكرر: خطوة ثانية ما تعيد تنفيذها")
+        c.submit("memory_maint", {}, 2, "test", key="low")
+        check(c.step() is False and runs == ["low"] and len(c.st.rows("SELECT id FROM tasks WHERE key='low'")) == 1,
+              "إعادة الإرسال بنفس المفتاح ما تنشئ نسخة ثانية ولا تنفيذ ثاني (المجموع: تنفيذ واحد)")
+    finally:
+        monitor.cpu, MemoryKeeper.run = real_cpu, real_run
+        c.res.min_free_mb = old
+    check(monitor.cpu is real_cpu and MemoryKeeper.run is real_run, "الـ fixture انشال: المراقبة الحقيقية رجعت")
 
     # ---------- 11) تيليجرام: صفحات مركز التطور ----------
     for page in ("ai", "ai:ec", "ai:now", "ai:ie", "ai:cy:%d" % cy["id"], "ai:xc", "ai:db", "ai:dx:%d" % out[0]["debate"], "ai:sv", "ai:ln:%d" % sid,
