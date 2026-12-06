@@ -50,3 +50,26 @@ records 96 zero-token 4 of which timeout (infra-affected) ['test-contradiction-5
 dro_nofb test 0.489 {"logic": 0.75, "math": 0.375, "data": 0.25, "bug_find": 0.625, "bug_fix": 1.0, "research": 1.0, "ambiguous": 0.125, "planning": 0.125, "contradiction": 1.0, "learn": 0.062}
 2026-12-06T14:39:40Z end dro_nofb rc=0
 records 96 zero-token 0 of which timeout (infra-affected) [] unexplained []
+2026-12-06T14:39:43Z start/resume baseline_2b
+2026-12-06T14:41:31Z TESTWIN start tests_v63 (netns)
+2026-12-06T14:41:43Z TESTWIN end
+2026-12-06T14:41:49Z TESTWIN start tests_v63 (netns)
+2026-12-06T14:42:02Z TESTWIN end
+2026-12-06T14:43:24Z TESTWIN start v60-v63 (netns)
+2026-12-06T14:43:55Z TESTWIN end
+2026-12-06T14:44:00Z TESTWIN start full suite pocket_bot --test (netns)
+2026-12-06T14:46:05Z TESTWIN end full suite
+2026-12-06T14:46:21Z TESTWIN start full suite rerun (netns)
+2026-12-06T14:50:31Z TESTWIN end full suite
+2026-12-06T14:50:41Z TESTWIN start full suite rerun 2 (netns)
+2026-12-06T14:54:53Z TESTWIN end full suite
+2026-12-06T16:40:03Z TESTWIN start agent_quality offline (netns, nice 19, no Ollama)
+2026-12-06T16:40:36Z TESTWIN end agent_quality
+2026-12-06T16:42:06Z TESTWIN start agent_quality offline run2 (netns, nice 19)
+2026-12-06T16:42:39Z TESTWIN end
+2026-12-06T16:44:11Z INFRA worker restart(s) #6 killed the queue (baseline_2b in progress; last write 14:59, container uptime 764s); resuming via start.sh (snapshot restore)
+2026-12-06T16:44:11Z waiting for Ollama
+2026-12-06T16:44:31Z start/resume baseline_2b
+baseline_2b test 0.398 {"logic": 0.25, "math": 0.875, "data": 0.0, "bug_find": 0.5, "bug_fix": 1.0, "research": 0.0, "ambiguous": 1.0, "planning": 0.5, "contradiction": 0.0, "learn": 0.125}
+2026-12-06T16:47:15Z end baseline_2b rc=0
+records 96 zero-token 0 of which timeout (infra-affected) [] unexplained []
