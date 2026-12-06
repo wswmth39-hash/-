@@ -6659,6 +6659,9 @@ def _test_ai(check, tmp):
     import zintchi_ai.tests_v60 as v60_tests
     n11 = v60_tests.run(verbose=False)
     check(n11 >= 30, "مصنع المهارات العامة: مرجع مستقل، تنفيذان مستقلان، قياس A/B (فحص + تأكيد)، استئناف، قفل البنشمارك، الحارس (%d فحص)" % n11)
+    import zintchi_ai.tests_v61 as v61_tests
+    n12 = v61_tests.run(verbose=False)
+    check(n12 >= 25, "سجل الأدوار وفريق المطوّرين: خطأ متكرر حقيقي ← اقتراح ← اختبار انحدار يفشل قبل وينجح بعد ← مراجعتين ← codevo (%d فحص)" % n12)
     import zintchi_ai.tests_local as lo_tests
     lo = lo_tests.run(verbose=False)
     bad = [nm for okk, nm in lo if not okk]

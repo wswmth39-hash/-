@@ -33,3 +33,5 @@ records 96 zero-token 4 of which timeout (infra-affected) ['test-contradiction-5
 2026-12-06T12:51:21Z NOTE: AI unit tests ran (network-isolated, no Ollama)
 2026-12-06T12:52:56Z NOTE: unit tests running beside dro_nofb (isolated network, no Ollama), ~6 min
 2026-12-06T13:00:27Z NOTE: unit test window ended
+2026-12-06T13:08:22Z NOTE: health.sh oom_kills counter restarted at 0 after worker restart #3 (dmesg cleared); 9 OOM kills before it are recorded above. Unit tests running beside dro_nofb (isolated network), ~4 min
+2026-12-06T13:12:18Z NOTE: unit test window ended

@@ -28,7 +28,7 @@ from .teams import Civilization
 from .twin import Twin
 
 VERSION = "5.8"
-TASKS = ("daily_cycle", "project_tick", "selfplay", "science_cycle", "genome", "twin_eval", "discover", "mem2_maint", "bench2", "eng_scan", "role_eval", "skill_factory")
+TASKS = ("daily_cycle", "project_tick", "selfplay", "science_cycle", "genome", "twin_eval", "discover", "mem2_maint", "bench2", "eng_scan", "role_eval", "skill_factory", "dev_cycle")
 STEPS = ["فحص حالة النظام", "مراجعة نتائج العمل السابق", "اكتشاف نقاط الضعف", "تحديد فرص التحسين", "اختيار مهام ذات قيمة", "إنشاء فرق العمل",
          "البحث والتجربة", "تطوير الأدوات والمهارات", "اختبار النتائج", "حفظ المعرفة", "إعداد التقرير", "أهداف الدورة التالية"]
 
@@ -133,6 +133,8 @@ class Universe:
         from .skillfactory import SkillFactory
         core.skillf = SkillFactory(core)                    # مصنع المهارات العامة: يكتشف ويبني ويختبر ويقيس بنفسه
         core.skillf.attach(core.reasoner)                   # المهارات المكتسبة متاحة للمنسّق وأداؤها الفعلي مراقَب
+        from .devteam import DevTeam
+        core.devteam = DevTeam(core)                        # فريق المطوّرين: خطأ متكرر ← اقتراح ← اختبار انحدار مستقل ← مراجعتين ← codevo
         core.reload_agents()
 
     # ---------------- الجدولة (يستدعيها القائد) ----------------
@@ -163,6 +165,8 @@ class Universe:
             n += bool(submit("twin_eval", {}, 2, key="twin_eval:%d" % (now // 43200)))
         if not smoke and c.router.enabled and due("skill_factory", 900):    # 🧩 بدون زر: خطوة من مصنع المهارات كل 15 دقيقة
             n += bool(submit("skill_factory", {"budget": 600}, 2, key="skill_factory:%d" % (now // 900), heavy=True))
+        if not smoke and c.router.enabled and getattr(c, "codevo", None) is not None and due("dev_cycle", 3600):   # 👩‍💻 كل ساعة، بدون زر
+            n += bool(submit("dev_cycle", {"budget": 900}, 2, key="dev_cycle:%d" % (now // 3600), heavy=True))
         s.core.res2.breakers()
         if due("unload_idle", 600):
             s.core.res2.unload_idle()                         # يرجع فورًا لو ما فيه كرت شاشة أو الذاكرة تكفي
@@ -212,6 +216,14 @@ class Universe:
                 r = c.skillf.step()
                 out.append(r)
                 if "idle" in r or "skipped" in r or "error" in r:
+                    break
+            return {"steps": len(out), "last": out[-1] if out else None}
+        if kind == "dev_cycle":
+            t0, out = time.time(), []
+            while time.time() - t0 < p.get("budget", 900):
+                r = c.devteam.step()
+                out.append(r)
+                if "idle" in r or "skipped" in r or r.get("state") in ("applied", "rejected", "failed"):
                     break
             return {"steps": len(out), "last": out[-1] if out else None}
         if kind == "eng_scan":
