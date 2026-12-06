@@ -1,0 +1,52 @@
+data_quality         pass     none                         
+critic               pass     none                         
+designer             pass     none                         
+backtest             pass     none                         
+stats                pass     none                         
+risk                 pass     none                         
+master               pass     none                         
+learning             pass     none                         
+creator              partial  none                         each mutation changes exactly one thing vs its par
+price_action         partial  none                         found the planted pattern (streak<… → BUY) among i
+market               partial  none                         up-trend → صاعد
+research             pass     none (network simulated; mod 
+skill_creator        pass     none                         
+architect            pass     none                         
+memory               partial  none                         contradiction detected and its confidence lowered
+evaluator            pass     none                         
+role_mathematician   pass     none                         
+role_researcher      pass     none                         
+role_archivist       pass     none                         
+role_engineer        pass     none                         
+role_scientist       pass     none                         
+role_strategist      pass     none                         
+role_creative        pass     none                         
+role_planner         pass     none                         
+role_data_intel      pass     none                         
+role_verifier        partial  none                         the verifier agent itself executes and records its
+backend_dev          pass     mock                         
+debugging            pass     mock                         
+code_review          pass     mock                         
+senior_dev           pass     none                         
+frontend_dev         pass     mock                         
+testing              pass     none                         
+skill_director       pass     none                         
+skill_creation       pass     mock                         
+skill_improvement    pass     mock                         
+qa                   pass     mock (solver scripted)       
+testing:skill        pass     none                         
+sw_architect         pass     none                         
+security             pass     none                         
+performance          pass     none                         
+knowledge            pass     none                         
+documentation        pass     none                         
+resources            pass     none                         
+failure_analysis     pass     none                         
+research_agent       pass     none                         
+python_dev           pass     none                         
+== collaboration: [{"name": "trading: one planted-edge idea and its wrong-direction twin through critic → designer → backtest → stats → risk → master → learning", "agents": ["backtest", "critic", "designer", "learning", "master", "risk", "stats"], "ok": true, "evidence": {"edge": {"critic": "pass", "search": "promising", "risk_search": "approve", "holdout": "validated", "risk_holdout": "approve"}, "anti": {"critic": "pass", "search": "rejected"}}}, {"name": "development: one real bug → backend_dev + debugging + testing + code_review + senior_dev → hidden tests pass", "agents": ["backend_dev", "debugging", "test
+== inactive_and_redistribution: {"suspended_specialist": {"ok": true, "queued_for": "frontend_dev", "released": true, "taken_by": "backend_dev", "hidden_test": [true, ""], "note": "frontend work done by the backend developer — correct result, but the expertise split is lost while it is down"}, "never_scheduled_in_8_days": {"master": ["decide: handed off by another agent / the core loop", "plan: handed off by another agent / the core loop"], "critic": ["critique: handed off by another agent / the core loop"], "backtest": ["backtest: handed off by another agent / the core loop"], "stats": ["stats: handed off by another agent /
+== restart_recovery: {"killed_while_running": ["dev_propose"], "requeued_after_restart": true, "jobs": [[1, "applied"]], "fix_applied_exactly_once": true, "hidden_tests": [true, ""], "ok": true}
+== distinctness: {"kinds_with_several_agents": {"dev_propose": ["backend_dev", "frontend_dev"]}, "identical_effects": [], "knowledge_overlap_probe": {"memory_agent_conflicts": 0, "knowledge_agent_conflicts": 1, "memory_lowered_confidence": false, "knowledge_resolved_anything": false}}
+done in 33s
+exit 0

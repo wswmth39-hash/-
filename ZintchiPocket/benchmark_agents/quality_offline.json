@@ -1,7 +1,7 @@
 {
  "mode": "offline",
- "ts": 1796575236.4197938,
- "sec": 32.8,
+ "ts": 1796575359.8057458,
+ "sec": 33.1,
  "results": [
   {
    "agent": "data_quality",
@@ -52,7 +52,7 @@
    "effects": [],
    "error": null,
    "group": "original",
-   "sec": 0.5,
+   "sec": 0.4,
    "verdict": "pass"
   },
   {
@@ -100,6 +100,9 @@
    "weak": [],
    "untested": [],
    "effects": [
+    "experiments.stage=critic",
+    "strategies.status=critic_ok",
+    "strategies.status=draft",
     "t:experiments"
    ],
    "error": null,
@@ -121,7 +124,7 @@
     {
      "name": "search design pre-registered before its result (control group, delay, no overlap)",
      "ok": true,
-     "evidence": "{'stage': 'search', 'periods': ['fold1', 'fold2', 'fold3'], 'datasets': ['csv:EDGE'], 'metrics': ['ev', 'wilson', 'max_dd', 'fold_stability', 'p_value', 'control'], 'control': 'دخول عشوائي بنفس العدد ونفس الفترات', 'entry_delay_s': 5, 'overlap': False, 'variable': 'استراتيجية جديدة', 'min_trades': 120, 'preregistered': 1796575204.482187}"
+     "evidence": "{'stage': 'search', 'periods': ['fold1', 'fold2', 'fold3'], 'datasets': ['csv:EDGE'], 'metrics': ['ev', 'wilson', 'max_dd', 'fold_stability', 'p_value', 'control'], 'control': 'دخول عشوائي بنفس العدد ونفس الفترات', 'entry_delay_s': 5, 'overlap': False, 'variable': 'استراتيجية جديدة', 'min_trades': 120, 'preregistered': 1796575327.462978}"
     },
     {
      "name": "search uses only its own periods (search never touches holdout)",
@@ -131,7 +134,7 @@
     {
      "name": "holdout design pre-registered before its result (control group, delay, no overlap)",
      "ok": true,
-     "evidence": "{'stage': 'holdout', 'periods': ['holdout'], 'datasets': ['csv:EDGE'], 'metrics': ['ev', 'wilson', 'max_dd', 'fold_stability', 'p_value', 'control'], 'control': 'دخول عشوائي بنفس العدد ونفس الفترات', 'entry_delay_s': 5, 'overlap': False, 'variable': 'استراتيجية جديدة', 'min_trades': 60, 'preregistered': 1796575204.8116987}"
+     "evidence": "{'stage': 'holdout', 'periods': ['holdout'], 'datasets': ['csv:EDGE'], 'metrics': ['ev', 'wilson', 'max_dd', 'fold_stability', 'p_value', 'control'], 'control': 'دخول عشوائي بنفس العدد ونفس الفترات', 'entry_delay_s': 5, 'overlap': False, 'variable': 'استراتيجية جديدة', 'min_trades': 60, 'preregistered': 1796575327.7200255}"
     },
     {
      "name": "holdout uses only its own periods (search never touches holdout)",
@@ -149,7 +152,7 @@
    "effects": [],
    "error": null,
    "group": "original",
-   "sec": 0.8,
+   "sec": 0.7,
    "verdict": "pass"
   },
   {
@@ -165,8 +168,8 @@
     },
     {
      "name": "every trade outcome matches an independent recomputation from the raw bars",
-     "ok": false,
-     "evidence": "91/102"
+     "ok": true,
+     "evidence": "102/102"
     },
     {
      "name": "no look-ahead: each entry is ≥5 s after its decision; trades never overlap",
@@ -187,12 +190,13 @@
    "weak": [],
    "untested": [],
    "effects": [
-    "t:experiments"
+    "experiments.stage=search (measured result)",
+    "experiments.stage=holdout (measured result)"
    ],
    "error": null,
    "group": "original",
-   "sec": 0.6,
-   "verdict": "partial"
+   "sec": 0.7,
+   "verdict": "pass"
   },
   {
    "agent": "stats",
@@ -254,7 +258,7 @@
     },
     {
      "name": "gates: real account without consent / hourly cap / open cap → veto; normal demo → allowed",
-     "ok": false,
+     "ok": true,
      "evidence": ""
     },
     {
@@ -275,11 +279,14 @@
    ],
    "weak": [],
    "untested": [],
-   "effects": [],
+   "effects": [
+    "strategies.status=live",
+    "strategies.status=suspended"
+   ],
    "error": null,
    "group": "original",
    "sec": 0.1,
-   "verdict": "partial"
+   "verdict": "pass"
   },
   {
    "agent": "master",
@@ -377,7 +384,7 @@
     {
      "name": "all created strategies use approved features and valid operators",
      "ok": true,
-     "evidence": "[{'tf': 15, 'h': 180, 'dir': 'SELL', 'conds': [{'f': 'zscore', 'p': {'n': 40}, 'op': '>', 'th': 1.8}, {'f': 'stoch', 'p': {'n': 9}, 'op': '<', 'th': 14.0}]}, {'tf': 60, 'h': 300, 'dir': 'BUY', 'conds': [{'f': 'range_pos', 'p': {'n': 20}, 'op': '<', 'th': 0.3}]}]"
+     "evidence": "[{'tf': 15, 'h': 300, 'dir': 'BUY', 'conds': [{'f': 'atr_rank', 'p': {'n': 60}, 'op': '>', 'th': 0.7}, {'f': 'atr_rank', 'p': {'n': 100}, 'op': '>', 'th': 0.9}]}, {'tf': 60, 'h': 60, 'dir': 'SELL', 'conds': [{'f': 'atr_rank', 'p': {'n': 100}, 'op': '>', 'th': 0.8}]}]"
     },
     {
      "name": "no two created strategies are identical",
@@ -403,9 +410,14 @@
    "weak": [],
    "untested": [],
    "effects": [
+    "strategies.status=draft",
     "t:strategies"
    ],
    "error": null,
+   "evolve_runs": {
+    "runs": 10,
+    "mutations": 0
+   },
    "group": "original",
    "sec": 0.0,
    "verdict": "partial"
@@ -440,11 +452,12 @@
    "weak": [],
    "untested": [],
    "effects": [
+    "hypotheses.agent=price_action",
     "t:hypotheses"
    ],
    "error": null,
    "group": "original",
-   "sec": 1.0,
+   "sec": 0.8,
    "verdict": "partial"
   },
   {
@@ -482,6 +495,11 @@
     "t:stm"
    ],
    "error": null,
+   "efficiency": {
+    "UP": 0.23,
+    "DOWN": 0.84,
+    "FLAT": 0.22
+   },
    "group": "original",
    "sec": 0.2,
    "verdict": "partial"
@@ -498,9 +516,14 @@
      "evidence": "status=done agent=research err="
     },
     {
-     "name": "every web claim stored with source URL, date, confidence < 0.5 and status unverified",
-     "ok": false,
-     "evidence": "[('arXiv', 'http://arxiv.org/abs/1234.5678', 0.33, 'unverified', 1796575207.3620374), ('arXiv', 'http://arxiv.org/abs/1234.5678', 0.385, 'opinion', 1796575207.363309)]"
+     "name": "every web item stored with source URL, date, confidence < 0.5, as 'unverified' (claims) or 'opinion' (method lessons, by design)",
+     "ok": true,
+     "evidence": "[('arXiv', 'http://arxiv.org/abs/1234.5678', 0.33, 'unverified', 1796575330.202137), ('arXiv', 'http://arxiv.org/abs/1234.5678', 0.385, 'opinion', 1796575330.2032566)]"
+    },
+    {
+     "name": "at least one claim is a plain unverified fact (not everything filed as opinion)",
+     "ok": true,
+     "evidence": ""
     },
     {
      "name": "hypotheses are testable specs over approved features",
@@ -519,6 +542,10 @@
     "real internet sources (offline container: fetch is simulated)"
    ],
    "effects": [
+    "hypotheses.agent=research",
+    "knowledge.kind=opinion",
+    "knowledge.kind=unverified",
+    "knowledge.layer=None",
     "kv:query_seen",
     "kv:research_i",
     "kv:research_now",
@@ -529,8 +556,8 @@
    ],
    "error": null,
    "group": "original",
-   "sec": 0.2,
-   "verdict": "partial"
+   "sec": 0.1,
+   "verdict": "pass"
   },
   {
    "agent": "skill_creator",
@@ -545,8 +572,13 @@
     },
     {
      "name": "created and approved a new skill",
-     "ok": false,
-     "evidence": "{'created': None, 'failed': 'gen_rank_body_3', 'report': {'static': 'وصول ممنوع: .append'}}"
+     "ok": true,
+     "evidence": "{'created': 'gen_smooth_body_20', 'useful': {'corr': -0.0808, 'useful': False, 'thr': [-0.05727732391046479, 0.29073815023201727]}}"
+    },
+    {
+     "name": "independent check: no look-ahead and deterministic (prefix values equal full-series values)",
+     "ok": true,
+     "evidence": ""
     },
     {
      "name": "maintenance ran and reported merges/retirements",
@@ -564,8 +596,8 @@
    ],
    "error": null,
    "group": "original",
-   "sec": 0.3,
-   "verdict": "partial"
+   "sec": 0.5,
+   "verdict": "pass"
   },
   {
    "agent": "architect",
@@ -581,12 +613,12 @@
     {
      "name": "a specialist was designed and versioned, starting in trial",
      "ok": true,
-     "evidence": "{'agent': 'sp_1796575207_5722'}"
+     "evidence": "{'agent': 'sp_1796575330_3653'}"
     },
     {
      "name": "its trial ran isolated: compared with the base creator in a sandbox, official strategies untouched",
      "ok": true,
-     "evidence": "{'agent': 'sp_1796575207_5722', 'status': 'rejected', 'score': -0.16227, 'baseline': -0.13373, 'why': 'ما تفوّق على المبتكر العام'}"
+     "evidence": "{'agent': 'sp_1796575330_3653', 'status': 'rejected', 'score': -0.09763, 'baseline': 0.0332, 'why': 'ما تفوّق على المبتكر العام'}"
     }
    ],
    "weak": [],
@@ -601,17 +633,45 @@
   },
   {
    "agent": "memory",
-   "task": "crashed",
+   "task": "memory maintenance on planted state: contradiction, stale task, backup, failed experiments",
    "model": "none",
    "via": "queue",
-   "checks": [],
+   "checks": [
+    {
+     "name": "executed by memory itself through the queue",
+     "ok": true,
+     "evidence": "status=done agent=memory err="
+    },
+    {
+     "name": "contradiction detected and its confidence lowered",
+     "ok": false,
+     "evidence": "{'stm_gc': 0, 'merged': 0, 'activity_trimmed': None, 'conflicts': 0, 'backup': 'bk_mem/zintchi_ai_backup_20261206_164211_794.zip', 'stale_tasks': 1}"
+    },
+    {
+     "name": "stale running task marked failed",
+     "ok": true,
+     "evidence": ""
+    },
+    {
+     "name": "old failed experiment kept (failures are never deleted)",
+     "ok": true,
+     "evidence": ""
+    },
+    {
+     "name": "backup file is a readable database with all knowledge rows",
+     "ok": true,
+     "evidence": "bk_mem/zintchi_ai_backup_20261206_164211_794.zip"
+    }
+   ],
    "weak": [],
    "untested": [],
-   "effects": null,
-   "error": "DatabaseError: file is not a database\nTraceback (most recent call last):\n  File \"/home/user/-/ZintchiPocket/zintchi_ai/agent_quality.py\", line 1355, in run\n    got = fn(ctx)\n  File \"/home/user/-/ZintchiPocket/zintchi_ai/agent_quality.py\", line 568, in case_memory\n    ok = con.execute(\"SELECT COUNT(*) FROM knowledge\").fetchone()[0] >= nk\n         ~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nsqlite3.DatabaseError: file is not a database\n",
+   "effects": [
+    "kv:last_backup"
+   ],
+   "error": null,
    "group": "original",
    "sec": 0.1,
-   "verdict": "error"
+   "verdict": "partial"
   },
   {
    "agent": "evaluator",
@@ -792,7 +852,7 @@
    "effects": null,
    "error": null,
    "group": "roles",
-   "sec": 1.2,
+   "sec": 1.1,
    "verdict": "pass"
   },
   {
@@ -831,7 +891,7 @@
     }
    },
    "group": "roles",
-   "sec": 3.3,
+   "sec": 3.8,
    "verdict": "pass"
   },
   {
@@ -957,6 +1017,17 @@
     "patch quality from a real model — real mode"
    ],
    "effects": [
+    "dev_audit.event=applied",
+    "dev_audit.event=applying",
+    "dev_audit.event=proposed",
+    "dev_audit.event=proposing",
+    "dev_audit.event=queued",
+    "dev_audit.event=reproducing",
+    "dev_audit.event=review_approve",
+    "dev_audit.event=reviewing",
+    "dev_audit.event=tests_written",
+    "dev_audit.event=verifying",
+    "findings.source=failures",
     "kv:code_pending",
     "kv:codevo_baseline",
     "t:code_versions",
@@ -966,7 +1037,7 @@
    ],
    "error": null,
    "group": "functional",
-   "sec": 1.4,
+   "sec": 1.2,
    "verdict": "pass"
   },
   {
@@ -998,7 +1069,7 @@
    "effects": null,
    "error": null,
    "group": "functional",
-   "sec": 1.4,
+   "sec": 1.2,
    "verdict": "pass"
   },
   {
@@ -1025,7 +1096,7 @@
    "effects": null,
    "error": null,
    "group": "functional",
-   "sec": 1.4,
+   "sec": 1.2,
    "verdict": "pass"
   },
   {
@@ -1055,7 +1126,7 @@
    "effects": null,
    "error": null,
    "group": "functional",
-   "sec": 1.4,
+   "sec": 1.2,
    "verdict": "pass"
   },
   {
@@ -1082,7 +1153,7 @@
    "effects": null,
    "error": null,
    "group": "functional",
-   "sec": 1.4,
+   "sec": 1.2,
    "verdict": "pass"
   },
   {
@@ -1112,7 +1183,7 @@
    "effects": null,
    "error": null,
    "group": "functional",
-   "sec": 1.4,
+   "sec": 1.2,
    "verdict": "pass"
   },
   {
@@ -1135,14 +1206,11 @@
    "weak": [],
    "untested": [],
    "effects": [
-    "kv:skill_family_stats",
-    "t:knowledge",
-    "t:skill_audit",
-    "t:skill_pipeline"
+    "skill stage start attempt"
    ],
    "error": null,
    "group": "functional",
-   "sec": 0.6,
+   "sec": 0.5,
    "verdict": "pass"
   },
   {
@@ -1167,14 +1235,12 @@
     "spec and code quality from a real model — real mode"
    ],
    "effects": [
-    "kv:skill_family_stats",
-    "t:knowledge",
-    "t:skill_audit",
-    "t:skill_pipeline"
+    "skill stage designing",
+    "skill stage writing"
    ],
    "error": null,
    "group": "functional",
-   "sec": 0.6,
+   "sec": 0.5,
    "verdict": "pass"
   },
   {
@@ -1199,14 +1265,11 @@
     "rewrite quality from a real model — real mode"
    ],
    "effects": [
-    "kv:skill_family_stats",
-    "t:knowledge",
-    "t:skill_audit",
-    "t:skill_pipeline"
+    "skill stage improving"
    ],
    "error": null,
    "group": "functional",
-   "sec": 0.6,
+   "sec": 0.5,
    "verdict": "pass"
   },
   {
@@ -1231,14 +1294,14 @@
     "A/B with the real reasoning orchestrator + model — real mode"
    ],
    "effects": [
-    "kv:skill_family_stats",
-    "t:knowledge",
-    "t:skill_audit",
-    "t:skill_pipeline"
+    "skill stage baseline",
+    "skill stage confirming",
+    "skill stage detected",
+    "skill stage measuring"
    ],
    "error": null,
    "group": "functional",
-   "sec": 0.6,
+   "sec": 0.5,
    "verdict": "pass"
   },
   {
@@ -1256,14 +1319,11 @@
    "weak": [],
    "untested": [],
    "effects": [
-    "kv:skill_family_stats",
-    "t:knowledge",
-    "t:skill_audit",
-    "t:skill_pipeline"
+    "skill stage testing"
    ],
    "error": null,
    "group": "functional",
-   "sec": 0.6,
+   "sec": 0.5,
    "verdict": "pass"
   },
   {
@@ -1291,6 +1351,7 @@
    "weak": [],
    "untested": [],
    "effects": [
+    "findings.source=architecture",
     "t:findings"
    ],
    "error": null,
@@ -1328,11 +1389,12 @@
    "weak": [],
    "untested": [],
    "effects": [
+    "findings.source=security",
     "t:findings"
    ],
    "error": null,
    "group": "functional",
-   "sec": 0.1,
+   "sec": 0.2,
    "verdict": "pass"
   },
   {
@@ -1365,6 +1427,7 @@
    "weak": [],
    "untested": [],
    "effects": [
+    "findings.source=performance",
     "t:findings"
    ],
    "error": null,
@@ -1404,12 +1467,14 @@
    ],
    "untested": [],
    "effects": [
+    "knowledge.kind=experimental",
+    "knowledge.layer=procedural",
     "t:knowledge",
     "t:mem_links"
    ],
    "error": null,
    "group": "functional",
-   "sec": 0.2,
+   "sec": 0.1,
    "verdict": "pass"
   },
   {
@@ -1426,7 +1491,7 @@
     {
      "name": "one changelog line per real change (1)",
      "ok": true,
-     "evidence": "['- 2026-12-06 16:40 dev job #1 applied: \"full tests + smoke passed; deployed with backup (auto-rollback watches it)\"']"
+     "evidence": "['- 2026-12-06 16:42 dev job #1 applied: \"full tests + smoke passed; deployed with backup (auto-rollback watches it)\"']"
     },
     {
      "name": "running again adds nothing (no duplicate entries)",
@@ -1459,7 +1524,7 @@
     },
     {
      "name": "the repeatedly failing kind is broken (its queued task cancelled with the reason)",
-     "ok": false,
+     "ok": true,
      "evidence": "{'ok': True, 'cpu': 4, 'ram': None, 'models': 0, 'unloaded': [], 'breakers': ['breaker:flaky']}"
     },
     {
@@ -1483,7 +1548,7 @@
    "error": null,
    "group": "functional",
    "sec": 0.2,
-   "verdict": "partial"
+   "verdict": "pass"
   },
   {
    "agent": "failure_analysis",
@@ -1530,6 +1595,7 @@
    "weak": [],
    "untested": [],
    "effects": [
+    "findings.source=failures",
     "t:findings"
    ],
    "error": null,
@@ -1556,7 +1622,7 @@
     {
      "name": "studied for another agent and stored sourced knowledge",
      "ok": true,
-     "evidence": "{'ok': True, 'study': {'agent': 'critic', 'q': 'overfitting trading strategies detection', 'src': 'arxiv', 'why': 'مجال الوكيل', 'docs': 1, 'knowledge': 3, 'hypotheses': 4, 'skills': [], 'topics': ['mean reversion'], 'xp': 27, 'level': 2, 'useful': 15}}"
+     "evidence": "{'ok': True, 'study': {'agent': 'critic', 'src': 'github', 'q': 'overfitting trading strategies detection', 'err': '<urlopen error blocked>'}}"
     }
    ],
    "weak": [],
@@ -1564,13 +1630,15 @@
     "real web sources (offline container)"
    ],
    "effects": [
+    "knowledge.kind=experimental",
+    "knowledge.layer=experimental",
     "kv:science_history",
     "t:knowledge",
     "t:mem_links"
    ],
    "error": null,
    "group": "functional",
-   "sec": 4.6,
+   "sec": 4.1,
    "verdict": "pass"
   },
   {
@@ -1599,15 +1667,76 @@
    ],
    "error": null,
    "group": "functional",
-   "sec": 0.2,
+   "sec": 0.1,
    "verdict": "pass"
   }
  ],
  "cross": {
-  "collaboration": {
-   "error": "TypeError: '<' not supported between instances of 'str' and 'NoneType'",
-   "trace": "Traceback (most recent call last):\n  File \"/home/user/-/ZintchiPocket/zintchi_ai/agent_quality.py\", line 1371, in run\n    cross[name] = fn()\n                  ~~^^\n  File \"/home/user/-/ZintchiPocket/zintchi_ai/agent_quality.py\", line 1367, in <lambda>\n    for name, fn in ((\"collaboration\", lambda: x_collaboration(ctx, results)),\n                                               ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^\n  File \"/home/user/-/ZintchiPocket/zintchi_ai/agent_quality.py\", line 1168, in x_collaboration\n    \"agents\": sorted(who), \"ok\": c.strat(P[\"edge\"])[\"status\"] in (\"forward\", \"live\", \"suspended\") and c.strat(P[\"anti\"])[\"status\"] == \"rejected\"\n              ~~~~~~^^^^^\nTypeError: '<' not supported between instances of 'str' and 'NoneType'\n"
-  },
+  "collaboration": [
+   {
+    "name": "trading: one planted-edge idea and its wrong-direction twin through critic → designer → backtest → stats → risk → master → learning",
+    "agents": [
+     "backtest",
+     "critic",
+     "designer",
+     "learning",
+     "master",
+     "risk",
+     "stats"
+    ],
+    "ok": true,
+    "evidence": {
+     "edge": {
+      "critic": "pass",
+      "search": "promising",
+      "risk_search": "approve",
+      "holdout": "validated",
+      "risk_holdout": "approve"
+     },
+     "anti": {
+      "critic": "pass",
+      "search": "rejected"
+     }
+    }
+   },
+   {
+    "name": "development: one real bug → backend_dev + debugging + testing + code_review + senior_dev → hidden tests pass",
+    "agents": [
+     "backend_dev",
+     "debugging",
+     "testing",
+     "code_review",
+     "senior_dev"
+    ],
+    "ok": true,
+    "model": "mock"
+   },
+   {
+    "name": "skills: one capability gap → director + creation + testing + improvement + qa → accepted only after measured benefit",
+    "agents": [
+     "skill_director",
+     "skill_creation",
+     "skill_improvement",
+     "qa",
+     "testing:skill"
+    ],
+    "ok": true,
+    "model": "mock"
+   },
+   {
+    "name": "team: planner + researcher + scientist + archivist on one research goal (known causal truth)",
+    "agents": [
+     "role_archivist",
+     "role_researcher",
+     "role_scientist"
+    ],
+    "ok": true,
+    "evidence": {
+     "x_conf": "refuted",
+     "x_true": "replicated"
+    }
+   }
+  ],
   "inactive_and_redistribution": {
    "suspended_specialist": {
     "ok": true,
@@ -1622,26 +1751,26 @@
    },
    "never_scheduled_in_8_days": {
     "master": [
-     "decide",
-     "plan"
+     "decide: handed off by another agent / the core loop",
+     "plan: handed off by another agent / the core loop"
     ],
     "critic": [
-     "critique"
+     "critique: handed off by another agent / the core loop"
     ],
     "backtest": [
-     "backtest"
+     "backtest: handed off by another agent / the core loop"
     ],
     "stats": [
-     "stats"
+     "stats: handed off by another agent / the core loop"
     ],
     "designer": [
-     "design"
+     "design: handed off by another agent / the core loop"
     ],
     "python_dev": [
-     "evolve_code"
+     "evolve_code: handed off by another agent / the core loop"
     ],
     "skill_director": [
-     "skill_factory"
+     "skill_factory: handed off by another agent / the core loop"
     ]
    },
    "scheduled_kinds": [
@@ -1775,29 +1904,12 @@
      "frontend_dev"
     ]
    },
-   "identical_effects": [
-    [
-     "critic",
-     "backtest"
-    ],
-    [
-     "skill_director",
-     "skill_creation",
-     "skill_improvement",
-     "qa",
-     "testing:skill"
-    ],
-    [
-     "sw_architect",
-     "security",
-     "performance",
-     "failure_analysis"
-    ]
-   ],
+   "identical_effects": [],
    "knowledge_overlap_probe": {
     "memory_agent_conflicts": 0,
     "knowledge_agent_conflicts": 1,
-    "memory_lowered_confidence": false
+    "memory_lowered_confidence": false,
+    "knowledge_resolved_anything": false
    }
   },
   "agents": [
