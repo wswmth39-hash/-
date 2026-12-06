@@ -1,0 +1,12 @@
+2026-12-06T05:56:18Z run 2 queue (resumable) — ollama 0.40.21; snapshot 820060b; weights 889ea3b9143c/e8bf47d40c5b/a9d0a3e1d8c9
+2026-12-06T05:56:18Z waiting for Ollama
+2026-12-06T05:56:38Z start/resume dro
+2026-12-06T06:55:22Z worker restart detected; runner upgraded with per-step DB snapshots; restarting
+2026-12-06T06:55:22Z waiting for Ollama
+2026-12-06T06:55:42Z start/resume dro
+2026-12-06T07:37:41Z INFRA: OOM killer killed 2 idle llama-server runners at 07:28:53 and 07:29:14 (dmesg). Ollama reloaded them on the next request; every /api/generate in the window returned 200, no trace has an llm error. No answer affected; ~3 s extra latency each. Ollama config unchanged to keep conditions identical.
+2026-12-06T08:06:56Z INFRA: oom_kills=4  non200_generate=0 (new kills were idle runners; no failed request)
+2026-12-06T08:36:08Z INFRA: oom_kills=5  non200_generate=0
+dro test 0.511 {"logic": 0.75, "math": 0.25, "data": 0.25, "bug_find": 0.625, "bug_fix": 1.0, "research": 1.0, "ambiguous": 0.25, "planning": 0.125, "contradiction": 1.0, "learn": 0.188}
+2026-12-06T09:12:31Z end dro rc=0
+records 96 zero-token 0
