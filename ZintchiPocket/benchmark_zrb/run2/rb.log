@@ -102,3 +102,8 @@ records 96 zero-token 0 of which timeout (infra-affected) [] unexplained []
 dro_2b test 0.466 {"logic": 0.75, "math": 0.0, "data": 0.125, "bug_find": 0.375, "bug_fix": 1.0, "research": 1.0, "ambiguous": 0.25, "planning": 0.25, "contradiction": 1.0, "learn": 0.188}
 2026-12-06T21:25:01Z end dro_2b rc=0
 records 96 zero-token 0 of which timeout (infra-affected) [] unexplained []
+vote K=5
+2026-12-06T21:25:03Z start/resume vote_2b
+vote_2b test 0.42 {"logic": 0.25, "math": 0.625, "data": 0.125, "bug_find": 0.5, "bug_fix": 0.75, "research": 0.5, "ambiguous": 1.0, "planning": 0.5, "contradiction": 0.125, "learn": 0.125}
+2026-12-06T23:08:48Z end vote_2b rc=0
+records 96 zero-token 0 of which timeout (infra-affected) [] unexplained []
