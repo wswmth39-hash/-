@@ -37,3 +37,16 @@ records 96 zero-token 4 of which timeout (infra-affected) ['test-contradiction-5
 2026-12-06T13:12:18Z NOTE: unit test window ended
 2026-12-06T13:16:07Z NOTE: unit tests running beside the queue (isolated network), ~4 min
 2026-12-06T13:20:06Z NOTE: unit test window ended
+2026-12-06T14:12:52Z INFRA environment stopped while the session was idle (container stop #4); dro_nofb stopped at 85/96; resuming via start.sh (snapshot restore)
+2026-12-06T14:12:52Z waiting for Ollama
+2026-12-06T14:13:12Z start/resume dro_nofb
+2026-12-06T14:18:52Z TESTWIN start tests_v61 (netns isolated)
+2026-12-06T14:18:59Z TESTWIN end
+2026-12-06T14:37:26Z INFRA worker restart #5 killed the queue (dro_nofb in progress); resuming via start.sh (snapshot restore)
+2026-12-06T14:37:26Z waiting for Ollama
+2026-12-06T14:37:46Z start/resume dro_nofb
+2026-12-06T14:39:15Z TESTWIN start agent smoke (netns)
+2026-12-06T14:39:21Z TESTWIN end
+dro_nofb test 0.489 {"logic": 0.75, "math": 0.375, "data": 0.25, "bug_find": 0.625, "bug_fix": 1.0, "research": 1.0, "ambiguous": 0.125, "planning": 0.125, "contradiction": 1.0, "learn": 0.062}
+2026-12-06T14:39:40Z end dro_nofb rc=0
+records 96 zero-token 0 of which timeout (infra-affected) [] unexplained []
