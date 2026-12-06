@@ -13,31 +13,31 @@ DAY, WEEK = 86400, 7 * 86400
 ROLES = [
     ("chief", "Chief Intelligence Orchestrator", None, "agents", ("plan", "decide"), "tasks"),
     ("research_director", "Research Director", "chief", "research", ("research", "agent_study"), "research"),
-    ("research_agent", "Research Agents", "research_director", "webintel", ("research", "agent_study", "science_cycle"), "tasks"),
+    ("research_agent", "Research Agents", "research_director", "webintel", ("agent_study", "science_cycle"), "tasks"),
     ("reasoning_lead", "Reasoning Agents", "chief", "reason", (), "reasoning"),
     ("critical_thinking", "Critical Thinking Agents", "reasoning_lead", "reason", (), "critic"),
     ("problem_solving", "Problem-Solving Agents", "reasoning_lead", "reason", (), "reasoning"),
     ("verification", "Independent Verification Agents", "reasoning_lead", "reason", (), "verification"),
     ("architect", "Software Architects", "chief", "engineering", ("eng_scan",), "tasks"),
-    ("senior_dev", "Senior Developers", "architect", "devteam", ("dev_cycle",), "code"),
+    ("senior_dev", "Senior Developers", "architect", "devteam", ("dev_cycle", "dev_apply"), "code"),
     ("python_dev", "Python Developers", "senior_dev", "codevo", ("evolve_code",), "code"),
-    ("backend_dev", "Backend Developers", "senior_dev", "devteam", ("dev_cycle",), "code_backend"),
-    ("frontend_dev", "Frontend Developers", "senior_dev", "devteam", ("dev_cycle",), "code_frontend"),
-    ("testing", "Testing Engineers", "architect", "engineering", ("dev_cycle",), "testing"),
-    ("debugging", "Debugging Engineers", "architect", "engineering", ("dev_cycle", "diagnose"), "debugging"),
-    ("code_review", "Code Reviewers", "architect", "devteam", ("dev_cycle",), "review"),
-    ("security", "Security Engineers", "architect", "security", (), "security"),
-    ("performance", "Performance Engineers", "architect", "twin", ("twin_eval",), "tasks"),
+    ("backend_dev", "Backend Developers", "senior_dev", "devteam", ("dev_propose",), "code_backend"),
+    ("frontend_dev", "Frontend Developers", "senior_dev", "devteam", ("dev_propose",), "code_frontend"),
+    ("testing", "Testing Engineers", "architect", "devteam", ("dev_verify", "skill_test"), "testing"),
+    ("debugging", "Debugging Engineers", "architect", "devteam", ("dev_reproduce",), "debugging"),
+    ("code_review", "Code Reviewers", "architect", "devteam", ("dev_review",), "review"),
+    ("security", "Security Engineers", "architect", "triage", ("security_scan",), "security"),
+    ("performance", "Performance Engineers", "architect", "triage", ("perf_scan", "twin_eval"), "tasks"),
     ("skill_director", "Skill Discovery Agents", "chief", "skillfactory", ("skill_factory",), "skill_gaps"),
-    ("skill_creation", "Skill Creation Agents", "skill_director", "skillfactory", ("skill_factory",), "skill_build"),
-    ("skill_improvement", "Skill Improvement Agents", "skill_director", "skillfactory", ("skill_factory",), "skill_improve"),
+    ("skill_creation", "Skill Creation Agents", "skill_director", "skillfactory", ("skill_build",), "skill_build"),
+    ("skill_improvement", "Skill Improvement Agents", "skill_director", "skillfactory", ("skill_improve",), "skill_improve"),
     ("knowledge", "Knowledge Management Agents", "chief", "memory2", ("mem2_maint",), "knowledge"),
     ("memory_opt", "Memory Optimization Agents", "knowledge", "memory", ("memory_maint", "mem2_maint"), "tasks"),
     ("benchmarking", "Benchmarking Agents", "chief", "bench", ("bench", "bench2", "matrix", "learn_eval"), "tasks"),
-    ("qa", "Quality Assurance Agents", "benchmarking", "tests", ("dev_cycle", "skill_factory"), "qa"),
-    ("documentation", "Documentation Agents", "benchmarking", "forge", (), "docs"),
-    ("resources", "Resource Management Agents", "chief", "monitor", ("unload_idle",), "resources"),
-    ("failure_analysis", "Failure Analysis Agents", "chief", "cognition", ("diagnose",), "failures"),
+    ("qa", "Quality Assurance Agents", "benchmarking", "skillfactory", ("skill_measure",), "qa"),
+    ("documentation", "Documentation Agents", "benchmarking", "agentnet", ("doc_update",), "docs"),
+    ("resources", "Resource Management Agents", "chief", "universe", ("resource_check",), "resources"),
+    ("failure_analysis", "Failure Analysis Agents", "chief", "triage", ("diagnose", "failure_scan"), "failures"),
 ]
 KEYS = ("id", "name", "parent", "module", "kinds", "metric")
 
@@ -98,7 +98,8 @@ def metric(core, key, kinds, since):
         m = st.val("SELECT COUNT(*) FROM tool_needs WHERE status='failed' AND why LIKE '%فحص%' AND ts>?", (since,), 0) if _table(st, "tool_needs") else 0
         k = st.val("SELECT COUNT(*) FROM skill_audit WHERE event='state' AND detail LIKE '%static check%' AND ts>?", (since,), 0) \
             if _table(st, "skill_audit") else 0
-        return _m(n + m + k, n + m + k, "unsafe changes / code blocked before running") if n + m + k else None
+        f = st.val("SELECT COUNT(*) FROM findings WHERE source='security' AND updated>?", (since,), 0) if _table(st, "findings") else 0
+        return _m(n + m + k + f, n + m + k + f, "unsafe changes blocked before running + security findings (%d)" % f) if n + m + k + f else None
     if key.startswith("skill_"):
         return _skill_metric(st, key, since)
     if key == "qa":
@@ -119,7 +120,12 @@ def metric(core, key, kinds, since):
         return _m(d, d, "tasks deferred because the machine was short of memory/CPU (since start)") if d else None
     if key == "failures":
         n = st.val("SELECT COUNT(*) FROM tasks WHERE status='failed' AND finished>?", (since,), 0)
-        return _m(n, n, "failed tasks available for failure analysis") if n else None
+        if not n:
+            return None
+        if not _table(st, "findings"):
+            return _m(0.0, n, "share of failed tasks triaged into findings (not triaged yet)")
+        t = st.val("SELECT COALESCE(SUM(n),0) FROM findings WHERE source='failures' AND updated>?", (since,), 0)
+        return _m(round(min(1.0, t / float(n)), 3), n, "share of failed tasks triaged into findings (severity/impact/evidence)")
     return None
 
 
@@ -205,6 +211,11 @@ def report(core, window=WEEK):
             status = "idle"
         else:
             status = "on demand"
+        from . import agentnet as AN                      # who executes the role: a functional agent, an existing agent, or a shared service
+        aid = AN.ROLE_AGENT.get(d["id"], d["id"])
+        a = getattr(core, "agents", {}).get(aid)
+        d["agent"] = ("%s (%s)" % (a.id, a.status)) if a is not None else ("shared service: " + AN.SHARED_SERVICE[d["id"]]
+                                                                          if d["id"] in AN.SHARED_SERVICE else None)
         d.update({"kinds": list(d["kinds"]), "status": status, "last": last, "measure": m})
         out.append(d)
     return out

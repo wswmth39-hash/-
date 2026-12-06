@@ -6665,6 +6665,10 @@ def _test_ai(check, tmp):
     import zintchi_ai.tests_v62 as v62_tests
     n13 = v62_tests.run(verbose=False)
     check(n13 >= 14, "الأولويات من إشارات مقاسة، نقل المعرفة (مهارة مكتسبة ← ذاكرة مشتركة، المرفوض والقديم ما ينحقن)، مركز التحكم من الجداول (%d فحص)" % n13)
+    import zintchi_ai.tests_v63 as v63_tests
+    n14 = v63_tests.run(verbose=False)
+    check(n14 >= 180, "الوكلاء الوظيفيون: كل وكيل يستلم مهمة حقيقية من الطابور وينفّذها ويسجّل نجاحه/فشله ويبلّغ رئيسه؛ مراحل التطوير والمهارات "
+          "بوكلاء مختلفين؛ فرز الإخفاقات بالخطورة؛ إدارة الوكلاء (%d فحص)" % n14)
     import zintchi_ai.tests_local as lo_tests
     lo = lo_tests.run(verbose=False)
     bad = [nm for okk, nm in lo if not okk]

@@ -26,7 +26,10 @@ from .skillfactory import bench_locked
 SCHEMA = """CREATE TABLE IF NOT EXISTS dev_jobs (id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL, updated REAL, source TEXT, sig TEXT, file TEXT,
   line INTEGER, problem TEXT, state TEXT, patch TEXT, test TEXT, reviews TEXT, result TEXT, cv_id INTEGER, why TEXT);
 CREATE TABLE IF NOT EXISTS dev_audit (id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL, job INTEGER, event TEXT, detail TEXT);"""
-ACTIVE = ("queued", "proposing", "testing", "reviewing", "applying")
+ACTIVE = ("queued", "proposing", "reproducing", "verifying", "reviewing", "applying")
+# each stage is a separate task kind, executed by its own agent through the real queue (agentnet routes them)
+STAGE_KIND = {"queued": "dev_propose", "proposing": "dev_propose", "reproducing": "dev_reproduce", "verifying": "dev_verify",
+              "reviewing": "dev_review", "applying": "dev_apply"}
 REPEAT = 3
 TEST_BANNED = re.compile(r"\b(subprocess|socket|shutil|urllib|requests|http\.client|ctypes|multiprocessing|os\.system|os\.remove|os\.unlink|"
                          r"rmtree|os\.rename|os\.replace|__import__|eval|exec)\b")
@@ -139,21 +142,55 @@ class DevTeam:
         return out
 
     def detect(s):
-        for w in s.weaknesses():
-            if s.st.one("SELECT 1 FROM dev_jobs WHERE sig=? AND file=? AND (state IN (%s) OR state='applied' OR ts>?)" %
-                        ",".join("'%s'" % x for x in ACTIVE), (w["sig"], w["file"], time.time() - 3 * 86400)):
+        """Next job from triage (severity × impact × reproducibility × evidence), not only repeated errors."""
+        from .triage import Triage
+        tr = Triage(s.core)
+        tr.scan_failures()
+        for _ in range(20):
+            f = tr.next_for_development()
+            if f is None:
+                return None
+            if s.protected(f["file"]):
+                tr.mark(f["id"], "protected")
+                s.audit(None, "skipped_protected", {"file": f["file"], "sig": f["sig"]})
                 continue
-            if s.protected(w["file"]):
-                s.audit(None, "skipped_protected", {"file": w["file"], "sig": w["sig"]})
+            if s.st.one("SELECT 1 FROM dev_jobs WHERE sig=? AND file=? AND ts>? AND state NOT IN ('rolled_back')", (f["sig"], f["file"], time.time() - 3 * 86400)):
+                tr.mark(f["id"], "attempted")
                 continue
             jid = s.st.exec("INSERT INTO dev_jobs (ts, updated, source, sig, file, line, problem, state) VALUES (?,?,?,?,?,?,?,?)",
-                            (time.time(), time.time(), "repeated_error", w["sig"], w["file"], w["line"],
-                             "The error below happened %d times in real tasks (%s):\n%s" % (w["n"], ", ".join(w["kinds"]), w["err"][-1500:]),
-                             "queued")).lastrowid
-            s.audit(jid, "queued", {"n": w["n"], "file": w["file"], "line": w["line"]})
-            s.st.log("code_evolution", "👩‍💻 مهمة تطوير #%d: خطأ تكرر %d مرات في %s" % (jid, w["n"], w["file"]), agent="devteam")
+                            (time.time(), time.time(), "%s:%s" % (f["source"], f["severity"]), f["sig"], f["file"], f["line"],
+                             "Severity %s (%s). Evidence:\n%s" % (f["severity"], f["source"], f["evidence"]), "queued")).lastrowid
+            tr.mark(f["id"], "developing", jid)
+            s.audit(jid, "queued", {"finding": f["id"], "severity": f["severity"], "n": f["n"], "file": f["file"], "line": f["line"]})
+            s.st.log("code_evolution", "👩‍💻 مهمة تطوير #%d: %s (%s) في %s" % (jid, f["severity"], f["source"], f["file"]), agent="senior_dev")
             return jid
         return None
+
+    def _finding_done(s, jid, status):
+        if s.st.one("SELECT name FROM sqlite_master WHERE name='findings'"):
+            s.st.exec("UPDATE findings SET status=?, updated=? WHERE job=?", (status, time.time(), jid))
+
+    def active_jobs(s):
+        return [s.row(r[0]) for r in s.st.rows("SELECT id FROM dev_jobs WHERE state IN (%s) ORDER BY id" % ",".join("'%s'" % x for x in ACTIVE))]
+
+    def run_stage(s, jid, kind):
+        """Executed by the agent that owns `kind`. Runs the job's current stage only if it belongs to that kind."""
+        if bench_locked(s.core):
+            return {"skipped": "benchmark lock"}
+        d = s.row(jid)
+        if d is None or d["state"] not in ACTIVE or STAGE_KIND[d["state"]] != kind:
+            return {"id": jid, "skipped": "stage already moved on"}
+        try:
+            getattr(s, "_s_" + d["state"])(d)
+            if d["state"] == "queued":
+                d = s.row(jid)
+                getattr(s, "_s_" + d["state"])(d)
+        except Exception as e:                                    # noqa: BLE001
+            s.audit(jid, "error", "%s: %s" % (type(e).__name__, str(e)[:300]))
+            s._set(jid, "failed", "internal error: %s" % e)
+            s._finding_done(jid, "open")
+            raise
+        return {"id": jid, "state": s.row(jid)["state"]}
 
     def step(s):
         if bench_locked(s.core):
@@ -162,7 +199,7 @@ class DevTeam:
         r = s.st.one("SELECT id FROM dev_jobs WHERE state IN (%s) ORDER BY id LIMIT 1" % ",".join("'%s'" % x for x in ACTIVE))
         jid = r[0] if r else s.detect()
         if jid is None:
-            return {"idle": "no repeated error to fix"}
+            return {"idle": "no finding that warrants development"}
         d = s.row(jid)
         try:
             getattr(s, "_s_" + d["state"])(d)
@@ -195,9 +232,10 @@ class DevTeam:
         if bad:
             return s._fail(d, "the guard refused the patch: %s" % bad)
         s.audit(d["id"], "proposed", {"why": patch["why"], "lines_old": p["old"].count("\n") + 1})
-        s._set(d["id"], "testing", "patch proposed", patch=patch)
+        s._set(d["id"], "reproducing", "patch proposed", patch=patch)
 
-    def _s_testing(s, d):
+    def _s_reproducing(s, d):
+        """Debugging: reproduce the problem as a test, written WITHOUT seeing the patch."""
         prompt = ("Write a short standalone Python regression test for this bug in %s. It runs from the project root (so `import zintchi_ai...` "
                   "or `import pocket_bot` work). It must exit with an error (raise or assert) while the bug is present and finish normally "
                   "once it is fixed. No network, no subprocess, no file deletion. Do not depend on timing.\n%s\n\nCode:\n%s\n"
@@ -206,6 +244,11 @@ class DevTeam:
         if not test or TEST_BANNED.search(test):
             return s._fail(d, "no usable regression test (missing or uses forbidden calls)")
         s.audit(d["id"], "tests_written", {"lines": test.count("\n") + 1})
+        s._set(d["id"], "verifying", "regression test written", test=test)
+
+    def _s_verifying(s, d):
+        """Testing: the test must FAIL on the current code and PASS on the patched code (isolated copies)."""
+        test = d["test"]
         content, _bad = s.cv.validate(d["patch"])
         before = s._run_test(test, None)
         after = s._run_test(test, content, d["file"])
@@ -214,7 +257,7 @@ class DevTeam:
             s.audit(d["id"], "tests_failed", res)
             return s._fail(d, "evidence missing: the test %s" % ("does not fail on the current code" if not res["fails_before"]
                                                                  else "still fails with the patch"), result=res)
-        s._set(d["id"], "reviewing", "regression test fails before and passes after the patch", test=test, result=res)
+        s._set(d["id"], "reviewing", "regression test fails before and passes after the patch", result=res)
 
     def _run_test(s, test, content, rel=None):
         d = s.cv.stage(rel or "pocket_bot.py", content if content is not None else open(os.path.join(s.cv.root, "pocket_bot.py"), encoding="utf-8").read())
@@ -249,6 +292,7 @@ class DevTeam:
         cv_id = r.get("id") or s.st.val("SELECT MAX(id) FROM code_versions WHERE source='devteam'")
         if r.get("ok"):
             s._set(d["id"], "applied", "full tests + smoke passed; deployed with backup (auto-rollback watches it)", cv_id=cv_id)
+            s._finding_done(d["id"], "fixed")
             s.st.log("code_evolution", "👩‍💻✅ تعديل #%d طُبّق بعد اختبار انحدار ومراجعتين ونجاح كل الاختبارات" % d["id"], agent="devteam")
         else:
             s.audit(d["id"], "apply_failed", r.get("why"))
@@ -256,17 +300,26 @@ class DevTeam:
 
     def _fail(s, d, why, **f):
         s._set(d["id"], "rejected", why, **f)
+        s._finding_done(d["id"], "attempted")
         s.st.log("code_evolution", "👩‍💻❌ مهمة تطوير #%d توقفت: %s" % (d["id"], why[:160]), agent="devteam")
         return why
+
+    def _findings(s):
+        if not s.st.one("SELECT name FROM sqlite_master WHERE name='findings'"):
+            return []
+        from .triage import Triage
+        return Triage(s.core).view()[:10]
 
     def _sync_rollbacks(s):
         for jid, cv_id in s.st.rows("SELECT id, cv_id FROM dev_jobs WHERE state='applied' AND cv_id IS NOT NULL"):
             st = s.st.val("SELECT status FROM code_versions WHERE id=?", (cv_id,))
             if st in ("rolled_back", "auto_rollback"):
                 s._set(jid, "rolled_back", "codevo rolled the change back (%s)" % st)
+                s._finding_done(jid, "open")
 
     def view(s):
         by = dict(s.st.rows("SELECT state, COUNT(*) FROM dev_jobs GROUP BY state"))
         rows = s.st.rows("SELECT id, ts, file, state, why FROM dev_jobs ORDER BY id DESC LIMIT 20")
         return {"by_state": by, "recent": [dict(zip(("id", "ts", "file", "state", "why"), r)) for r in rows],
-                "weaknesses": [{k: w[k] for k in ("file", "sig", "n")} for w in s.open_weaknesses()[:5]], "locked": bench_locked(s.core)}
+                "weaknesses": [{k: w[k] for k in ("file", "sig", "n")} for w in s.open_weaknesses()[:5]],
+                "findings": s._findings(), "locked": bench_locked(s.core)}

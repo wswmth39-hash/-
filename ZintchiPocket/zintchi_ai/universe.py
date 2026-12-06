@@ -175,8 +175,16 @@ class Universe:
             if go_dev:                                            # 👩‍💻 كل ساعة، بدون زر
                 n += bool(submit("dev_cycle", {"budget": 900}, task_priority(pri, "devteam"), key="dev_cycle:%d" % (now // 3600), heavy=True))
         s.core.res2.breakers()
-        if due("unload_idle", 600):
-            s.core.res2.unload_idle()                         # يرجع فورًا لو ما فيه كرت شاشة أو الذاكرة تكفي
+        # 🧑‍🤝‍🧑 أعمال الوكلاء الوظيفيين (agentnet): كل نوع له وكيل يملكه — ما فيه مسار تنفيذ معزول عن الطابور
+        for kind, every, pr in (("resource_check", 600, 3),      # مدير الموارد: لقطة + تفريغ النموذج الخامل (كان استدعاء مباشر هنا)
+                                ("failure_scan", 3600, 3),       # محلل الإخفاقات: فرز كل فشل بالخطورة والأثر والدليل
+                                ("agent_mgmt", 3600, 3),         # مهندس الوكلاء: نقص متخصصين، مهام عالقة، تكرار، ضعف، أداء
+                                ("security_scan", 86400, 3),     # مهندس الأمن
+                                ("eng_scan", 86400, 2),          # المعماري (كان مُعرّف بس وما ينرسل أبدًا)
+                                ("perf_scan", 86400, 2),         # مهندس الأداء
+                                ("doc_update", 86400, 1)):       # التوثيق: سجل التغييرات الحقيقية
+            if due(kind, every):
+                n += bool(submit(kind, {}, pr, key="%s:%d" % (kind, now // every)))
         return n
 
     def _changed(s, name, sig):

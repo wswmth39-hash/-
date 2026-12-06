@@ -34,6 +34,9 @@ SCHEMA = """CREATE TABLE IF NOT EXISTS skill_pipeline (id INTEGER PRIMARY KEY AU
 CREATE TABLE IF NOT EXISTS skill_audit (id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL, pid INTEGER, state TEXT, event TEXT, detail TEXT);"""
 
 ACTIVE = ("detected", "baseline", "designing", "writing", "testing", "improving", "measuring", "confirming")
+# which agent (by task kind) owns each stage — the factory is run by several agents, not by one loop
+STATE_KIND = {"detected": "skill_measure", "baseline": "skill_measure", "designing": "skill_build", "writing": "skill_build",
+              "testing": "skill_test", "improving": "skill_improve", "measuring": "skill_measure", "confirming": "skill_measure"}
 TERMINAL = ("acquired", "rejected", "retired")
 MAX_IMPROVE = 2              # rewrites after a failed test before the attempt is rejected
 AGREE_MIN = 0.9              # share of inputs on which the two independent implementations must agree
@@ -274,6 +277,27 @@ class SkillFactory:
             return {"id": pid, "state": d["state"], "error": str(e)[:200]}
         return {"id": pid, "state": s.row(pid)["state"], "result": res}
 
+    def active(s):
+        """Open attempts with the task kind of the agent that owns their current stage."""
+        q = "SELECT id, state FROM skill_pipeline WHERE state IN (%s) ORDER BY id" % ",".join("'%s'" % x for x in ACTIVE)
+        return [{"id": i, "state": st, "kind": STATE_KIND[st]} for i, st in s.st.rows(q)]
+
+    def run_state(s, pid, kind):
+        """Run ONE stage of attempt `pid` for the agent whose task kind is `kind` (refuses a stage it does not own)."""
+        if bench_locked(s.core):
+            return {"skipped": "benchmark lock"}
+        d = s.row(pid)
+        if not d or d["state"] not in ACTIVE:
+            return {"id": pid, "noop": "attempt is %s" % (d or {}).get("state")}
+        if STATE_KIND[d["state"]] != kind:
+            return {"id": pid, "noop": "stage %s belongs to %s, not %s" % (d["state"], STATE_KIND[d["state"]], kind)}
+        try:
+            res = getattr(s, "_s_" + d["state"])(d)
+        except Exception as e:                                       # noqa: BLE001 — recorded, the attempt stays resumable
+            s.audit(pid, d["state"], "error", "%s: %s" % (repr(type(e)), str(e)[:300]))
+            return {"id": pid, "state": d["state"], "error": str(e)[:200]}
+        return {"id": pid, "from": d["state"], "state": s.row(pid)["state"], "result": res}
+
     def run_until(s, max_steps=200):
         out = []
         for _ in range(max_steps):
@@ -397,13 +421,17 @@ class SkillFactory:
         s._set(d["id"], "measuring", "independent implementations agree on %d/%d inputs" % (agree, len(calls)))
 
     def _improve(s, d, info):
+        """Hand the attempt to the improvement stage (owned by the Skill Improvement agent) with the failing evidence."""
         if d["attempts"] >= MAX_IMPROVE:
             return s._fail(d, "testing", "still failing after %d rewrites: %s" % (MAX_IMPROVE, json.dumps(info, default=str)[:300]))
+        s._set(d["id"], "improving", "failed its tests → rewrite %d" % (d["attempts"] + 1), tests=info)
+
+    def _s_improving(s, d):
         extra = ("A previous version disagreed with an independent implementation or crashed on these cases (one of the two is wrong — "
-                 "recheck the logic carefully, do not just copy a value): %s\n") % json.dumps(info, default=str)[:900]
+                 "recheck the logic carefully, do not just copy a value): %s\n") % json.dumps(d["tests"], default=str)[:900]
         code, why = s._write(d["spec"], "program", 0.4, extra)
-        s._set(d["id"], "improving", "rewrite %d" % (d["attempts"] + 1), attempts=d["attempts"] + 1, **({"code": code} if code else {}))
-        s._set(d["id"], "testing", "retest after rewrite" if code else "rewrite failed (%s); retesting the previous code" % why)
+        s._set(d["id"], "testing", "retest after rewrite %d" % (d["attempts"] + 1) if code else
+               "rewrite failed (%s); retesting the previous code" % why, attempts=d["attempts"] + 1, **({"code": code} if code else {}))
 
     def _candidate(s, d):
         d = s.row(d["id"])

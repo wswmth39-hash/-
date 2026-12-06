@@ -247,7 +247,8 @@ def intel_view(core):
 def evolution_view(core):
     """نظام التطوّر الذاتي (6.0): الأدوار والتسلسل، مسار المهارات، فريق المطوّرين، الأولويات، الطابور، النشاط الذاتي، نمو المعرفة.
     كل رقم من جدول حقيقي؛ لو الجدول فاضي ← قائمة فاضية."""
-    out = {"roles": [], "skills": None, "dev": None, "priorities": [], "queue": [], "auto": [], "growth": [], "cycle": None}
+    out = {"roles": [], "skills": None, "dev": None, "priorities": [], "queue": [], "auto": [], "growth": [], "cycle": None, "agents": [],
+           "findings": [], "agent_perf": None}
     st = core.st
     for k, fn in (("roles", lambda: __import__("zintchi_ai.roles", fromlist=["x"]).tree(__import__("zintchi_ai.roles", fromlist=["x"]).report(core))),
                   ("skills", lambda: core.skillf.view() if getattr(core, "skillf", None) else None),
@@ -261,7 +262,10 @@ def evolution_view(core):
                       "ORDER BY id DESC LIMIT 15")]),
                   ("growth", lambda: [{"day": int(d), "n": n} for d, n in st.rows(
                       "SELECT CAST(ts/86400 AS INTEGER) AS d, COUNT(*) FROM knowledge WHERE ts>? GROUP BY d ORDER BY d", (time.time() - 7 * 86400,))]),
-                  ("cycle", lambda: st.kv_get("daily"))):
+                  ("cycle", lambda: st.kv_get("daily")),
+                  ("agents", lambda: __import__("zintchi_ai.agentnet", fromlist=["x"]).view(core)),
+                  ("findings", lambda: __import__("zintchi_ai.triage", fromlist=["x"]).Triage(core).view()),
+                  ("agent_perf", lambda: st.kv_get("agent_perf"))):
         try:
             out[k] = fn()
         except Exception:                                         # noqa: BLE001 — قسم ما يقدر يقرأ ← يبقى فاضي (مو رقم وهمي)

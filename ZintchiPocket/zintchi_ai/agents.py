@@ -800,10 +800,13 @@ class SkillCreator(Agent):
 
 
 class Architect(Agent):
-    handles = ("agent_need", "factory_trial")
+    handles = ("agent_need", "factory_trial", "agent_mgmt")
     heavy = ("factory_trial",)
 
     def run(s, task):
+        if task["kind"] == "agent_mgmt":                 # إدارة الوكلاء: نقص متخصصين، مهام عالقة، تكرار، ضعف، تقاعد آمن، أداء
+            from .agentmgr import AgentManager
+            return AgentManager(s.core, by=s.id).cycle()
         f = s.core.factory
         if task["kind"] == "agent_need":
             return f.handle_need(task["payload"], s)

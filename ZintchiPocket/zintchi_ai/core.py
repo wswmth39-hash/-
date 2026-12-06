@@ -17,6 +17,7 @@ import traceback
 
 from . import lab, security
 from .agents import AGENT_CLASSES, CORE_TASKS, DEFS
+from . import agentnet                                   # registers the functional role agents (kind "svc")
 from .universe import TASKS as V58_TASKS, Universe
 from .codevo import CodeEvolution
 from .learning import LearningEngine
@@ -79,6 +80,7 @@ class Core:
         s.counters = {"dup": 0, "conflicts": 0, "deferred": 0}
         s.clock = time.time                      # قابل للاستبدال بالاختبارات (محاكاة مرور الوقت)
         s.seed_agents()
+        agentnet.seed(s)
         s.reload_agents()
         s.u = Universe(s, root=code_root)                 # 🌌 5.8: الأنظمة الجديدة على نفس الطابور والسجل
         n = s.st.exec("UPDATE tasks SET status='queued', started=NULL WHERE status='running'").rowcount
@@ -159,11 +161,11 @@ class Core:
                 if ref is not None and ref in s.locks:
                     s.counters["conflicts"] += 1
                     continue                              # منع التعارض: وكيل ثاني شغّال على نفس الاستراتيجية
-                if kind in CORE_TASKS or kind in V58_TASKS:
-                    cands = [None]
-                else:
-                    cands = s._candidates(kind, ag)
-                    if not cands:
+                cands = s._candidates(kind, ag)            # an active agent that handles the kind always gets it (role agents)
+                if not cands:
+                    if kind in CORE_TASKS or kind in V58_TASKS:
+                        cands = [None]                         # fallback: no active agent for it → the core runs it itself
+                    else:
                         continue
                 if (heavy or pr <= 2) and not s.res.admit(heavy=bool(heavy), priority=pr):
                     s.counters["deferred"] += 1
@@ -182,7 +184,9 @@ class Core:
         t0 = time.time()
         task = {"id": tid, "key": key, "kind": kind, "payload": p}
         try:
-            if kind == "diagnose":
+            if a is not None:
+                res = a.run(task)                              # the agent that owns the kind executes it
+            elif kind == "diagnose":
                 res = s.diag.run()
             elif kind == "evolve_system":
                 res = {"params": s.evo.run(), "limits": s.evo.adapt_limits()}
@@ -190,13 +194,12 @@ class Core:
                 res = s.codevo.cycle()
             elif kind == "agent_study":
                 res = s.web.study(p.get("agent"))
-            elif kind in V58_TASKS:
-                res = s.u.run(kind, p)
             else:
-                res = a.run(task)
+                res = s.u.run(kind, p)
             s.st.exec("UPDATE tasks SET status='done', finished=?, result=? WHERE id=?", (time.time(), jd(res)[:4000], tid))
-            if a:
-                a.record(True, int(1000 * (time.time() - t0)))
+            ok = agentnet.outcome(res)                         # ok=False in the result → a failure in the agent's record; skips not counted
+            if a and ok is not None:
+                a.record(ok, int(1000 * (time.time() - t0)))
         except Exception as e:
             err = "%s: %s" % (type(e).__name__, e)
             s.st.exec("UPDATE tasks SET status='failed', finished=?, err=? WHERE id=?", (time.time(), (err + "\n" + traceback.format_exc()[-1500:]), tid))

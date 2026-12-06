@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
 """🎯 AUTONOMOUS PRIORITIES — one ranked list of what to improve next, built ONLY from measured signals:
 
-  1. critical weaknesses   : the same error repeating in real tasks (devteam.weaknesses)          weight 3
+  1. critical weaknesses   : triaged findings to develop (triage.py: a critical failure counts once; ordinary ones after
+                             repeats) — or, before the first triage, the same error repeating (devteam.weaknesses)   weight 3
   2. missing capabilities  : problem families the solver measurably fails (skillfactory.gaps)     weight 2
   3. reliability           : reasoning types whose real answers are rarely verified               weight 1.5
   4. unmet needs           : tools the system asked for and could not get (forge tool_needs)       weight 1
@@ -17,7 +18,16 @@ ORDER = {"fix": 0, "skill": 1, "reliability": 2, "need": 3}     # the user's ord
 def rank(core, limit=12):
     out = []
     dt = getattr(core, "devteam", None)
-    if dt is not None:
+    if core.st.one("SELECT name FROM sqlite_master WHERE name='findings'"):
+        # triaged findings (severity × impact × reproducibility × evidence) — a critical failure counts the first time it happens
+        for fid, src, sev, f, sig, n, score, dec in core.st.rows(
+                "SELECT id, source, severity, file, sig, n, score, decision FROM findings WHERE status='open' AND decision IN ('develop','route','investigate') "
+                "ORDER BY score DESC LIMIT 20"):
+            typ = "fix" if dec == "develop" else "need"
+            out.append({"type": typ, "target": "%s (%s)" % (f or src, (sig or "")[:60]), "score": round(W[typ] * min(1.0, score / 12.0), 3),
+                        "why": "%s %s finding, seen %d time(s), triage score %.2f → %s" % (sev, src, n, score, dec),
+                        "owner": "devteam" if dec == "develop" else ("agent_manager" if src == "capability" else "failure_analysis")})
+    elif dt is not None:
         for w in dt.open_weaknesses():
             out.append({"type": "fix", "target": "%s (%s)" % (w["file"], w["sig"][:60]), "score": round(W["fix"] * min(1.0, w["n"] / 10.0), 3),
                         "why": "same error %d times in real tasks" % w["n"], "owner": "devteam"})
