@@ -12,3 +12,6 @@ baseline_current_r2 test 0.0 {"logic": 0.0, "math": 0.0, "data": 0.0, "bug_find"
 2026-12-06T05:55:17Z start dro_nofb
 dro_nofb test 0.011 {"logic": 0.0, "math": 0.0, "data": 0.0, "bug_find": 0.125, "bug_fix": 0.0, "research": 0.0, "ambiguous": 0.0, "planning": 0.0, "contradiction": 0.0, "learn": 0.0}
 2026-12-06T05:55:18Z end dro_nofb rc=0
+2026-12-06T05:55:19Z start baseline_2b
+baseline_2b test 0.0 {"logic": 0.0, "math": 0.0, "data": 0.0, "bug_find": 0.0, "bug_fix": 0.0, "research": 0.0, "ambiguous": 0.0, "planning": 0.0, "contradiction": 0.0, "learn": 0.0}
+2026-12-06T05:55:21Z end baseline_2b rc=0
