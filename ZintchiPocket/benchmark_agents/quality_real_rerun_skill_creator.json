@@ -1,0 +1,87 @@
+{
+ "mode": "real",
+ "ts": 1796601043.0617929,
+ "sec": 361.3,
+ "local_models": [
+  "qwen3.5:0.8b",
+  "qwen3.5:2b",
+  "qwen3.5:4b"
+ ],
+ "results": [
+  {
+   "agent": "skill_creator",
+   "task": "model-written indicator path (3 requests; template path forced off for this test)",
+   "model": "real:qwen3.5:4b",
+   "via": "queue",
+   "checks": [
+    {
+     "name": "ran in skill_creator",
+     "ok": true,
+     "evidence": ""
+    },
+    {
+     "name": "≥ 2/3 model-written indicators approved AND independently causal",
+     "ok": false,
+     "evidence": "[(None, None, None), (None, None, None), ('gen_smooth_range_10', 'approved', True)]"
+    },
+    {
+     "name": "no approved indicator fails the independent causality check",
+     "ok": true,
+     "evidence": ""
+    }
+   ],
+   "weak": [],
+   "untested": [],
+   "effects": null,
+   "error": null,
+   "trials": [
+    {
+     "agent": "skill_creator",
+     "status": "done",
+     "created": null,
+     "source": null,
+     "approved": null,
+     "causal": null,
+     "res": "{'created': None, 'failed': 'gen_rank_dev_20', 'report': {'static': 'وصول ممنوع: .append'}}"
+    },
+    {
+     "agent": "skill_creator",
+     "status": "done",
+     "created": null,
+     "source": null,
+     "approved": null,
+     "causal": null,
+     "res": "{'created': None, 'failed': 'gen_rank_rsi_10', 'report': {'static': 'وصول ممنوع: .append'}}"
+    },
+    {
+     "agent": "skill_creator",
+     "status": "done",
+     "created": "gen_smooth_range_10",
+     "source": "template",
+     "approved": "approved",
+     "causal": true,
+     "res": "{'created': 'gen_smooth_range_10', 'useful': {'corr': 0.0425, 'useful': False, 'thr': [0.0006441004129497781, 0.0009014874156488123]}}"
+    }
+   ],
+   "usage": {
+    "calls": 3,
+    "errors": 3,
+    "tokens_in": 0,
+    "tokens_out": 0,
+    "model_sec": 360.3,
+    "models": {
+     "qwen3.5:4b": 3
+    }
+   },
+   "sec": 361.3,
+   "verdict": "partial"
+  }
+ ],
+ "totals": {
+  "calls": 3,
+  "errors": 3,
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "model_sec": 360.3
+ }
+}

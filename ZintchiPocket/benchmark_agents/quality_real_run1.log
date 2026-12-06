@@ -1,0 +1,57 @@
+== case_dev_real
+   dev backend trial 0: {"state": "rejected", "why": "evidence missing: the test does not fail on the current code", "oracle": [false, "ZeroDivisionError on []\n"], "test_quality": {"fails_on_buggy": false, "passes_on_reference": true}}
+   dev backend trial 1: {"state": "rejected", "why": "evidence missing: the test does not fail on the current code", "oracle": [false, "ZeroDivisionError on []\n"], "test_quality": {"fails_on_buggy": false, "passes_on_reference": false}}
+   dev backend trial 2: {"state": "rejected", "why": "evidence missing: the test does not fail on the current code", "oracle": [false, "ZeroDivisionError on []\n"], "test_quality": {"fails_on_buggy": false, "passes_on_reference": true}}
+   dev frontend trial 0: {"state": "rejected", "why": "the proposal was not a valid {old, new} patch", "oracle": [false, "Traceback (most recent call last):\n  File \"<string>\", line 2, in <module>\n    assert p.card('a<b>&c') == \"<div class='c'>a&lt;b&gt;&amp;c</div>\"\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError\n"], "test_quality": null}
+   dev frontend trial 1: {"state": "rejected", "why": "evidence missing: the test still fails with the patch", "oracle": [false, "Traceback (most recent call last):\n  File \"<string>\", line 2, in <module>\n    assert p.card('a<b>&c') == \"<div class='c'>a&lt;b&gt;&amp;c</div>\"\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError\n"], "test_quality": {"fails_on_buggy": true, "passes_on
+   dev frontend trial 2: {"state": "rejected", "why": "the proposal was not a valid {old, new} patch", "oracle": [false, "Traceback (most recent call last):\n  File \"<string>\", line 2, in <module>\n    assert p.card('a<b>&c') == \"<div class='c'>a&lt;b&gt;&amp;c</div>\"\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError\n"], "test_quality": null}
+backend_dev          partial    real:qwen3.5:2b                    bug actually fixed (hidden oracle) in ≥ 2/3 trials
+frontend_dev         partial    real:qwen3.5:2b                    produced a valid {old,new} patch accepted by the guard in ≥ ; bug actually fixed (hidden oracle) in ≥ 2/3 trials
+debugging            partial    real:qwen3.5:2b                    ≥ 2/3 of written tests are correct (fail on the bug AND pass
+testing              pass       none (runs tests)                  
+senior_dev           partial    none (decides)                     at least one real patch went all the way to deployment (pipe
+== case_review_real
+   review good_ternary #0: correct=True approved=False
+   review good_ternary #1: correct=True approved=False
+   review good_guard #0: correct=True approved=False
+   review good_guard #1: correct=True approved=False
+   review bad_max2 #0: correct=False approved=False
+   review bad_max2 #1: correct=False approved=False
+   review bad_intdiv #0: correct=False approved=False
+   review bad_intdiv #1: correct=False approved=False
+   review bad_plus1 #0: correct=False approved=False
+   review bad_plus1 #1: correct=False approved=False
+code_review          partial    real:qwen3.5:2b,qwen3.5:4b         accuracy ≥ 0.7 over 10 reviews
+== case_python_dev_real
+   python_dev 0: applied=1 skipped=None oracle=True
+   python_dev 1: applied=1 skipped=None oracle=True
+   python_dev 2: applied=1 skipped=None oracle=True
+python_dev           pass       real:qwen3.5:4b                    
+== case_skill_creator_real
+   skill_creator 0: {"agent": "skill_creator", "status": "done", "created": null, "source": null, "approved": null, "causal": null, "res": "{'created': None, 'failed': 'gen_rank_range_10', 'report': {'static': 'وصول ممنوع: .append'}}"}
+   skill_creator 1: {"agent": "skill_creator", "status": "done", "created": null, "source": null, "approved": null, "causal": null, "res": "{'created': None, 'failed': 'gen_rank_body_3', 'report': {'static': 'وصول ممنوع: .append'}}"}
+   skill_creator 2: {"agent": "skill_creator", "status": "done", "created": "gen_smooth_close_3", "source": "template", "approved": "approved", "causal": true, "res": "{'created': 'gen_smooth_close_3', 'useful': {'corr': 0.0322, 'useful': False, 'thr': [1.1031078257439042, 1.14902562995844]}}"}
+skill_creator        partial    real:qwen3.5:4b                    ≥ 2/3 model-written indicators approved AND independently ca
+== case_research_real
+   research Study 1: 0 model ideas, hit=False
+   research Study 2: 0 model ideas, hit=False
+   research Study 3: 0 model ideas, hit=False
+   research History of Rome: 0 model ideas, hit=None
+   research Market commentary: 0 model ideas, hit=None
+research             partial    real:qwen3.5:4b                    recall ≥ 2/3 planted rules; precision ≥ 0.5
+== case_learning_real
+   learning 0: valid 3 / raw 3
+   learning 1: valid 2 / raw 3
+   learning 2: valid 3 / raw 3
+learning             pass       real:qwen3.5:4b                    
+== case_engineer_real
+role_engineer        pass       real:qwen3.5:4b                    
+== case_skills_real
+   skill clock: rejected — testing: still failing after 2 rewrites: {"inputs": 15, "agree": 0, "rate": 0.0, "example_crashes": 3, "disagree": [{"args": ["15", "35", "438"], "a": "<class '
+skill_director       pass       none (decides)                     
+skill_creation       pass       real:qwen3.5:2b,qwen3.5:4b         
+testing:skill        pass       none (runs code)                   
+skill_improvement    pass       real:qwen3.5:2b,qwen3.5:4b         
+qa                   not tested real:qwen3.5:2b,qwen3.5:4b         
+done in 2042s; {'calls': 94, 'errors': 3, 'tokens_in': 19224, 'tokens_out': 12545, 'model_sec': 2034.3}
+rc=0

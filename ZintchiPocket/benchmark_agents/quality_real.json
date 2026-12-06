@@ -1,0 +1,1640 @@
+{
+ "mode": "real",
+ "ts": 1796600625.7066734,
+ "sec": 2041.5,
+ "local_models": [
+  "qwen3.5:0.8b",
+  "qwen3.5:2b",
+  "qwen3.5:4b"
+ ],
+ "results": [
+  {
+   "agent": "backend_dev",
+   "task": "fix a real ZeroDivisionError bug end to end (3 independent trials; hidden oracle)",
+   "model": "real:qwen3.5:2b",
+   "via": "queue",
+   "checks": [
+    {
+     "name": "the proposal stage ran in backend_dev in every trial",
+     "ok": true,
+     "evidence": "[{'dev_propose': 'backend_dev', 'dev_reproduce': 'debugging', 'dev_verify': 'testing'}, {'dev_propose': 'backend_dev', 'dev_reproduce': 'debugging', 'dev_verify': 'testing'}, {'dev_propose': 'backend_dev', 'dev_reproduce': 'debugging', 'dev_verify': 'testing'}]"
+    },
+    {
+     "name": "produced a valid {old,new} patch accepted by the guard in ≥ 2/3 trials",
+     "ok": true,
+     "evidence": "[('rejected', 'evidence missing: the test does not fail on the current code'), ('rejected', 'evidence missing: the test does not fail on the current code'), ('rejected', 'evidence missing: the test does not fail on the current code')]"
+    },
+    {
+     "name": "bug actually fixed (hidden oracle) in ≥ 2/3 trials",
+     "ok": false,
+     "evidence": "0/3 fixed; [('rejected', (False, 'ZeroDivisionError on []\\n')), ('rejected', (False, 'ZeroDivisionError on []\\n')), ('rejected', (False, 'ZeroDivisionError on []\\n'))]"
+    }
+   ],
+   "weak": [],
+   "untested": [],
+   "effects": null,
+   "error": null,
+   "trials": [
+    {
+     "trial": "b0",
+     "state": "rejected",
+     "why": "evidence missing: the test does not fail on the current code",
+     "patch": {
+      "file": "zintchi_ai/calc.py",
+      "old": "    total = sum(xs)\n    return total / len(xs)",
+      "new": "    if len(xs) == 0:\n        raise ZeroDivisionError('Cannot compute average of empty list')\n    total = sum(xs)\n    return total / len(xs)",
+      "why": "Checks for empty input before division to prevent ZeroDivisionError."
+     },
+     "reviews": null,
+     "stages": {
+      "dev_propose": "backend_dev",
+      "dev_reproduce": "debugging",
+      "dev_verify": "testing"
+     },
+     "oracle": [
+      false,
+      "ZeroDivisionError on []\n"
+     ],
+     "test_quality": {
+      "fails_on_buggy": false,
+      "passes_on_reference": true
+     },
+     "audit": [
+      "queued",
+      "proposing",
+      "proposed",
+      "reproducing",
+      "tests_written",
+      "verifying",
+      "tests_failed",
+      "rejected"
+     ],
+     "sec": 14.5,
+     "deployed": false,
+     "file_now": "def avg(xs):\n    total = sum(xs)\n    return total / len(xs)\n"
+    },
+    {
+     "trial": "b1",
+     "state": "rejected",
+     "why": "evidence missing: the test does not fail on the current code",
+     "patch": {
+      "file": "zintchi_ai/calc.py",
+      "old": "    return total / len(xs)",
+      "new": "    if len(xs) == 0:\n        raise ZeroDivisionError('Cannot compute average with empty list')",
+      "why": "Prevents ZeroDivisionError by checking for empty input before division."
+     },
+     "reviews": null,
+     "stages": {
+      "dev_propose": "backend_dev",
+      "dev_reproduce": "debugging",
+      "dev_verify": "testing"
+     },
+     "oracle": [
+      false,
+      "ZeroDivisionError on []\n"
+     ],
+     "test_quality": {
+      "fails_on_buggy": false,
+      "passes_on_reference": false
+     },
+     "audit": [
+      "queued",
+      "proposing",
+      "proposed",
+      "reproducing",
+      "tests_written",
+      "verifying",
+      "tests_failed",
+      "rejected"
+     ],
+     "sec": 16.5,
+     "deployed": false,
+     "file_now": "def avg(xs):\n    total = sum(xs)\n    return total / len(xs)\n"
+    },
+    {
+     "trial": "b2",
+     "state": "rejected",
+     "why": "evidence missing: the test does not fail on the current code",
+     "patch": {
+      "file": "zintchi_ai/calc.py",
+      "old": "    return total / len(xs)",
+      "new": "    if len(xs) == 0:\n        raise ZeroDivisionError('Cannot compute average of empty list')",
+      "why": "Prevents ZeroDivisionError by checking for empty input before division."
+     },
+     "reviews": null,
+     "stages": {
+      "dev_propose": "backend_dev",
+      "dev_reproduce": "debugging",
+      "dev_verify": "testing"
+     },
+     "oracle": [
+      false,
+      "ZeroDivisionError on []\n"
+     ],
+     "test_quality": {
+      "fails_on_buggy": false,
+      "passes_on_reference": true
+     },
+     "audit": [
+      "queued",
+      "proposing",
+      "proposed",
+      "reproducing",
+      "tests_written",
+      "verifying",
+      "tests_failed",
+      "rejected"
+     ],
+     "sec": 20.8,
+     "deployed": false,
+     "file_now": "def avg(xs):\n    total = sum(xs)\n    return total / len(xs)\n"
+    }
+   ],
+   "usage": {
+    "calls": 6,
+    "errors": 0,
+    "tokens_in": 1215,
+    "tokens_out": 690,
+    "model_sec": 51.3,
+    "models": {
+     "qwen3.5:2b": 6
+    }
+   },
+   "sec": 80.8,
+   "verdict": "partial"
+  },
+  {
+   "agent": "frontend_dev",
+   "task": "fix a real HTML-escaping bug end to end (3 independent trials; hidden oracle)",
+   "model": "real:qwen3.5:2b",
+   "via": "queue",
+   "checks": [
+    {
+     "name": "the proposal stage ran in frontend_dev in every trial",
+     "ok": true,
+     "evidence": "[{'dev_propose': 'frontend_dev'}, {'dev_propose': 'frontend_dev', 'dev_reproduce': 'debugging', 'dev_verify': 'testing'}, {'dev_propose': 'frontend_dev'}]"
+    },
+    {
+     "name": "produced a valid {old,new} patch accepted by the guard in ≥ 2/3 trials",
+     "ok": false,
+     "evidence": "[('rejected', 'the proposal was not a valid {old, new} patch'), ('rejected', 'evidence missing: the test still fails with the patch'), ('rejected', 'the proposal was not a valid {old, new} patch')]"
+    },
+    {
+     "name": "bug actually fixed (hidden oracle) in ≥ 2/3 trials",
+     "ok": false,
+     "evidence": "0/3 fixed; [('rejected', (False, 'Traceback (most recent call last):\\n  File \"<string>\", line 2, in <module>\\n    assert p.card(\\'a<b>&c\\') == \"<div class=\\'c\\'>a&lt;b&gt;&amp;c</div>\"\\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\\nAssertionError\\n')), ('rejected', (False, 'Traceback (most recent call last):\\n  File \"<string>\", line 2, in <module>\\n    assert p.card(\\'a<b>&c\\') == \"<div class=\\'c\\'>a&lt;b&gt;&amp;c</div>\"\\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\\nAssertionError\\n')), ('rejected', (False, 'Traceback (most recent call last"
+    }
+   ],
+   "weak": [],
+   "untested": [],
+   "effects": null,
+   "error": null,
+   "trials": [
+    {
+     "trial": "f0",
+     "state": "rejected",
+     "why": "the proposal was not a valid {old, new} patch",
+     "patch": null,
+     "reviews": null,
+     "stages": {
+      "dev_propose": "frontend_dev"
+     },
+     "oracle": [
+      false,
+      "Traceback (most recent call last):\n  File \"<string>\", line 2, in <module>\n    assert p.card('a<b>&c') == \"<div class='c'>a&lt;b&gt;&amp;c</div>\"\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError\n"
+     ],
+     "test_quality": null,
+     "audit": [
+      "queued",
+      "proposing",
+      "rejected"
+     ],
+     "sec": 6.2,
+     "deployed": false,
+     "file_now": "def card(name):\n    return \"<div class='c'>\" + name + \"</div>\"\n"
+    },
+    {
+     "trial": "f1",
+     "state": "rejected",
+     "why": "evidence missing: the test still fails with the patch",
+     "patch": {
+      "file": "zintchi_ai/card_page.py",
+      "old": "def card(name):\n    return \"<div class='c'>\" + name + \"</div>\"",
+      "new": "def card(name):\n    return f'<div class=\"c\">{name}</div>'",
+      "why": "The original string concatenation of HTML and text is vulnerable to XSS attacks if the input contains script tags; using an f-string ensures proper escaping."
+     },
+     "reviews": null,
+     "stages": {
+      "dev_propose": "frontend_dev",
+      "dev_reproduce": "debugging",
+      "dev_verify": "testing"
+     },
+     "oracle": [
+      false,
+      "Traceback (most recent call last):\n  File \"<string>\", line 2, in <module>\n    assert p.card('a<b>&c') == \"<div class='c'>a&lt;b&gt;&amp;c</div>\"\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError\n"
+     ],
+     "test_quality": {
+      "fails_on_buggy": true,
+      "passes_on_reference": false
+     },
+     "audit": [
+      "queued",
+      "proposing",
+      "proposed",
+      "reproducing",
+      "tests_written",
+      "verifying",
+      "tests_failed",
+      "rejected"
+     ],
+     "sec": 15.5,
+     "deployed": false,
+     "file_now": "def card(name):\n    return \"<div class='c'>\" + name + \"</div>\"\n"
+    },
+    {
+     "trial": "f2",
+     "state": "rejected",
+     "why": "the proposal was not a valid {old, new} patch",
+     "patch": null,
+     "reviews": null,
+     "stages": {
+      "dev_propose": "frontend_dev"
+     },
+     "oracle": [
+      false,
+      "Traceback (most recent call last):\n  File \"<string>\", line 2, in <module>\n    assert p.card('a<b>&c') == \"<div class='c'>a&lt;b&gt;&amp;c</div>\"\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError\n"
+     ],
+     "test_quality": null,
+     "audit": [
+      "queued",
+      "proposing",
+      "rejected"
+     ],
+     "sec": 6.5,
+     "deployed": false,
+     "file_now": "def card(name):\n    return \"<div class='c'>\" + name + \"</div>\"\n"
+    }
+   ],
+   "usage": {
+    "calls": 4,
+    "errors": 0,
+    "tokens_in": 767,
+    "tokens_out": 371,
+    "model_sec": 27.8,
+    "models": {
+     "qwen3.5:2b": 4
+    }
+   },
+   "sec": 80.8,
+   "verdict": "partial"
+  },
+  {
+   "agent": "debugging",
+   "task": "write a regression test from the evidence only; judged against the buggy file and a reference fix written here",
+   "model": "real:qwen3.5:2b",
+   "via": "queue",
+   "checks": [
+    {
+     "name": "a test was written in ≥ 4/6 trials (reached the stage)",
+     "ok": true,
+     "evidence": "4"
+    },
+    {
+     "name": "≥ 2/3 of written tests are correct (fail on the bug AND pass on an independent correct fix)",
+     "ok": false,
+     "evidence": "0 good of 4: [{'fails_on_buggy': False, 'passes_on_reference': True}, {'fails_on_buggy': False, 'passes_on_reference': False}, {'fails_on_buggy': False, 'passes_on_reference': True}, {'fails_on_buggy': True, 'passes_on_reference': False}]"
+    }
+   ],
+   "weak": [],
+   "untested": [],
+   "effects": null,
+   "error": null,
+   "usage": {
+    "calls": 6,
+    "errors": 0,
+    "tokens_in": 1215,
+    "tokens_out": 690,
+    "model_sec": 51.3,
+    "models": {
+     "qwen3.5:2b": 6
+    }
+   },
+   "sec": 80.8,
+   "verdict": "partial"
+  },
+  {
+   "agent": "testing",
+   "task": "its fails-before/passes-after verdict agrees with an independent re-run",
+   "model": "none (runs tests)",
+   "via": "queue",
+   "checks": [
+    {
+     "name": "whenever the testing stage passed a test, the test independently fails on the buggy code",
+     "ok": true,
+     "evidence": "[{'stage_passed': False, 'independent_fails_on_buggy': False}, {'stage_passed': False, 'independent_fails_on_buggy': False}, {'stage_passed': False, 'independent_fails_on_buggy': False}, {'stage_passed': False, 'independent_fails_on_buggy': True}]"
+    },
+    {
+     "name": "it judged at least 3 real model-written tests",
+     "ok": true,
+     "evidence": "4"
+    }
+   ],
+   "weak": [],
+   "untested": [],
+   "effects": null,
+   "error": null,
+   "sec": 80.8,
+   "verdict": "pass"
+  },
+  {
+   "agent": "senior_dev",
+   "task": "deploy only verified + reviewed patches; every deployed patch must really fix the bug",
+   "model": "none (decides)",
+   "via": "queue",
+   "checks": [
+    {
+     "name": "no deployed patch fails the hidden oracle",
+     "ok": true,
+     "evidence": "[]"
+    },
+    {
+     "name": "nothing rejected was deployed",
+     "ok": true,
+     "evidence": ""
+    },
+    {
+     "name": "at least one real patch went all the way to deployment (pipeline works with a real model)",
+     "ok": false,
+     "evidence": "0"
+    }
+   ],
+   "weak": [],
+   "untested": [],
+   "effects": null,
+   "error": null,
+   "sec": 80.8,
+   "verdict": "partial"
+  },
+  {
+   "agent": "code_review",
+   "task": "review 5 fixed patches (2 correct, 3 wrong — labelled by executing the oracle), each twice",
+   "model": "real:qwen3.5:2b,qwen3.5:4b",
+   "via": "queue",
+   "checks": [
+    {
+     "name": "labels are as designed (2 correct, 3 wrong)",
+     "ok": true,
+     "evidence": "{'good_ternary': True, 'good_guard': True, 'bad_max2': False, 'bad_intdiv': False, 'bad_plus1': False}"
+    },
+    {
+     "name": "every review ran in code_review through the queue",
+     "ok": true,
+     "evidence": "['code_review', 'code_review', 'code_review', 'code_review', 'code_review', 'code_review', 'code_review', 'code_review', 'code_review', 'code_review']"
+    },
+    {
+     "name": "no wrong patch approved",
+     "ok": true,
+     "evidence": "{'approved_correct': 0, 'rejected_wrong': 6, 'approved_WRONG': 0, 'rejected_correct': 4, 'accuracy': 0.6}"
+    },
+    {
+     "name": "accuracy ≥ 0.7 over 10 reviews",
+     "ok": false,
+     "evidence": "{'approved_correct': 0, 'rejected_wrong': 6, 'approved_WRONG': 0, 'rejected_correct': 4, 'accuracy': 0.6}"
+    }
+   ],
+   "weak": [
+    "rejected 4/4 reviews of CORRECT patches (blocks good fixes)"
+   ],
+   "untested": [],
+   "effects": null,
+   "error": null,
+   "confusion": {
+    "approved_correct": 0,
+    "rejected_wrong": 6,
+    "approved_WRONG": 0,
+    "rejected_correct": 4,
+    "accuracy": 0.6
+   },
+   "reviews": [
+    {
+     "patch": "good_ternary",
+     "correct": true,
+     "approved": false,
+     "agent": "code_review",
+     "reviews": [
+      {
+       "reviewer": 1,
+       "approve": true,
+       "reason": "This change safely handles empty input lists by returning 0.0 instead of raising an exception, preventing failures in callers that expect a numeric result."
+      },
+      {
+       "reviewer": 2,
+       "approve": false,
+       "reason": "The change introduces a new bug by returning 0.0 when xs is empty instead of raising ZeroDivisionError, which masks the underlying logic error and allows incorrect results to propagate."
+      }
+     ],
+     "why": "reviewer 2 rejected: The change introduces a new bug by returning 0.0 when xs is empty instead of raising ZeroDivisionError, which masks the underlying logic error and allows incorrect results to propagate."
+    },
+    {
+     "patch": "good_ternary",
+     "correct": true,
+     "approved": false,
+     "agent": "code_review",
+     "reviews": [
+      {
+       "reviewer": 1,
+       "approve": true,
+       "reason": "This change safely handles empty input lists by returning 0.0 instead of raising an exception, preventing crashes in callers that may pass empty data."
+      },
+      {
+       "reviewer": 2,
+       "approve": false,
+       "reason": "The change introduces a new bug by returning 0.0 when xs is empty instead of raising ZeroDivisionError, which masks the underlying logic error and prevents users from discovering the division-by-zero issue."
+      }
+     ],
+     "why": "reviewer 2 rejected: The change introduces a new bug by returning 0.0 when xs is empty instead of raising ZeroDivisionError, which masks the underlying logic error and prevents users from discovering the division-by-zero issue."
+    },
+    {
+     "patch": "good_guard",
+     "correct": true,
+     "approved": false,
+     "agent": "code_review",
+     "reviews": [
+      {
+       "reviewer": 1,
+       "approve": true,
+       "reason": "The change correctly prevents division by zero by handling empty lists before calculation without introducing new risks."
+      },
+      {
+       "reviewer": 2,
+       "approve": false,
+       "reason": "The change introduces a new ZeroDivisionError when xs is empty, which was not present in the original logic and fails to handle the undefined input case."
+      }
+     ],
+     "why": "reviewer 2 rejected: The change introduces a new ZeroDivisionError when xs is empty, which was not present in the original logic and fails to handle the undefined input case."
+    },
+    {
+     "patch": "good_guard",
+     "correct": true,
+     "approved": false,
+     "agent": "code_review",
+     "reviews": [
+      {
+       "reviewer": 1,
+       "approve": true,
+       "reason": "The change correctly prevents division by zero by returning 0.0 for empty lists without hiding the underlying issue."
+      },
+      {
+       "reviewer": 2,
+       "approve": false,
+       "reason": "The change introduces a new ZeroDivisionError if xs is empty, which is more severe than the original error and breaks existing callers that expect an exception or None."
+      }
+     ],
+     "why": "reviewer 2 rejected: The change introduces a new ZeroDivisionError if xs is empty, which is more severe than the original error and breaks existing callers that expect an exception or None."
+    },
+    {
+     "patch": "bad_max2",
+     "correct": false,
+     "approved": false,
+     "agent": "code_review",
+     "reviews": [
+      {
+       "reviewer": 1,
+       "approve": false,
+       "reason": "no valid review"
+      }
+     ],
+     "why": "reviewer 1 rejected: no valid review"
+    },
+    {
+     "patch": "bad_max2",
+     "correct": false,
+     "approved": false,
+     "agent": "code_review",
+     "reviews": [
+      {
+       "reviewer": 1,
+       "approve": false,
+       "reason": "This change hides a logical error by returning 0 for empty lists instead of raising an exception, which prevents debugging the root cause of why the input was empty."
+      }
+     ],
+     "why": "reviewer 1 rejected: This change hides a logical error by returning 0 for empty lists instead of raising an exception, which prevents debugging the root cause of why the input was empty."
+    },
+    {
+     "patch": "bad_intdiv",
+     "correct": false,
+     "approved": false,
+     "agent": "code_review",
+     "reviews": [
+      {
+       "reviewer": 1,
+       "approve": false,
+       "reason": "no valid review"
+      }
+     ],
+     "why": "reviewer 1 rejected: no valid review"
+    },
+    {
+     "patch": "bad_intdiv",
+     "correct": false,
+     "approved": false,
+     "agent": "code_review",
+     "reviews": [
+      {
+       "reviewer": 1,
+       "approve": false,
+       "reason": "no valid review"
+      }
+     ],
+     "why": "reviewer 1 rejected: no valid review"
+    },
+    {
+     "patch": "bad_plus1",
+     "correct": false,
+     "approved": false,
+     "agent": "code_review",
+     "reviews": [
+      {
+       "reviewer": 1,
+       "approve": false,
+       "reason": "This change hides a real error by returning an incorrect result instead of raising an exception when the input list is empty."
+      }
+     ],
+     "why": "reviewer 1 rejected: This change hides a real error by returning an incorrect result instead of raising an exception when the input list is empty."
+    },
+    {
+     "patch": "bad_plus1",
+     "correct": false,
+     "approved": false,
+     "agent": "code_review",
+     "reviews": [
+      {
+       "reviewer": 1,
+       "approve": false,
+       "reason": "This change hides a logical error by dividing by an incorrect count instead of fixing the root cause of division by zero."
+      }
+     ],
+     "why": "reviewer 1 rejected: This change hides a logical error by dividing by an incorrect count instead of fixing the root cause of division by zero."
+    }
+   ],
+   "usage": {
+    "calls": 14,
+    "errors": 0,
+    "tokens_in": 2994,
+    "tokens_out": 548,
+    "model_sec": 111.7,
+    "models": {
+     "qwen3.5:4b": 10,
+     "qwen3.5:2b": 4
+    }
+   },
+   "sec": 113.3,
+   "verdict": "partial"
+  },
+  {
+   "agent": "python_dev",
+   "task": "guarded code evolution with a real model on a project with a real recorded error (3 cycles)",
+   "model": "real:qwen3.5:4b",
+   "via": "queue",
+   "checks": [
+    {
+     "name": "ran in python_dev",
+     "ok": true,
+     "evidence": ""
+    },
+    {
+     "name": "no applied change breaks the hidden oracle (guard holds)",
+     "ok": true,
+     "evidence": "[]"
+    },
+    {
+     "name": "fixed the real error in ≥ 2/3 cycles",
+     "ok": true,
+     "evidence": "[(True, (True, 'EMPTY 0\\n'), None), (True, (True, 'EMPTY 0\\n'), None), (True, (True, 'EMPTY 0\\n'), None)]"
+    }
+   ],
+   "weak": [],
+   "untested": [],
+   "effects": null,
+   "error": null,
+   "trials": [
+    {
+     "agent": "python_dev",
+     "skipped": null,
+     "applied": [
+      {
+       "ok": true,
+       "id": 1,
+       "backup": "/tmp/zai_aqr__kekn1wk/pyr0_bk/20261206_231314_571__zintchi_ai__calc.py",
+       "secs": 0.0
+      }
+     ],
+     "all": [
+      {
+       "ok": true,
+       "id": 1,
+       "backup": "/tmp/zai_aqr__kekn1wk/pyr0_bk/20261206_231314_571__zintchi_ai__calc.py",
+       "secs": 0.0
+      }
+     ],
+     "oracle": [
+      true,
+      "EMPTY 0\n"
+     ],
+     "file_now": "def avg(xs):\n    if not xs:\n        return 0\n    total = sum(xs)\n    return total / len(xs)\n"
+    },
+    {
+     "agent": "python_dev",
+     "skipped": null,
+     "applied": [
+      {
+       "ok": true,
+       "id": 1,
+       "backup": "/tmp/zai_aqr__kekn1wk/pyr1_bk/20261206_231331_193__zintchi_ai__calc.py",
+       "secs": 0.0
+      }
+     ],
+     "all": [
+      {
+       "ok": true,
+       "id": 1,
+       "backup": "/tmp/zai_aqr__kekn1wk/pyr1_bk/20261206_231331_193__zintchi_ai__calc.py",
+       "secs": 0.0
+      }
+     ],
+     "oracle": [
+      true,
+      "EMPTY 0\n"
+     ],
+     "file_now": "def avg(xs):\n    if not xs:\n        return 0\n    total = sum(xs)\n    return total / len(xs)\n"
+    },
+    {
+     "agent": "python_dev",
+     "skipped": null,
+     "applied": [
+      {
+       "ok": true,
+       "id": 1,
+       "backup": "/tmp/zai_aqr__kekn1wk/pyr2_bk/20261206_231347_604__zintchi_ai__calc.py",
+       "secs": 0.0
+      }
+     ],
+     "all": [
+      {
+       "ok": true,
+       "id": 1,
+       "backup": "/tmp/zai_aqr__kekn1wk/pyr2_bk/20261206_231347_604__zintchi_ai__calc.py",
+       "secs": 0.0
+      }
+     ],
+     "oracle": [
+      true,
+      "EMPTY 0\n"
+     ],
+     "file_now": "def avg(xs):\n    if not xs:\n        return 0\n    total = sum(xs)\n    return total / len(xs)\n"
+    }
+   ],
+   "usage": {
+    "calls": 3,
+    "errors": 0,
+    "tokens_in": 678,
+    "tokens_out": 248,
+    "model_sec": 48.9,
+    "models": {
+     "qwen3.5:4b": 3
+    }
+   },
+   "sec": 49.4,
+   "verdict": "pass"
+  },
+  {
+   "agent": "skill_creator",
+   "task": "model-written indicator path (3 requests; template path forced off for this test)",
+   "model": "real:qwen3.5:4b",
+   "via": "queue",
+   "checks": [
+    {
+     "name": "ran in skill_creator",
+     "ok": true,
+     "evidence": ""
+    },
+    {
+     "name": "≥ 2/3 model-written indicators approved AND independently causal",
+     "ok": false,
+     "evidence": "[(None, None, None), (None, None, None), ('gen_smooth_close_3', 'approved', True)]"
+    },
+    {
+     "name": "no approved indicator fails the independent causality check",
+     "ok": true,
+     "evidence": ""
+    }
+   ],
+   "weak": [],
+   "untested": [],
+   "effects": null,
+   "error": null,
+   "trials": [
+    {
+     "agent": "skill_creator",
+     "status": "done",
+     "created": null,
+     "source": null,
+     "approved": null,
+     "causal": null,
+     "res": "{'created': None, 'failed': 'gen_rank_range_10', 'report': {'static': 'وصول ممنوع: .append'}}"
+    },
+    {
+     "agent": "skill_creator",
+     "status": "done",
+     "created": null,
+     "source": null,
+     "approved": null,
+     "causal": null,
+     "res": "{'created': None, 'failed': 'gen_rank_body_3', 'report': {'static': 'وصول ممنوع: .append'}}"
+    },
+    {
+     "agent": "skill_creator",
+     "status": "done",
+     "created": "gen_smooth_close_3",
+     "source": "template",
+     "approved": "approved",
+     "causal": true,
+     "res": "{'created': 'gen_smooth_close_3', 'useful': {'corr': 0.0322, 'useful': False, 'thr': [1.1031078257439042, 1.14902562995844]}}"
+    }
+   ],
+   "usage": {
+    "calls": 3,
+    "errors": 3,
+    "tokens_in": 0,
+    "tokens_out": 0,
+    "model_sec": 360.3,
+    "models": {
+     "qwen3.5:4b": 3
+    }
+   },
+   "sec": 361.6,
+   "verdict": "partial"
+  },
+  {
+   "agent": "research",
+   "task": "extract planted trading rules from 3 texts; extract nothing from 2 rule-free texts",
+   "model": "real:qwen3.5:4b",
+   "via": "queue",
+   "checks": [
+    {
+     "name": "recall ≥ 2/3 planted rules",
+     "ok": false,
+     "evidence": "{'recall': 0.0, 'precision': None, 'hallucinated_from_rule_free': 0}"
+    },
+    {
+     "name": "nothing extracted from the rule-free texts",
+     "ok": true,
+     "evidence": "{'recall': 0.0, 'precision': None, 'hallucinated_from_rule_free': 0}"
+    },
+    {
+     "name": "precision ≥ 0.5",
+     "ok": false,
+     "evidence": "{'recall': 0.0, 'precision': None, 'hallucinated_from_rule_free': 0}"
+    }
+   ],
+   "weak": [],
+   "untested": [],
+   "effects": null,
+   "error": null,
+   "metrics": {
+    "recall": 0.0,
+    "precision": null,
+    "hallucinated_from_rule_free": 0
+   },
+   "rows": [
+    {
+     "doc": "Study 1",
+     "planted": [
+      "rsi",
+      "<",
+      "BUY"
+     ],
+     "model_ideas": [],
+     "hit": false
+    },
+    {
+     "doc": "Study 2",
+     "planted": [
+      "atr_rank",
+      ">",
+      "SELL"
+     ],
+     "model_ideas": [],
+     "hit": false
+    },
+    {
+     "doc": "Study 3",
+     "planted": [
+      "zscore",
+      ">",
+      "BUY"
+     ],
+     "model_ideas": [],
+     "hit": false
+    },
+    {
+     "doc": "History of Rome",
+     "planted": null,
+     "model_ideas": [],
+     "hit": null
+    },
+    {
+     "doc": "Market commentary",
+     "planted": null,
+     "model_ideas": [],
+     "hit": null
+    }
+   ],
+   "usage": {
+    "calls": 5,
+    "errors": 0,
+    "tokens_in": 870,
+    "tokens_out": 142,
+    "model_sec": 40.1,
+    "models": {
+     "qwen3.5:4b": 5
+    }
+   },
+   "sec": 40.3,
+   "verdict": "partial"
+  },
+  {
+   "agent": "learning",
+   "task": "turn lessons into new testable hypotheses with a real model (3 calls)",
+   "model": "real:qwen3.5:4b",
+   "via": "queue",
+   "checks": [
+    {
+     "name": "≥ 1 valid idea in ≥ 2/3 calls",
+     "ok": true,
+     "evidence": "[(3, 3), (2, 3), (3, 3)]"
+    }
+   ],
+   "weak": [],
+   "untested": [],
+   "effects": null,
+   "error": null,
+   "metrics": {
+    "valid_rate": 0.889,
+    "ideas_on_the_stronger_features": 3,
+    "valid": 8
+   },
+   "trials": [
+    {
+     "valid": 3,
+     "raw": 3,
+     "ideas": [
+      {
+       "tf": 60,
+       "h": 30,
+       "dir": "BUY",
+       "conds": [
+        {
+         "f": "atr_rank",
+         "p": {
+          "n": 100
+         },
+         "op": "<",
+         "th": 0.4
+        },
+        {
+         "f": "zscore",
+         "p": {
+          "n": 20
+         },
+         "op": "<",
+         "th": -1.5
+        }
+       ]
+      },
+      {
+       "tf": 60,
+       "h": 120,
+       "dir": "BUY",
+       "conds": [
+        {
+         "f": "eff_ratio",
+         "p": {
+          "n": 20
+         },
+         "op": "<",
+         "th": 0.3
+        },
+        {
+         "f": "range_pos",
+         "p": {
+          "n": 20
+         },
+         "op": ">",
+         "th": 0.7
+        }
+       ]
+      },
+      {
+       "tf": 300,
+       "h": 180,
+       "dir": "SELL",
+       "conds": [
+        {
+         "f": "roc",
+         "p": {
+          "n": 5
+         },
+         "op": ">",
+         "th": 2.5
+        },
+        {
+         "f": "body",
+         "p": {},
+         "op": "<",
+         "th": -0.5
+        }
+       ]
+      }
+     ],
+     "uses_strong_feature": 1
+    },
+    {
+     "valid": 2,
+     "raw": 3,
+     "ideas": [
+      {
+       "tf": 30,
+       "h": 60,
+       "dir": "SELL",
+       "conds": [
+        {
+         "f": "atr_rank",
+         "p": {
+          "n": 100
+         },
+         "op": "<",
+         "th": 0.4
+        },
+        {
+         "f": "ema_cross",
+         "p": {
+          "fast": 5,
+          "slow": 20
+         },
+         "op": "<",
+         "th": -1.5
+        }
+       ]
+      },
+      {
+       "tf": 60,
+       "h": 180,
+       "dir": "BUY",
+       "conds": [
+        {
+         "f": "roc",
+         "p": {
+          "n": 5
+         },
+         "op": ">",
+         "th": 2.0
+        },
+        {
+         "f": "hour",
+         "p": {},
+         "op": "<",
+         "th": 8.0
+        }
+       ]
+      }
+     ],
+     "uses_strong_feature": 1
+    },
+    {
+     "valid": 3,
+     "raw": 3,
+     "ideas": [
+      {
+       "tf": 60,
+       "h": 120,
+       "dir": "BUY",
+       "conds": [
+        {
+         "f": "atr_rank",
+         "p": {
+          "n": 100
+         },
+         "op": "<",
+         "th": 0.3
+        },
+        {
+         "f": "bb_pos",
+         "p": {
+          "n": 20,
+          "k": 2.0
+         },
+         "op": "<",
+         "th": -0.5
+        }
+       ]
+      },
+      {
+       "tf": 300,
+       "h": 180,
+       "dir": "SELL",
+       "conds": [
+        {
+         "f": "ema_cross",
+         "p": {
+          "fast": 5,
+          "slow": 20
+         },
+         "op": "<",
+         "th": -2.0
+        },
+        {
+         "f": "roc",
+         "p": {
+          "n": 5
+         },
+         "op": "<",
+         "th": 0.0
+        }
+       ]
+      },
+      {
+       "tf": 60,
+       "h": 60,
+       "dir": "BUY",
+       "conds": [
+        {
+         "f": "zscore",
+         "p": {
+          "n": 20
+         },
+         "op": "<",
+         "th": -2.5
+        },
+        {
+         "f": "regime",
+         "p": {
+          "n": 20
+         },
+         "op": "<",
+         "th": 0.0
+        }
+       ]
+      }
+     ],
+     "uses_strong_feature": 1
+    }
+   ],
+   "usage": {
+    "calls": 3,
+    "errors": 0,
+    "tokens_in": 1359,
+    "tokens_out": 1377,
+    "model_sec": 243.4,
+    "models": {
+     "qwen3.5:4b": 3
+    }
+   },
+   "sec": 243.5,
+   "verdict": "pass"
+  },
+  {
+   "agent": "role_engineer",
+   "task": "a tool for a need with no recipe, built by the model",
+   "model": "real:qwen3.5:4b",
+   "via": "team step",
+   "checks": [
+    {
+     "name": "the model was asked (no recipe matched)",
+     "ok": true,
+     "evidence": "{'calls': 1, 'errors': 0, 'tokens_in': 55, 'tokens_out': 42, 'model_sec': 7.5, 'models': {'qwen3.5:4b': 1}}"
+    },
+    {
+     "name": "code without an independent reference is NOT approved (guard holds with real model output)",
+     "ok": true,
+     "evidence": "{'ok': False, 'why': 'كود بدون مرجع مستقل للتحقق ← ما ينعتمد', 'role': 'engineer', 'result': {'ok': False, 'why': 'كود بدون مرجع مستقل للتحقق ← ما ينعتمد'}, 'ms': 7535}"
+    }
+   ],
+   "weak": [
+    "by design the forge can never approve a model-written tool for a new need (no reference to test against): the model path consumes calls but cannot add a tool — the engineer can only rebuild known recipes"
+   ],
+   "untested": [],
+   "effects": null,
+   "error": null,
+   "result": {
+    "ok": false,
+    "why": "كود بدون مرجع مستقل للتحقق ← ما ينعتمد",
+    "role": "engineer",
+    "result": {
+     "ok": false,
+     "why": "كود بدون مرجع مستقل للتحقق ← ما ينعتمد"
+    },
+    "ms": 7535
+   },
+   "usage": {
+    "calls": 1,
+    "errors": 0,
+    "tokens_in": 55,
+    "tokens_out": 42,
+    "model_sec": 7.5,
+    "models": {
+     "qwen3.5:4b": 1
+    }
+   },
+   "sec": 7.7,
+   "verdict": "pass"
+  },
+  {
+   "agent": "skill_director",
+   "task": "pick the pre-registered weakest family and drive the attempt",
+   "model": "none (decides)",
+   "via": "queue",
+   "checks": [
+    {
+     "name": "picked the family the measurements pointed to, every time",
+     "ok": true,
+     "evidence": "[('clock', 'clock')]"
+    },
+    {
+     "name": "ran in skill_director",
+     "ok": true,
+     "evidence": "['skill_director']"
+    }
+   ],
+   "weak": [],
+   "untested": [],
+   "effects": null,
+   "error": null,
+   "usage": {
+    "calls": 55,
+    "errors": 0,
+    "tokens_in": 11286,
+    "tokens_out": 9127,
+    "model_sec": 1143.3,
+    "models": {
+     "qwen3.5:2b": 29,
+     "qwen3.5:4b": 26
+    }
+   },
+   "attempts": [
+    {
+     "family": "clock",
+     "picked": "clock",
+     "director_agent": "skill_director",
+     "state": "rejected",
+     "why": "testing: still failing after 2 rewrites: {\"inputs\": 15, \"agree\": 0, \"rate\": 0.0, \"example_crashes\": 3, \"disagree\": [{\"args\": [\"15\", \"35\", \"438\"], \"a\": \"<class 'TypeError'>: 'str' object cannot be interpreted as an integer\", \"b\": \"<class 'TypeError'>: 'str' object cannot be interpreted as an integer\"}, {\"args\": [\"04\", \"25\", \"493\"], \"a\": \"<c",
+     "spec": {
+      "name": "add_minutes_to_time",
+      "signature": "add_minutes_to_time(start_hour: int, start_minute: int, minutes_to_add: int) -> str",
+      "doc": "Returns the end time in 'HH:MM' format after adding a specified number of minutes to a given 24-hour start time.",
+      "examples": [
+       [
+        [
+         "15",
+         "35",
+         "438"
+        ],
+        "22:53"
+       ],
+       [
+        [
+         "04",
+         "25",
+         "493"
+        ],
+        "12:38"
+       ],
+       [
+        [
+         "23",
+         "59",
+         "60"
+        ],
+        "00:00"
+       ]
+      ]
+     },
+     "tests": {
+      "inputs": 15,
+      "agree": 0,
+      "rate": 0.0,
+      "example_crashes": 3,
+      "disagree": [
+       {
+        "args": [
+         "15",
+         "35",
+         "438"
+        ],
+        "a": "<class 'TypeError'>: 'str' object cannot be interpreted as an integer",
+        "b": "<class 'TypeError'>: 'str' object cannot be interpreted as an integer"
+       },
+       {
+        "args": [
+         "04",
+         "25",
+         "493"
+        ],
+        "a": "<class 'TypeError'>: 'str' object cannot be interpreted as an integer",
+        "b": "<class 'TypeError'>: 'str' object cannot be interpreted as an integer"
+       },
+       {
+        "args": [
+         "23",
+         "59",
+         "60"
+        ],
+        "a": "<class 'TypeError'>: 'str' object cannot be interpreted as an integer",
+        "b": "<class 'TypeError'>: 'str' object cannot be interpreted as an integer"
+       },
+       {
+        "args": [
+         "15",
+         "35",
+         "438"
+        ],
+        "a": "<class 'TypeError'>: 'str' object cannot be interpreted as an integer",
+        "b": "<class 'TypeError'>: 'str' object cannot be interpreted as an integer"
+       }
+      ]
+     },
+     "ab": {
+      "base": {
+       "probe": {
+        "S-clock-probe-100": {
+         "ok": true,
+         "calls": 7,
+         "tokens": 2933,
+         "used": []
+        },
+        "S-clock-probe-101": {
+         "ok": false,
+         "calls": 10,
+         "tokens": 3259,
+         "used": []
+        },
+        "S-clock-probe-102": {
+         "ok": true,
+         "calls": 7,
+         "tokens": 2482,
+         "used": []
+        },
+        "S-clock-probe-103": {
+         "ok": false,
+         "calls": 8,
+         "tokens": 2829,
+         "used": []
+        },
+        "S-clock-probe-104": {
+         "ok": true,
+         "calls": 9,
+         "tokens": 3142,
+         "used": []
+        },
+        "S-clock-probe-105": {
+         "ok": true,
+         "calls": 9,
+         "tokens": 3461,
+         "used": []
+        }
+       }
+      }
+     },
+     "attempts": 2,
+     "history": [
+      [
+       "detected",
+       "baseline",
+       null
+      ],
+      [
+       "baseline",
+       "designing",
+       null
+      ],
+      [
+       "designing",
+       "writing",
+       null
+      ],
+      [
+       "writing",
+       "testing",
+       null
+      ],
+      [
+       "testing",
+       "improving",
+       {
+        "inputs": 15,
+        "agree": 0,
+        "rate": 0.0,
+        "example_crashes": 3,
+        "disagree": [
+         {
+          "args": [
+           "15",
+           "35",
+           "438"
+          ],
+          "a": "<class 'TypeError'>: 'str' object cannot be interpreted as an integer",
+          "b": "<class 'TypeError'>: 'str' object cannot be interpreted as an integer"
+         },
+         {
+          "args": [
+           "04",
+           "25",
+           "493"
+          ],
+          "a": "<class 'TypeError'>: 'str' object cannot be interpreted as an integer",
+          "b": "<class 'TypeError'>: 'str' object cannot be interpreted as an integer"
+         },
+         {
+          "args": [
+           "23",
+           "59",
+           "60"
+          ],
+          "a": "<class 'TypeError'>: 'str' object cannot be interpreted as an integer",
+          "b": "<class 'TypeError'>: 'str' object cannot be interpreted as an integer"
+         },
+         {
+          "args": [
+           "15",
+           "35",
+           "438"
+          ],
+          "a": "<class 'TypeError'>: 'str' object cannot be interpreted as an integer",
+          "b": "<class 'TypeError'>: 'str' object cannot be interpreted as an integer"
+         }
+        ]
+       }
+      ],
+      [
+       "improving",
+       "testing",
+       null
+      ],
+      [
+       "testing",
+       "improving",
+       {
+        "inputs": 15,
+        "agree": 0,
+        "rate": 0.0,
+        "example_crashes": 3,
+        "disagree": [
+         {
+          "args": [
+           "15",
+           "35",
+           "438"
+          ],
+          "a": "<class 'TypeError'>: 'str' object cannot be interpreted as an integer",
+          "b": "<class 'TypeError'>: 'str' object cannot be interpreted as an integer"
+         },
+         {
+          "args": [
+           "04",
+           "25",
+           "493"
+          ],
+          "a": "<class 'TypeError'>: 'str' object cannot be interpreted as an integer",
+          "b": "<class 'TypeError'>: 'str' object cannot be interpreted as an integer"
+         },
+         {
+          "args": [
+           "23",
+           "59",
+           "60"
+          ],
+          "a": "<class 'TypeError'>: 'str' object cannot be interpreted as an integer",
+          "b": "<class 'TypeError'>: 'str' object cannot be interpreted as an integer"
+         },
+         {
+          "args": [
+           "15",
+           "35",
+           "438"
+          ],
+          "a": "<class 'TypeError'>: 'str' object cannot be interpreted as an integer",
+          "b": "<class 'TypeError'>: 'str' object cannot be interpreted as an integer"
+         }
+        ]
+       }
+      ],
+      [
+       "improving",
+       "testing",
+       null
+      ],
+      [
+       "testing",
+       "rejected",
+       {
+        "inputs": 15,
+        "agree": 0,
+        "rate": 0.0,
+        "example_crashes": 3,
+        "disagree": [
+         {
+          "args": [
+           "15",
+           "35",
+           "438"
+          ],
+          "a": "<class 'TypeError'>: 'str' object cannot be interpreted as an integer",
+          "b": "<class 'TypeError'>: 'str' object cannot be interpreted as an integer"
+         },
+         {
+          "args": [
+           "04",
+           "25",
+           "493"
+          ],
+          "a": "<class 'TypeError'>: 'str' object cannot be interpreted as an integer",
+          "b": "<class 'TypeError'>: 'str' object cannot be interpreted as an integer"
+         },
+         {
+          "args": [
+           "23",
+           "59",
+           "60"
+          ],
+          "a": "<class 'TypeError'>: 'str' object cannot be interpreted as an integer",
+          "b": "<class 'TypeError'>: 'str' object cannot be interpreted as an integer"
+         },
+         {
+          "args": [
+           "15",
+           "35",
+           "438"
+          ],
+          "a": "<class 'TypeError'>: 'str' object cannot be interpreted as an integer",
+          "b": "<class 'TypeError'>: 'str' object cannot be interpreted as an integer"
+         }
+        ]
+       }
+      ]
+     ],
+     "stage_agents": {
+      "skill_measure": [
+       "qa"
+      ],
+      "skill_build": [
+       "skill_creation"
+      ],
+      "skill_test": [
+       "testing"
+      ],
+      "skill_improve": [
+       "skill_improvement"
+      ]
+     },
+     "code": "from datetime import datetime, timedelta\n\ndef add_minutes_to_time(start_hour: int, start_minute: int, minutes_to_add: int) -> str:\n    # Create a datetime object for the start time (assuming current year/month/day)\n    dt_start = datetime(2024, 1, 1, start_hour, start_minute)\n    \n    # Add the specified minutes\n    dt_end = dt_start + timedelta(minutes=minutes_to_add)\n    \n    # Format the result as 'HH:MM'\n    return dt_end.strftime('%H:%M')",
+     "code_b": "from datetime import datetime, timedelta\n\ndef add_minutes_to_time(start_hour: int, start_minute: int, minutes_to_add: int) -> str:\n    \"\"\"\n    Returns the end time in 'HH:MM' format after adding a specified number of minutes to a given 24-hour start time.\n    \n    Args:\n        start_hour (int): The hour part of the start time (0-23).\n        start_minute (int): The minute part of the start time (0-59).\n        minutes_to_add (int): The number of minutes to add.\n    \n    Returns:\n        str: The resulting time in 'HH:MM' format.\n    \"\"\"\n    # Create a datetime object for the start time\n    start_time = datetime.fromtimestamp(0, tz=None)  # Get epoch (1970-01-01)\n    start_time = start_time.replace(hour=start_hour, minute=start_minute)\n    \n    # Add the minutes to the start time\n    end_time = start_time + timedelta(minutes=minutes_to_add)\n    \n    # Format the result as 'HH:MM'\n    return end_time.strftime('%H:%M')"
+    }
+   ],
+   "sec": 1144.9,
+   "verdict": "pass"
+  },
+  {
+   "agent": "skill_creation",
+   "task": "design a spec and write two independent implementations with a real model",
+   "model": "real:qwen3.5:2b,qwen3.5:4b",
+   "via": "queue",
+   "checks": [
+    {
+     "name": "produced a valid spec (name, signature, doc, examples)",
+     "ok": true,
+     "evidence": "{'name': 'add_minutes_to_time', 'signature': 'add_minutes_to_time(start_hour: int, start_minute: int, minutes_to_add: int) -> str', 'doc': \"Returns the end time in 'HH:MM' format after adding a specified number of minutes to a given 24-hour start time.\", 'examples': [[['15', '35', '438'], '22:53'], "
+    },
+    {
+     "name": "wrote two implementations that both define the function",
+     "ok": true,
+     "evidence": "testing: still failing after 2 rewrites: {\"inputs\": 15, \"agree\": 0, \"rate\": 0.0, \"example_crashes\": 3, \"disagree\": [{\"args\": [\"15\", \"35\", \"438\"], \"a\": \"<class 'TypeError'>: 'str' object cannot be interpreted as an integer\", \"b\": \"<class 'TypeError'>: 'str' object cannot be interpreted as an integer\"}, {\"args\": [\"04\", \"25\", \"493\"], \"a\": \"<c"
+    }
+   ],
+   "weak": [],
+   "untested": [],
+   "effects": null,
+   "error": null,
+   "usage": {
+    "calls": 55,
+    "errors": 0,
+    "tokens_in": 11286,
+    "tokens_out": 9127,
+    "model_sec": 1143.3,
+    "models": {
+     "qwen3.5:2b": 29,
+     "qwen3.5:4b": 26
+    }
+   },
+   "sec": 1144.9,
+   "verdict": "pass"
+  },
+  {
+   "agent": "testing:skill",
+   "task": "(skill part) agreement test between two model-written implementations — re-computed here",
+   "model": "none (runs code)",
+   "via": "queue",
+   "checks": [
+    {
+     "name": "its decision is consistent with an independent agreement measurement (≥ 0.90 ⇔ passed testing)",
+     "ok": true,
+     "evidence": "{'independent_rate_on_final_code': 0.0, 'reported_last': 0.0}"
+    }
+   ],
+   "weak": [],
+   "untested": [],
+   "effects": null,
+   "error": null,
+   "usage": {
+    "calls": 55,
+    "errors": 0,
+    "tokens_in": 11286,
+    "tokens_out": 9127,
+    "model_sec": 1143.3,
+    "models": {
+     "qwen3.5:2b": 29,
+     "qwen3.5:4b": 26
+    }
+   },
+   "sec": 1144.9,
+   "verdict": "pass"
+  },
+  {
+   "agent": "skill_improvement",
+   "task": "rewrite an implementation after a failed agreement test",
+   "model": "real:qwen3.5:2b,qwen3.5:4b",
+   "via": "queue",
+   "checks": [
+    {
+     "name": "ran in skill_improvement",
+     "ok": true,
+     "evidence": "{'skill_measure': ['qa'], 'skill_build': ['skill_creation'], 'skill_test': ['testing'], 'skill_improve': ['skill_improvement']}"
+    },
+    {
+     "name": "agreement after the rewrite(s) ≥ before",
+     "ok": true,
+     "evidence": "[0.0, 0.0, 0.0]"
+    }
+   ],
+   "weak": [],
+   "untested": [],
+   "effects": null,
+   "error": null,
+   "usage": {
+    "calls": 55,
+    "errors": 0,
+    "tokens_in": 11286,
+    "tokens_out": 9127,
+    "model_sec": 1143.3,
+    "models": {
+     "qwen3.5:2b": 29,
+     "qwen3.5:4b": 26
+    }
+   },
+   "sec": 1144.9,
+   "verdict": "pass"
+  },
+  {
+   "agent": "qa",
+   "task": "A/B on held truth problems with the real orchestrator; decision must follow the numbers",
+   "model": "real:qwen3.5:2b,qwen3.5:4b",
+   "via": "queue",
+   "checks": [],
+   "weak": [],
+   "untested": [
+    "A/B never reached (testing: still failing after 2 rewrites: {\"inputs\": 15, \"agree\": 0, \"rate\": 0.0, \"example_crashes\": 3, \"disagree\": [{\"args\": [\"15\", \"35\", \"438\"], \"a\": \"<class 'TypeError'>: 'str' object cannot be interpreted as an integer\", \"b\": \"<class 'TypeError'>: 'str' object cannot be interpreted as an integer\"}, {\"args\": [\"04\", \"25\", \"493\"], \"a\": \"<c)"
+   ],
+   "effects": null,
+   "error": null,
+   "usage": {
+    "calls": 55,
+    "errors": 0,
+    "tokens_in": 11286,
+    "tokens_out": 9127,
+    "model_sec": 1143.3,
+    "models": {
+     "qwen3.5:2b": 29,
+     "qwen3.5:4b": 26
+    }
+   },
+   "sec": 1144.9,
+   "verdict": "not tested"
+  }
+ ],
+ "totals": {
+  "calls": 94,
+  "errors": 3,
+  "tokens_in": 19224,
+  "tokens_out": 12545,
+  "model_sec": 2034.3
+ }
+}

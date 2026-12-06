@@ -1,0 +1,3 @@
+{"case": "skill_creator", "model": "qwen3.5:4b", "sec": 120.11, "err": "TimeoutError: timed out", "in": null, "out": null, "prompt_chars": 366, "response": ""}
+{"case": "skill_creator", "model": "qwen3.5:4b", "sec": 120.1, "err": "TimeoutError: timed out", "in": null, "out": null, "prompt_chars": 366, "response": ""}
+{"case": "skill_creator", "model": "qwen3.5:4b", "sec": 120.1, "err": "TimeoutError: timed out", "in": null, "out": null, "prompt_chars": 366, "response": ""}
