@@ -73,3 +73,28 @@ records 96 zero-token 0 of which timeout (infra-affected) [] unexplained []
 baseline_2b test 0.398 {"logic": 0.25, "math": 0.875, "data": 0.0, "bug_find": 0.5, "bug_fix": 1.0, "research": 0.0, "ambiguous": 1.0, "planning": 0.5, "contradiction": 0.0, "learn": 0.125}
 2026-12-06T16:47:15Z end baseline_2b rc=0
 records 96 zero-token 0 of which timeout (infra-affected) [] unexplained []
+2026-12-06T16:47:17Z start/resume baseline_4b
+2026-12-06T16:50:14Z TESTWIN start agent_quality_real plumbing dry run (netns, fake model, nice 19)
+2026-12-06T16:50:41Z TESTWIN end
+2026-12-06T16:51:42Z TESTWIN start agent_quality offline run3 (netns, nice 19, no Ollama)
+2026-12-06T16:53:30Z TESTWIN end
+2026-12-06T16:53:38Z TESTWIN start skill_creator x10 offline (netns, nice 19)
+2026-12-06T16:53:52Z TESTWIN end
+2026-12-06T16:54:09Z TESTWIN start creator fresh-fixture check (netns, nice 19)
+2026-12-06T16:54:12Z TESTWIN end
+2026-12-06T16:54:21Z TESTWIN start agent_quality offline run4 final (netns, nice 19, no Ollama)
+2026-12-06T16:56:06Z TESTWIN end
+2026-12-06T16:56:13Z TESTWIN start agent_quality offline run4b final (netns, nice 19, no Ollama)
+2026-12-06T16:57:59Z TESTWIN end
+2026-12-06T17:52:44Z INFRA worker restart #7 killed the queue (baseline_4b in progress); resuming via start.sh (snapshot restore)
+2026-12-06T17:52:44Z waiting for Ollama
+2026-12-06T17:53:04Z start/resume baseline_4b
+2026-12-06T18:24:36Z INFRA worker restart #8 killed the queue (baseline_4b in progress, last write 17:58Z); resuming via start.sh (snapshot restore)
+2026-12-06T18:24:36Z waiting for Ollama
+2026-12-06T18:24:56Z start/resume baseline_4b
+2026-12-06T18:47:02Z INFRA worker restart #9 killed the queue (baseline_4b in progress, last write 18:28Z, item 38). Cause identified: the session container is reclaimed when the agent session goes idle; keeping the session active from now on
+2026-12-06T18:47:02Z waiting for Ollama
+2026-12-06T18:47:22Z start/resume baseline_4b
+baseline_4b test 0.5 {"logic": 0.5, "math": 0.125, "data": 0.5, "bug_find": 0.75, "bug_fix": 1.0, "research": 0.875, "ambiguous": 0.625, "planning": 0.875, "contradiction": 0.0, "learn": 0.125}
+2026-12-06T19:08:42Z end baseline_4b rc=0
+records 96 zero-token 0 of which timeout (infra-affected) [] unexplained []
