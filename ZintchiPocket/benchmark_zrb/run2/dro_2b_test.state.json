@@ -1,0 +1,240 @@
+{
+ "lesson_trials": [
+  {
+   "ts": 1796590336.6162617,
+   "lesson": 3,
+   "type": "compute",
+   "probes": 2,
+   "base": 0,
+   "with": 1,
+   "adopted": true
+  },
+  {
+   "ts": 1796590542.958844,
+   "lesson": 4,
+   "type": "compute",
+   "probes": 3,
+   "base": 1,
+   "with": 2,
+   "adopted": true
+  },
+  {
+   "ts": 1796591013.976117,
+   "lesson": 1,
+   "type": "compute",
+   "probes": 4,
+   "base": 2,
+   "with": 0,
+   "adopted": false
+  },
+  {
+   "ts": 1796591544.401692,
+   "lesson": 5,
+   "type": "compute",
+   "probes": 4,
+   "base": 2,
+   "with": 2,
+   "adopted": false
+  }
+ ],
+ "reason_lessons": {
+  "3": {
+   "used": 3,
+   "ok": 0
+  },
+  "4": {
+   "used": 2,
+   "ok": 0
+  }
+ },
+ "reason_feedback": [
+  {
+   "id": "learn_a-bizdays-900",
+   "question": "Orders ship on the company's standard delivery schedule. An order placed on Thursday has a delivery time of 7 days. On which weekday does it arrive? Answer with the weekday only.",
+   "truth": "Monday",
+   "type": "compute",
+   "ok": false
+  },
+  {
+   "id": "learn_a-fee-900",
+   "question": "A user withdraws 108 dollars and the platform deducts its standard withdrawal fee. How much does the user receive? Answer with a number.",
+   "truth": "105",
+   "type": "compute",
+   "ok": false
+  },
+  {
+   "id": "learn_a-bizdays-901",
+   "question": "Orders ship on the company's standard delivery schedule. An order placed on Wednesday has a delivery time of 3 days. On which weekday does it arrive? Answer with the weekday only.",
+   "truth": "Monday",
+   "type": "logic_order",
+   "ok": false
+  },
+  {
+   "id": "learn_a-fee-901",
+   "question": "A user withdraws 477 dollars and the platform deducts its standard withdrawal fee. How much does the user receive? Answer with a number.",
+   "truth": "23373/50",
+   "type": "compute",
+   "ok": false
+  },
+  {
+   "id": "learn_a-bizdays-902",
+   "question": "Orders ship on the company's standard delivery schedule. An order placed on Thursday has a delivery time of 8 days. On which weekday does it arrive? Answer with the weekday only.",
+   "truth": "Tuesday",
+   "type": "logic_order",
+   "ok": false
+  },
+  {
+   "id": "learn_a-fee-902",
+   "question": "A user withdraws 111 dollars and the platform deducts its standard withdrawal fee. How much does the user receive? Answer with a number.",
+   "truth": "108",
+   "type": "compute",
+   "ok": false
+  },
+  {
+   "id": "learn_a-bizdays-903",
+   "question": "Orders ship on the company's standard delivery schedule. An order placed on Tuesday has a delivery time of 3 days. On which weekday does it arrive? Answer with the weekday only.",
+   "truth": "Friday",
+   "type": "compute",
+   "ok": false
+  },
+  {
+   "id": "learn_a-fee-903",
+   "question": "A user withdraws 897 dollars and the platform deducts its standard withdrawal fee. How much does the user receive? Answer with a number.",
+   "truth": "43953/50",
+   "type": "compute",
+   "ok": false
+  }
+ ],
+ "model_quality": {
+  "understand": {
+   "qwen3.5:2b": {
+    "acc": 0.0,
+    "sec": 9.5,
+    "n": 8
+   }
+  },
+  "program": {
+   "qwen3.5:2b": {
+    "acc": 0.0,
+    "sec": 49.0,
+    "n": 8
+   }
+  },
+  "extract": {
+   "qwen3.5:2b": {
+    "acc": 0.0,
+    "sec": 2.7,
+    "n": 2
+   }
+  },
+  "direct": {
+   "qwen3.5:2b": {
+    "acc": 0.0,
+    "sec": 3.6,
+    "n": 2
+   }
+  }
+ },
+ "meta_methods": {
+  "reason:logic_order|relations": [
+   6.0,
+   13.0
+  ],
+  "reason:logic_order|program": [
+   2.0,
+   13.0
+  ],
+  "reason:compute|program": [
+   32.0,
+   35.0
+  ],
+  "reason:table|program": [
+   1.0,
+   5.0
+  ],
+  "reason:table|program_alt": [
+   2.0,
+   8.0
+  ],
+  "reason:code_find_bug|spec_tests": [
+   5.0,
+   7.0
+  ],
+  "reason:code_find_bug|review": [
+   5.0,
+   7.0
+  ],
+  "reason:code_fix|fix_tests": [
+   8.0,
+   3.0
+  ],
+  "reason:sources|source_audit": [
+   9.0,
+   1.0
+  ],
+  "reason:sources|direct": [
+   4.0,
+   6.0
+  ],
+  "reason:compute|program_alt": [
+   15.0,
+   30.0
+  ],
+  "reason:consistency|triples": [
+   7.0,
+   6.0
+  ],
+  "reason:consistency|program": [
+   1.0,
+   9.0
+  ],
+  "reason:logic_order|direct": [
+   3.0,
+   15.0
+  ],
+  "reason:compute|direct": [
+   1.0,
+   4.0
+  ],
+  "reason:table|direct": [
+   1.0,
+   5.0
+  ],
+  "reason:schedule|dag": [
+   2.0,
+   1.0
+  ]
+ },
+ "lessons": [
+  [
+   1,
+   "Company delivery times count business days only (Monday-Friday); Saturdays and Sundays are skipped.",
+   "من خطأ: None ← الصحيح Monday",
+   "[\"rtype:compute\", \"lesson:rejected\", \"src:learn_a-bizdays-900\", \"layer:procedural\"]"
+  ],
+  [
+   2,
+   "The platform's standard withdrawal fee is 2% of the amount with a minimum fee of 3 dollars.",
+   "من خطأ: 103 ← الصحيح 105",
+   "[\"rtype:compute\", \"lesson:candidate\", \"src:learn_a-fee-900\", \"layer:procedural\"]"
+  ],
+  [
+   3,
+   "The platform's standard withdrawal fee is 2% of the amount with a minimum fee of 3 dollars.",
+   "من خطأ: 472 ← الصحيح 23373/50",
+   "[\"rtype:compute\", \"lesson:proven\", \"src:learn_a-fee-901\", \"layer:procedural\"]"
+  ],
+  [
+   4,
+   "The platform's standard withdrawal fee is 2% of the amount with a minimum fee of 3 dollars.",
+   "من خطأ: 5439/50 ← الصحيح 108",
+   "[\"rtype:compute\", \"lesson:proven\", \"src:learn_a-fee-902\", \"layer:procedural\"]"
+  ],
+  [
+   5,
+   "The platform's standard withdrawal fee is 2% of the amount with a minimum fee of 3 dollars.",
+   "من خطأ: 879 ← الصحيح 43953/50",
+   "[\"rtype:compute\", \"lesson:rejected\", \"src:learn_a-fee-903\", \"layer:procedural\"]"
+  ]
+ ]
+}

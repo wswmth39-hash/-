@@ -98,3 +98,7 @@ records 96 zero-token 0 of which timeout (infra-affected) [] unexplained []
 baseline_4b test 0.5 {"logic": 0.5, "math": 0.125, "data": 0.5, "bug_find": 0.75, "bug_fix": 1.0, "research": 0.875, "ambiguous": 0.625, "planning": 0.875, "contradiction": 0.0, "learn": 0.125}
 2026-12-06T19:08:42Z end baseline_4b rc=0
 records 96 zero-token 0 of which timeout (infra-affected) [] unexplained []
+2026-12-06T19:08:44Z start/resume dro_2b
+dro_2b test 0.466 {"logic": 0.75, "math": 0.0, "data": 0.125, "bug_find": 0.375, "bug_fix": 1.0, "research": 1.0, "ambiguous": 0.25, "planning": 0.25, "contradiction": 1.0, "learn": 0.188}
+2026-12-06T21:25:01Z end dro_2b rc=0
+records 96 zero-token 0 of which timeout (infra-affected) [] unexplained []
