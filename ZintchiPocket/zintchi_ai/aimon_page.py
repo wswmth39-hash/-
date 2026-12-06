@@ -56,6 +56,20 @@ a{color:var(--acc)}code{font-size:12px}
  <div class="card"><h2>آخر تقييم مستقل</h2><div id="evalr" class="small"></div></div>
  <div class="card"><h2>الموارد</h2><div class="kv" id="res"></div></div>
 </div>
+<h1 style="margin:20px 0 10px">التطوّر الذاتي المستقل <span class="chip">بدون أزرار — من الجداول الفعلية</span></h1>
+<div class="grid">
+ <div class="card"><h2>الأولويات (من إشارات مقاسة)</h2><div class="tw"><table id="prio"></table></div></div>
+ <div class="card"><h2>الطابور الحالي</h2><div class="tw"><table id="queue"></table></div></div>
+</div>
+<div class="grid" style="margin-top:12px">
+ <div class="card"><h2>مصنع المهارات</h2><div class="nums" id="sknum"></div><div class="tw" style="margin-top:10px"><table id="skrows"></table></div></div>
+ <div class="card"><h2>فريق المطوّرين</h2><div class="nums" id="devnum"></div><div class="tw" style="margin-top:10px"><table id="devrows"></table></div></div>
+</div>
+<div class="card" style="margin-top:12px"><h2>الوكلاء والأدوار (التسلسل + قياس كل دور)</h2><div class="tw"><table id="roles"></table></div></div>
+<div class="grid" style="margin-top:12px">
+ <div class="card"><h2>النشاط الذاتي الأخير</h2><div class="tw"><table id="auto"></table></div></div>
+ <div class="card"><h2>نمو المعرفة (آخر 7 أيام) والدورة اليومية</h2><div id="growth" class="small"></div></div>
+</div>
 </div>
 <script>
 const TOKEN="__TOKEN__",$=i=>document.getElementById(i);
@@ -118,9 +132,30 @@ function renderIntel(I){
  $("trials").innerHTML="<tr><th>الدرس</th><th>مسائل الاختبار</th><th>بدونه ← معه</th><th>القرار</th></tr>"+((I.trials||[]).map(x=>`<tr><td class="small" style="white-space:normal">${esc((I.trial_text||{})[x.lesson]||("#"+x.lesson))}</td><td>${x.probes}</td><td>${x.base} ← ${x.with}</td><td>${x.adopted?'<span class="ok">اعتُمد</span>':'<span class="err">انرفض</span>'}</td></tr>`).join("")||'<tr><td colspan="4" class="mut">ما صار اختبار دروس بعد</td></tr>');
  const E=I.eval;
  $("evalr").innerHTML=E?`<div class="mut">${esc(E.title)} · ${esc(E.date)}</div>`+(E.rows||[]).map(r=>`<div>${esc(r.name)}: <b>${esc(r.value)}</b> <span class="mut">${esc(r.note||"")}</span></div>`).join("")+(E.verdict?`<div style="margin-top:6px"><b>${esc(E.verdict)}</b></div>`:""):'<span class="mut">ما فيه تقييم محفوظ بعد.</span>';
+ renderEvo(I);
  const R=I.res;
  kv("res",R?[["المعالج (الجهاز)",R.cpu_sys!=null?R.cpu_sys.toFixed(0)+"%":"—"],["الذاكرة المتاحة",R.ram_free!=null?n(R.ram_free)+" / "+n(R.ram_total)+" MB":"—"],["ذاكرة البوت",R.proc_mb!=null?n(R.proc_mb)+" MB":"—"],
   ["كرت الشاشة",R.gpu?n(R.gpu.used)+" / "+n(R.gpu.total)+" MB":"ما فيه / غير مقروء"],["العمّال",R.active_workers+" / "+R.workers],["ضغط",R.pressure?'<span class="warn">'+esc(R.pressure)+"</span>":'<span class="ok">لا</span>']]:[["الحالة",'<span class="mut">نظام الذكاء مو شغّال</span>']]);
+}
+const SKS={detected:"اكتُشفت فجوة",baseline:"قياس الأساس",designing:"تصميم",writing:"كتابة",testing:"اختبار مستقل",improving:"تحسين",measuring:"قياس A/B",
+ confirming:"تأكيد على مسائل جديدة",acquired:"مكتسبة ✅",rejected:"مرفوضة",retired:"متقاعدة"};
+const RST={active:'<span class="ok">شغّال</span>',idle:"خامل","on demand":'<span class="mut">عند الحاجة</span>',"not built":'<span class="err">غير مبني</span>'};
+function renderEvo(I){
+ $("prio").innerHTML="<tr><th>العمل</th><th>النوع</th><th>الدرجة</th><th>السبب (مقاس)</th></tr>"+((I.priorities||[]).map(p=>`<tr><td>${esc(p.target)}</td><td>${esc(p.type)}</td><td>${p.score}</td><td class="small">${esc(p.why)}</td></tr>`).join("")||'<tr><td colspan="4" class="mut">ما فيه إشارة مقاسة بعد</td></tr>');
+ $("queue").innerHTML="<tr><th>المهمة</th><th>الوكيل</th><th>الحالة</th><th>الأولوية</th></tr>"+((I.queue||[]).map(q=>`<tr><td>${esc(q.kind)}</td><td>${esc(q.agent)}</td><td>${esc(q.status)}</td><td>${q.priority}</td></tr>`).join("")||'<tr><td colspan="4" class="mut">فاضي</td></tr>');
+ const S=I.skills||{},B=S.by_state||{};
+ $("sknum").innerHTML=[["قيد البحث والبناء",["detected","baseline","designing","writing"].reduce((a,k)=>a+(B[k]||0),0)],["قيد الاختبار",["testing","improving","measuring","confirming"].reduce((a,k)=>a+(B[k]||0),0)],
+  ["مكتسبة",B.acquired||0],["فشلت",B.rejected||0],["متقاعدة",B.retired||0]].map(([k,v])=>`<div><small>${k}</small><span>${v}</span></div>`).join("")+(S.locked?'<div><small>قفل البنشمارك</small><span class="warn">متوقف</span></div>':"");
+ $("skrows").innerHTML="<tr><th>#</th><th>العائلة</th><th>المهارة</th><th>الحالة</th><th>السبب/النتيجة</th><th>استخدام فعلي</th></tr>"+((S.recent||[]).map(r=>`<tr><td>${r.id}</td><td>${esc(r.family)}</td><td>${esc(r.name||"—")} v${r.version}</td><td>${esc(SKS[r.state]||r.state)}</td><td class="small" style="white-space:normal">${esc(r.why||"")}</td><td>${r.uses?r.uses_ok+"/"+r.uses+" متحقق":"—"}</td></tr>`).join("")||'<tr><td colspan="6" class="mut">ما بدأت أي محاولة بعد</td></tr>');
+ const D=I.dev||{},DB=D.by_state||{};
+ $("devnum").innerHTML=[["قيد العمل",["queued","proposing","testing","reviewing","applying"].reduce((a,k)=>a+(DB[k]||0),0)],["طُبّقت",DB.applied||0],["رُفضت",DB.rejected||0],["رجعت تلقائيًا",DB.rolled_back||0]].map(([k,v])=>`<div><small>${k}</small><span>${v}</span></div>`).join("");
+ $("devrows").innerHTML="<tr><th>#</th><th>الملف</th><th>الحالة</th><th>السبب</th></tr>"+((D.recent||[]).map(r=>`<tr><td>${r.id}</td><td>${esc(r.file)}</td><td>${esc(r.state)}</td><td class="small" style="white-space:normal">${esc(r.why||"")}</td></tr>`).join("")||'<tr><td colspan="4" class="mut">ما فيه خطأ متكرر يحتاج إصلاح</td></tr>')+
+  ((D.weaknesses||[]).length?`<tr><td colspan="4" class="small">أخطاء متكررة: ${D.weaknesses.map(w=>esc(w.file)+" ×"+w.n).join("، ")}</td></tr>`:"");
+ $("roles").innerHTML="<tr><th>الدور</th><th>ينفّذه</th><th>الحالة</th><th>القياس</th><th>العينة</th><th>أخطاء</th></tr>"+((I.roles||[]).map(r=>`<tr><td style="padding-inline-start:${8+18*r.depth}px">${esc(r.name)}</td><td class="small">${esc(r.module)}</td><td>${RST[r.status]||esc(r.status)}</td><td class="small" style="white-space:normal">${r.measure?esc(r.measure.value)+" — "+esc(r.measure.what):'<span class="mut">ما فيه بيانات</span>'}</td><td>${r.measure?r.measure.n:"—"}</td><td>${r.measure?r.measure.mistakes:"—"}</td></tr>`).join(""));
+ $("auto").innerHTML="<tr><th>متى</th><th>النوع</th><th>الحدث</th></tr>"+((I.auto||[]).map(a=>`<tr><td>${ago(a.ts)}</td><td>${esc(a.kind)}</td><td class="small" style="white-space:normal">${esc(a.msg)}</td></tr>`).join("")||'<tr><td colspan="3" class="mut">ما فيه نشاط بعد</td></tr>');
+ const G=I.growth||[],C=I.cycle;
+ $("growth").innerHTML=(G.length?G.map(g=>`<div>${new Date(g.day*86400000).toISOString().slice(0,10)}: <b>${g.n}</b> معلومة جديدة</div>`).join(""):'<div class="mut">ما انضافت معرفة آخر 7 أيام</div>')+
+  (C?`<div style="margin-top:8px">الدورة اليومية: ${C.running?'<span class="ok">شغّالة</span>':"متوقفة"}${C.step!=null?" · الخطوة "+esc(C.step):""}${C.ts?" · "+ago(C.ts):""}</div>`:'<div class="mut" style="margin-top:8px">ما بدأت دورة يومية بعد</div>');
 }
 async function tick(){
  try{const r=await fetch("/api/ai-monitor",{headers:{"X-Token":TOKEN},cache:"no-store"});if(!r.ok)throw new Error("HTTP "+r.status);

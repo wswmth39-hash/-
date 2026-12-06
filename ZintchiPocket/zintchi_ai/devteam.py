@@ -128,6 +128,16 @@ class DevTeam:
         out = [dict(g, kinds=sorted(g["kinds"])) for g in groups.values() if g["n"] >= REPEAT]
         return sorted(out, key=lambda g: -g["n"])
 
+    def open_weaknesses(s):
+        """Weaknesses nobody is already handling: no active job, and not fixed since the error last happened."""
+        out = []
+        for w in s.weaknesses():
+            if s.st.one("SELECT 1 FROM dev_jobs WHERE sig=? AND file=? AND (state IN (%s) OR state='applied')" % ",".join("'%s'" % x for x in ACTIVE),
+                        (w["sig"], w["file"])):
+                continue
+            out.append(w)
+        return out
+
     def detect(s):
         for w in s.weaknesses():
             if s.st.one("SELECT 1 FROM dev_jobs WHERE sig=? AND file=? AND (state IN (%s) OR state='applied' OR ts>?)" %
@@ -259,4 +269,4 @@ class DevTeam:
         by = dict(s.st.rows("SELECT state, COUNT(*) FROM dev_jobs GROUP BY state"))
         rows = s.st.rows("SELECT id, ts, file, state, why FROM dev_jobs ORDER BY id DESC LIMIT 20")
         return {"by_state": by, "recent": [dict(zip(("id", "ts", "file", "state", "why"), r)) for r in rows],
-                "weaknesses": [{k: w[k] for k in ("file", "sig", "n")} for w in s.weaknesses()[:5]], "locked": bench_locked(s.core)}
+                "weaknesses": [{k: w[k] for k in ("file", "sig", "n")} for w in s.open_weaknesses()[:5]], "locked": bench_locked(s.core)}

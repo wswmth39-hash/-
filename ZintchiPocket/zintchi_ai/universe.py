@@ -163,10 +163,17 @@ class Universe:
             n += bool(submit("genome", {}, 2, key="genome:%d" % (now // 21600)))
         if due("twin_eval", 12 * 3600) and s._changed("twin_eval", c.st.val("SELECT COUNT(*) FROM tasks WHERE started IS NOT NULL", (), 0)):
             n += bool(submit("twin_eval", {}, 2, key="twin_eval:%d" % (now // 43200)))
-        if not smoke and c.router.enabled and due("skill_factory", 900):    # 🧩 بدون زر: خطوة من مصنع المهارات كل 15 دقيقة
-            n += bool(submit("skill_factory", {"budget": 600}, 2, key="skill_factory:%d" % (now // 900), heavy=True))
-        if not smoke and c.router.enabled and getattr(c, "codevo", None) is not None and due("dev_cycle", 3600):   # 👩‍💻 كل ساعة، بدون زر
-            n += bool(submit("dev_cycle", {"budget": 900}, 2, key="dev_cycle:%d" % (now // 3600), heavy=True))
+        go_sf = not smoke and c.router.enabled and due("skill_factory", 900)
+        go_dev = not smoke and c.router.enabled and getattr(c, "codevo", None) is not None and due("dev_cycle", 3600)
+        if go_sf or go_dev:
+            from .priorities import rank, task_priority          # 🎯 الأولوية من الإشارات المقاسة (أخطاء متكررة > فجوات قدرات > ...)
+            pri = rank(c)
+            c.st.kv_set("priorities", {"ts": now, "items": pri})
+            if go_sf:                                             # 🧩 بدون زر: خطوة من مصنع المهارات كل 15 دقيقة
+                n += bool(submit("skill_factory", {"budget": 600}, task_priority(pri, "skill_factory"), key="skill_factory:%d" % (now // 900),
+                                 heavy=True))
+            if go_dev:                                            # 👩‍💻 كل ساعة، بدون زر
+                n += bool(submit("dev_cycle", {"budget": 900}, task_priority(pri, "devteam"), key="dev_cycle:%d" % (now // 3600), heavy=True))
         s.core.res2.breakers()
         if due("unload_idle", 600):
             s.core.res2.unload_idle()                         # يرجع فورًا لو ما فيه كرت شاشة أو الذاكرة تكفي

@@ -240,6 +240,32 @@ def intel_view(core):
         out["res"] = core.res.snapshot()
     except Exception:                                             # noqa: BLE001
         pass
+    out.update(evolution_view(core))
+    return out
+
+
+def evolution_view(core):
+    """نظام التطوّر الذاتي (6.0): الأدوار والتسلسل، مسار المهارات، فريق المطوّرين، الأولويات، الطابور، النشاط الذاتي، نمو المعرفة.
+    كل رقم من جدول حقيقي؛ لو الجدول فاضي ← قائمة فاضية."""
+    out = {"roles": [], "skills": None, "dev": None, "priorities": [], "queue": [], "auto": [], "growth": [], "cycle": None}
+    st = core.st
+    for k, fn in (("roles", lambda: __import__("zintchi_ai.roles", fromlist=["x"]).tree(__import__("zintchi_ai.roles", fromlist=["x"]).report(core))),
+                  ("skills", lambda: core.skillf.view() if getattr(core, "skillf", None) else None),
+                  ("dev", lambda: core.devteam.view() if getattr(core, "devteam", None) else None),
+                  ("priorities", lambda: (st.kv_get("priorities") or {}).get("items", [])),
+                  ("queue", lambda: [dict(zip(("kind", "agent", "status", "priority", "created"), r)) for r in st.rows(
+                      "SELECT kind, agent, status, priority, created FROM tasks WHERE status IN ('running','queued') ORDER BY status DESC, priority DESC "
+                      "LIMIT 12")]),
+                  ("auto", lambda: [dict(zip(("ts", "kind", "agent", "msg"), r)) for r in st.rows(
+                      "SELECT ts, kind, agent, msg FROM activity WHERE kind IN ('skills','code_evolution','learning','forge','research','knowledge','discovery') "
+                      "ORDER BY id DESC LIMIT 15")]),
+                  ("growth", lambda: [{"day": int(d), "n": n} for d, n in st.rows(
+                      "SELECT CAST(ts/86400 AS INTEGER) AS d, COUNT(*) FROM knowledge WHERE ts>? GROUP BY d ORDER BY d", (time.time() - 7 * 86400,))]),
+                  ("cycle", lambda: st.kv_get("daily"))):
+        try:
+            out[k] = fn()
+        except Exception:                                         # noqa: BLE001 — قسم ما يقدر يقرأ ← يبقى فاضي (مو رقم وهمي)
+            pass
     return out
 
 

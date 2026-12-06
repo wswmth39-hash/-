@@ -109,6 +109,8 @@ class Memory2:
         scopes = ["shared"] + (["agent:" + agent] if agent else []) + ([scope] if scope and scope != "shared" else [])
         q = ("SELECT id, kind, title, body, source, confidence, vec, ts, layer, scope, status FROM knowledge WHERE status IN (%s) "
              "AND (scope IS NULL OR scope IN (%s))" % ("'active','quarantine'" if include_quarantine else "'active'", ",".join("?" * len(scopes))))
+        # معرفة انثبت إنها غلط أو قديمة ما تنحقن لأي وكيل: درس انرفض باختباره، أو مهارة تقاعدت/انستبدلت
+        q += " AND (tags IS NULL OR (tags NOT LIKE '%\"lesson:rejected\"%' AND tags NOT LIKE '%\"outdated\"%'))"
         a = list(scopes)
         if layer:
             q += " AND layer=?"

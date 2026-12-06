@@ -215,6 +215,7 @@ class SkillFactory:
             if d["uses"] >= RETIRE_MIN_USES and (d["uses"] - d["uses_ok"]) / float(d["uses"]) > RETIRE_BAD:
                 s._set(r[0], "retired", "in real use %d of %d answers using it were not verified (> %.0f%%)" % (
                     d["uses"] - d["uses_ok"], d["uses"], 100 * RETIRE_BAD))
+                s._outdate(r[0])
                 s.st.log("skills", "🧩 مهارة «%s» تقاعدت: أداؤها الفعلي ضعيف" % n, agent="skill_creator")
 
     # ------------------------------ gap detection & priority ------------------------------
@@ -434,13 +435,35 @@ class SkillFactory:
         if wc >= bc and wp + wc > bp + bc:
             if d["parent"]:
                 s._set(d["parent"], "retired", "replaced by version %d (#%d): %s" % (d["version"], d["id"], summary))
+                s._outdate(d["parent"])
             s._set(d["id"], "acquired", summary)
             stats = s.st.kv_get("skill_family_stats", {}) or {}
             stats[d["family"]] = {"acc": (wp + wc) / float(n1 + n2), "n": n1 + n2, "ts": time.time(), "with_skill": d["name"]}
             s.st.kv_set("skill_family_stats", stats)
             s.st.log("skills", "🧩✅ مهارة «%s» v%d اكتُسبت: %s" % (d["name"], d["version"], summary), agent="skill_creator")
+            s._share(d, summary)
         else:
             s._fail(d, "confirming", "not confirmed: " + summary)
+
+    def _share(s, d, summary):
+        """Knowledge transfer: an acquired skill becomes shared procedural memory, so every agent that recalls (teams, meta-brain,
+        science) learns the capability exists and when it applies."""
+        m = getattr(s.core, "mem2", None)
+        if m is None:
+            return
+        try:
+            m.put("procedural", "Skill %s: %s" % ((d["spec"] or {}).get("signature", d["name"]), (d["spec"] or {}).get("doc", "")[:200]),
+                  "Use for: %s. Acquired after an independent A/B test (%s)." % (T.describe(d["family"]), summary), source="skill_factory",
+                  reliability=0.9, kind="verified", tags=["skill:" + d["name"], "skillv:%d" % d["version"]], agent="skill_creator")
+        except Exception as e:                                       # noqa: BLE001
+            s.audit(d["id"], "acquired", "share failed: %s" % e)
+
+    def _outdate(s, pid):
+        """A retired/replaced skill's memory is marked outdated: recall stops offering it to agents."""
+        d = s.row(pid)
+        if d and d["name"]:
+            s.st.exec("UPDATE knowledge SET tags=REPLACE(tags, ']', ',\"outdated\"]') WHERE tags LIKE ? AND tags LIKE ? AND tags NOT LIKE '%\"outdated\"%'",
+                      ('%%"skill:%s"%%' % d["name"], '%%"skillv:%d"%%' % d["version"]))
 
     def _fail(s, d, state, why):
         s._set(d["id"], "rejected", "%s: %s" % (state, why))
