@@ -1,0 +1,1 @@
+baseline_current test 0.261 {"logic": 0.125, "math": 0.0, "data": 0.0, "bug_find": 0.375, "bug_fix": 0.875, "research": 0.625, "ambiguous": 0.125, "planning": 0.125, "contradiction": 0.0, "learn": 0.312}

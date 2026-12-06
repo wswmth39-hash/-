@@ -1,0 +1,7 @@
+2026-12-05T17:03:24Z benchmark queue now imports frozen snapshot of 820060b (identical code)
+2026-12-05T17:03:28Z benchmark queue imports frozen snapshot of 820060b (byte-identical to the code the runs started on)
+2026-12-05 17:19:28 e2e launcher test start (temp copy, Ollama port 11500, bot port 8100, nice 19) — real Ollama install+model pull
+2026-12-05 17:22:14 e2e: Ollama 11500 + bot 8100 running (qwen3.5:4b CPU) — tests 5-10 next
+2026-12-05 17:29:31 e2e stopped (bot+Ollama 11500 down). Full test suite next (~5 min CPU)
+2026-12-05 17:32:06 full test suite run (pocket_bot --test) ~5 min
+2026-12-05 17:36:14 full test suite rerun
