@@ -33,6 +33,27 @@ def load(f):
 
 
 done = {(r["id"], r["phase"]): r for r in load(log)}
+FBD = os.path.join(W, "feedback_done.jsonl")
+# resume safety (same as run_rb2.py): restore the DB copy saved right after the last finished step
+import sqlite3
+SNAP, MARK = os.path.join(W, "state_after_last_step.db"), os.path.join(W, "state_after_last_step.n")
+
+
+def counts():
+    return "%d,%d" % (len(load(log)), len(load(FBD)))
+
+
+if done:
+    if os.path.exists(SNAP) and os.path.exists(MARK) and open(MARK).read().strip() == counts():
+        for f in ("rb.db", "rb.db-wal", "rb.db-shm"):
+            if os.path.exists(f):
+                os.remove(f)
+        src = sqlite3.connect(SNAP); dst = sqlite3.connect("rb.db"); src.backup(dst); dst.close(); src.close()
+        how = "DB restored from snapshot after step %s" % counts()
+    else:
+        how = "DB used as found (no matching snapshot)"
+    with open(os.path.join(W, "resume.log"), "a") as f:
+        f.write("%s resume after %s (records,feedback); %s\n" % (time.strftime("%FT%TZ", time.gmtime()), counts(), how))
 c = Core(host=None, path="rb.db", online=False, llm=True, inbox="inbox", backup_dir="bk", workers=1, code_evo=False, bench=False)
 o = Orchestrator(c, cfg=cfg) if cfg is not None else Orchestrator(c)
 solver = o.solver(None)
@@ -40,13 +61,33 @@ if nofb:
     inner = solver
     solver = lambda t: inner(t)
 tr = R.Tracer(c)
+
+
+def snap():
+    d = sqlite3.connect(SNAP + ".tmp"); c.st.c.backup(d); d.close()
+    os.replace(SNAP + ".tmp", SNAP)
+    with open(MARK + ".tmp", "w") as f:
+        f.write(counts())
+    os.replace(MARK + ".tmp", MARK)
+
+
+_one0 = R._one
+
+
+def _one_snap(*a, **k):
+    rec = _one0(*a, **k)
+    snap()
+    return rec
+
+
+R._one = _one_snap
 recs = []
 for p in ("A", "B"):
     if p in parts:
         for t in Z.tasks(p, split):
             recs.append(done.get((t["id"], "")) or R._one(solver, t, log, tracer=tr))
 if "L" in parts:
-    fbd = {e["id"] for e in load(os.path.join(W, "feedback_done.jsonl"))}
+    fbd = {e["id"] for e in load(FBD)}
     for t in Z.tasks("La", split):
         rec = done.get((t["id"], "a")) or R._one(solver, t, log, "a", tr)
         recs.append(rec)
@@ -54,8 +95,9 @@ if "L" in parts:
         if fb and t["id"] not in fbd:
             fb({"id": t["id"], "kind": "learn", "question": t["question"], "ok": rec["ok"], "truth": t["truth"], "lesson": t["lesson"],
                 "answer": rec["answer"]})
-            with open(os.path.join(W, "feedback_done.jsonl"), "a") as f:
+            with open(FBD, "a") as f:
                 f.write(json.dumps({"id": t["id"]}) + "\n")
+            snap()
     for t in Z.tasks("Lb", split):
         recs.append(done.get((t["id"], "b")) or R._one(solver, t, log, "b", tr))
 res = {"label": label, "split": split, "cfg": o.cfg if hasattr(o, "cfg") else None, "nofb": nofb, "records": recs, "summary": R.summarize(recs)}
