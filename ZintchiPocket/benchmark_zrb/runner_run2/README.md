@@ -24,3 +24,13 @@ Differences (deviations, recorded):
   On a brand-new container: install Ollama 0.40.21 and the three models, rebuild `/opt/zrb` from this folder and the 820060b snapshot,
   copy `run2_wip/<label>/*` into `/opt/zrb/work/<label>/`, then `start.sh`. The run resumes at the next unfinished problem
   (the resume point is logged). Files in `run2_wip` are partial and are never used in the analysis.
+
+## Resume safety (added 06:55 UTC, after the second worker restart)
+- After every finished step (a problem record, or a learning-feedback step) the runner saves a consistent copy of the run's
+  database tagged with (records, feedback steps). On resume it restores that copy only if the tags match the logs exactly,
+  so an interrupted step leaves no partial state and its learning updates are never applied twice. Each resume says in
+  `<label>_resume.log` whether the database was restored or used as found, and why.
+- First resume of `dro` (before this existed): checked by file times. The last record and the last database write are
+  both at 06:16:32, so the interrupted problem wrote nothing. That is recorded in the resume log.
+- Observed: the container stops shortly after the session goes idle and runs only while the session is active.
+  Lost time is only the interrupted problem; no result is reused from a different run.

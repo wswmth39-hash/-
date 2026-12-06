@@ -22,9 +22,32 @@ def load(f):
 
 done = {(r["id"], r["phase"]): r for r in load(log)}
 fb_done = {e["id"] for e in load(trace) if e.get("phase") == "feedback"}
+# Resume safety: the database is restored to the copy saved right after the last finished step (problem record or
+# feedback step), so a step interrupted mid-way leaves no trace (no double learning updates, no partial state).
+import sqlite3
+SNAP = os.path.join(W, "state_after_last_step.db")
+MARK = os.path.join(W, "state_after_last_step.n")
+
+
+def counts():
+    return "%d,%d" % (len(load(log)), sum(1 for e in load(trace) if e.get("phase") == "feedback"))
+
+
 if done:
+    if os.path.exists(SNAP) and os.path.exists(MARK):
+        m = open(MARK).read().strip()
+        if m == counts():
+            for f in ("rb.db", "rb.db-wal", "rb.db-shm"):
+                if os.path.exists(f):
+                    os.remove(f)
+            src = sqlite3.connect(SNAP); dst = sqlite3.connect("rb.db"); src.backup(dst); dst.close(); src.close()
+            restored = "DB restored from snapshot taken after step (records,feedback)=%s" % m
+        else:
+            restored = "DB snapshot %s != current %s: NOT restored (state used as found)" % (m, counts())
+    else:
+        restored = "no DB snapshot existed (state used as found)"
     with open(os.path.join(W, "resume.log"), "a") as f:
-        f.write("%s resume after %d finished records, %d feedback steps\n" % (time.strftime("%FT%TZ", time.gmtime()), len(done), len(fb_done)))
+        f.write("%s resume after %d finished records, %d feedback steps; %s\n" % (time.strftime("%FT%TZ", time.gmtime()), len(done), len(fb_done), restored))
 
 c = Core(host=None, path="rb.db", online=False, llm=True, inbox="inbox", backup_dir="bk", workers=1, code_evo=False, bench=False)
 if label.startswith("baseline"):
@@ -40,6 +63,26 @@ else:
         solver = lambda t: inner(t)          # no .feedback attribute → learning protocol gives no feedback
 tr = R.Tracer(c)
 
+
+def snap():
+    d = sqlite3.connect(SNAP + ".tmp"); c.st.c.backup(d); d.close()
+    os.replace(SNAP + ".tmp", SNAP)
+    with open(MARK + ".tmp", "w") as f:
+        f.write(counts())
+    os.replace(MARK + ".tmp", MARK)
+
+
+_one0 = R._one
+
+
+def _one_snap(*a, **k):
+    rec = _one0(*a, **k)                 # the record is appended to the log inside _one
+    snap()
+    return rec
+
+
+R._one = _one_snap
+
 recs = []
 for t in R.tasks(split):
     recs.append(done.get((t["id"], "")) or R._one(solver, t, log, tracer=tr))
@@ -54,6 +97,7 @@ for t in R.learn_tasks("learn_a"):
         with open(trace, "a", encoding="utf-8") as f:
             f.write(json.dumps({"id": t["id"], "phase": "feedback", "sec": round(time.time() - t1, 2), "events": ev,
                                 "summary": R.trace_summary(ev, time.time() - t1)}, ensure_ascii=False) + "\n")
+        snap()
 for t in R.learn_tasks("learn_b"):
     recs.append(done.get((t["id"], "b")) or R._one(solver, t, log, "b", tr))
 
