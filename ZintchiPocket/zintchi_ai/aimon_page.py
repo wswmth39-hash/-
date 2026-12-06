@@ -46,6 +46,16 @@ a{color:var(--acc)}code{font-size:12px}
 </div>
 <div class="card" style="margin-top:12px"><h2>قرارات الموجّه (آخر اختيار لكل مهمة)</h2><div class="tw"><table id="picks"></table></div></div>
 <div class="card small mut" style="margin-top:12px" id="evts"></div>
+<h1 style="margin:20px 0 10px">مركز تحكم الذكاء <span class="chip">من سجلات النظام الفعلية</span></h1>
+<div class="card"><h2>العقل المركزي — آخر عمليات التفكير</h2><div class="small mut" style="margin-bottom:6px">لكل مسألة: الفرضيات (المسارات وأجوبتها) ← الأدلة ← حكم التحقق المستقل ← القرار والتكلفة</div><div id="think"></div></div>
+<div class="grid" style="margin-top:12px">
+ <div class="card"><h2>نقاط الضعف المكتشفة (من النتائج)</h2><div class="tw"><table id="weak"></table></div></div>
+ <div class="card"><h2>التعلّم: الدروس واختبارها</h2><div class="nums" id="lnum"></div><div class="tw" style="margin-top:10px"><table id="trials"></table></div></div>
+</div>
+<div class="grid" style="margin-top:12px">
+ <div class="card"><h2>آخر تقييم مستقل</h2><div id="evalr" class="small"></div></div>
+ <div class="card"><h2>الموارد</h2><div class="kv" id="res"></div></div>
+</div>
 </div>
 <script>
 const TOKEN="__TOKEN__",$=i=>document.getElementById(i);
@@ -94,6 +104,23 @@ function render(d){
   (T.recent||[]).slice().reverse().map(c=>`<tr><td>${t(c.ts)}</td><td>${esc(c.model)}</td><td>${esc(c.agent)}${c.task?" · "+esc(c.task):""}</td><td>${n(c.in)}</td><td>${n(c.out)}</td><td>${c.ok?(c.ms/1000).toFixed(1)+" ث":'<span class="err">'+esc(c.err)+"</span>"}</td></tr>`).join("");
  $("picks").innerHTML="<tr><th>المهمة</th><th>النموذج</th><th>السبب</th><th>متى</th></tr>"+Object.entries(d.picks).map(([k,v])=>`<tr><td>${esc(k)}</td><td>${esc(v.model)}</td><td>${esc(v.reason)}</td><td>${ago(v.ts)}</td></tr>`).join("");
  $("evts").innerHTML="سجل الاتصال: "+(o.events.length?o.events.slice().reverse().map(e=>t(e.ts)+" "+(e.ev=="reconnected"?'<span class="ok">رجع الاتصال</span>':'<span class="err">انقطع</span>')).join(" · "):"ما صار انقطاع منذ فتح البوت");
+ renderIntel(d.intel||{});
+}
+function renderIntel(I){
+ const rc=I.recent||[];
+ $("think").innerHTML=rc.length?rc.map(r=>`<div style="border-top:1px solid var(--line);padding:8px 0"><div><b>${esc(r.q)}</b></div>
+  <div class="small mut">${t(r.ts)} · النوع ${esc(r.type)} · الجواب المطلوب: ${esc(r.expect)}${r.missing&&r.missing.length?" · ناقص: "+esc(r.missing.join("، ")):""}</div>
+  <div class="tw"><table><tr><th>الفرضية (المسار)</th><th>النتيجة</th><th>الدليل</th><th>التحقق</th><th>السبب</th></tr>${(r.cands||[]).map(c=>`<tr><td>${esc(c.method)}</td><td>${esc(c.key)}</td><td class="small">${esc(c.evidence)}</td><td>${c.ok?'<span class="ok">مقبول</span>':'<span class="err">مرفوض</span>'} (${c.support})</td><td class="small" style="white-space:normal">${esc(c.why)}</td></tr>`).join("")}</table></div>
+  <div class="small">القرار: <b>${esc(r.answer)}</b> ${r.verified?'<span class="chip running">متحقق منه</span>':'<span class="chip error">غير متحقق — ثقة منخفضة</span>'} · ${r.calls} استدعاء · ${n(r.tokens)} رمز · ${r.sec} ث · أدوات: ${esc((r.tools||[]).join("، ")||"—")}${r.stopped?' · <span class="warn">'+esc(r.stopped)+"</span>":""}</div></div>`).join(""):'<span class="mut">ما فيه عمليات تفكير مسجّلة بعد (المنسّق ما اشتغل منذ التشغيل).</span>';
+ $("weak").innerHTML="<tr><th>النوع</th><th>مسائل</th><th>متحقق منها</th><th>استدعاءات/مسألة</th><th>أكثر سبب رفض</th></tr>"+((I.weak||[]).map(w=>`<tr><td>${esc(w.type)}</td><td>${w.n}</td><td class="${w.verified/w.n<0.5?"err":"ok"}">${Math.round(100*w.verified/w.n)}%</td><td>${(w.calls/w.n).toFixed(1)}</td><td class="small" style="white-space:normal">${esc((w.top_why||[]).map(x=>x[0]+" ×"+x[1]).join(" · ")||"—")}</td></tr>`).join("")||'<tr><td colspan="5" class="mut">ما فيه بيانات</td></tr>');
+ const L=I.lessons||{};
+ $("lnum").innerHTML=[["مرشحة (لسا ما انختبرت)",L.candidate],["معتمدة (رفعت النجاح على مسائل ثانية)",L.proven],["مرفوضة",L.rejected]].map(([k,v])=>`<div><small>${k}</small><span class="big">${n(v)}</span></div>`).join("");
+ $("trials").innerHTML="<tr><th>الدرس</th><th>مسائل الاختبار</th><th>بدونه ← معه</th><th>القرار</th></tr>"+((I.trials||[]).map(x=>`<tr><td class="small" style="white-space:normal">${esc((I.trial_text||{})[x.lesson]||("#"+x.lesson))}</td><td>${x.probes}</td><td>${x.base} ← ${x.with}</td><td>${x.adopted?'<span class="ok">اعتُمد</span>':'<span class="err">انرفض</span>'}</td></tr>`).join("")||'<tr><td colspan="4" class="mut">ما صار اختبار دروس بعد</td></tr>');
+ const E=I.eval;
+ $("evalr").innerHTML=E?`<div class="mut">${esc(E.title)} · ${esc(E.date)}</div>`+(E.rows||[]).map(r=>`<div>${esc(r.name)}: <b>${esc(r.value)}</b> <span class="mut">${esc(r.note||"")}</span></div>`).join("")+(E.verdict?`<div style="margin-top:6px"><b>${esc(E.verdict)}</b></div>`:""):'<span class="mut">ما فيه تقييم محفوظ بعد.</span>';
+ const R=I.res;
+ kv("res",R?[["المعالج (الجهاز)",R.cpu_sys!=null?R.cpu_sys.toFixed(0)+"%":"—"],["الذاكرة المتاحة",R.ram_free!=null?n(R.ram_free)+" / "+n(R.ram_total)+" MB":"—"],["ذاكرة البوت",R.proc_mb!=null?n(R.proc_mb)+" MB":"—"],
+  ["كرت الشاشة",R.gpu?n(R.gpu.used)+" / "+n(R.gpu.total)+" MB":"ما فيه / غير مقروء"],["العمّال",R.active_workers+" / "+R.workers],["ضغط",R.pressure?'<span class="warn">'+esc(R.pressure)+"</span>":'<span class="ok">لا</span>']]:[["الحالة",'<span class="mut">نظام الذكاء مو شغّال</span>']]);
 }
 async function tick(){
  try{const r=await fetch("/api/ai-monitor",{headers:{"X-Token":TOKEN},cache:"no-store"});if(!r.ok)throw new Error("HTTP "+r.status);

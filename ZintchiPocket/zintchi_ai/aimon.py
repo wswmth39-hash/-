@@ -180,6 +180,7 @@ class AIMonitor:
             if k not in names:
                 snap["agents"].append({"name": k, "kind": "system", "status": "system", "status_ar": "نظام", "last_model": u.get("last_model"),
                                        "calls": u.get("calls", 0), "tokens": u.get("in", 0) + u.get("out", 0), "last": u.get("last")})
+        snap["intel"] = intel_view(core)
         snap["overall"] = s._overall(snap)
         return snap
 
@@ -193,6 +194,53 @@ class AIMonitor:
         if not snap["installed"]:
             return {"level": "warn", "msg": "ما فيه نموذج محلي مثبت"}
         return {"level": "ok", "msg": "كل شي محلي وشغّال"}
+
+
+EVAL_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "eval_results", "latest.json")
+
+
+def intel_view(core):
+    """مركز التحكم (5.9): كل قيمة من سجل حقيقي كتبه النظام — آخر عمليات التفكير (المرشحين، أدلتهم، حكم التحقق، القرار)،
+    الدروس واختباراتها، نقاط الضعف المحسوبة من النتائج الفعلية، آخر تقييم مستقل، والموارد. لو ما فيه سجل ← قائمة فاضية، مو قيم وهمية."""
+    out = {"recent": [], "lessons": {"candidate": 0, "proven": 0, "rejected": 0}, "trials": [], "weak": [], "eval": None, "res": None}
+    try:
+        if os.path.exists(EVAL_FILE):
+            import json
+            out["eval"] = json.load(open(EVAL_FILE, encoding="utf-8"))
+    except Exception:                                             # noqa: BLE001
+        pass
+    if core is None:
+        return out
+    st = core.st
+    try:
+        R = st.kv_get("reason_recent", []) or []
+        out["recent"] = list(reversed(R[-12:]))
+        by = {}
+        for r in R:
+            d = by.setdefault(r["type"], {"type": r["type"], "n": 0, "verified": 0, "calls": 0, "stopped": 0, "why": {}})
+            d["n"] += 1
+            d["verified"] += bool(r["verified"])
+            d["calls"] += r.get("calls", 0)
+            d["stopped"] += bool(r.get("stopped"))
+            for c in r.get("cands", []):
+                if not c.get("ok"):
+                    for w in str(c.get("why", "")).split("؛ "):
+                        if w.strip():
+                            d["why"][w.strip()[:60]] = d["why"].get(w.strip()[:60], 0) + 1
+        for d in by.values():
+            d["top_why"] = sorted(d.pop("why").items(), key=lambda kv: -kv[1])[:2]
+        out["weak"] = sorted(by.values(), key=lambda d: d["verified"] / float(d["n"]))
+        for state in ("candidate", "proven", "rejected"):
+            out["lessons"][state] = st.val("SELECT COUNT(*) FROM knowledge WHERE tags LIKE ?", ('%%"lesson:%s"%%' % state,)) or 0
+        out["trials"] = list(reversed((st.kv_get("lesson_trials", []) or [])[-8:]))
+        out["trial_text"] = {str(t["lesson"]): (st.val("SELECT title FROM knowledge WHERE id=?", (t["lesson"],)) or "")[:120] for t in out["trials"]}
+    except Exception:                                             # noqa: BLE001
+        pass
+    try:
+        out["res"] = core.res.snapshot()
+    except Exception:                                             # noqa: BLE001
+        pass
+    return out
 
 
 LOG_OLLAMA = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "logs", "ollama.log")

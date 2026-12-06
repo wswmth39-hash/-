@@ -531,8 +531,26 @@ class Orchestrator:
         s.step(S, 12, "استخلاص التعلّم", "كافأت الطرق حسب التحقق · دروس مستخدمة %d" % len(lessons))
         if S["stopped"]:
             s.step(S, 0, "توقف", S["stopped"])
+        s._record(task, P, cands, V, ans, verified, S)
         return {"answer": ans, "model": ", ".join("%s×%d" % kv for kv in S["models"].items()), "tools": S["tools"], "steps": S["steps"],
                 "llm_calls": S["calls"], "tokens": S["tokens"], "verified": verified}
+
+    def _record(s, task, P, cands, V, ans, verified, S):
+        """سجل حقيقي لآخر 20 حل (لمركز التحكم): الفرضيات (المرشحين)، أدلتهم، حكم التحقق، القرار، والتكلفة. مسائل الفحص الداخلي (probe) ما تنعرض."""
+        if str(task.get("id", "")).startswith("probe-"):
+            return
+        try:
+            rec = {"ts": time.time(), "id": str(task.get("id"))[:40], "q": task["question"][:220], "type": P["type"], "expect": P.get("expect"),
+                   "missing": P.get("missing") or [], "answer": str(ans)[:160], "verified": verified,
+                   "cands": [{"method": c.get("method"), "key": str(c.get("key"))[:40], "evidence": str(c.get("evidence", ""))[:140],
+                              "ok": v["ok"], "support": v["support"], "why": "؛ ".join(v["reasons"])[:220]} for c, v in zip(cands, V)],
+                   "calls": S["calls"], "tokens": S["tokens"], "sec": round(time.time() - S["t0"], 1), "stopped": S["stopped"],
+                   "models": dict(S["models"]), "tools": sorted(set(S["tools"]))}
+            R = s.core.st.kv_get("reason_recent", []) or []
+            R.append(rec)
+            s.core.st.kv_set("reason_recent", R[-20:])
+        except Exception:                                          # noqa: BLE001 — السجل ما يأثر على الحل
+            pass
 
     # ---------- 1) الفهم ----------
     def understand(s, S, q):
