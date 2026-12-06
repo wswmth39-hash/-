@@ -1434,7 +1434,7 @@ if __name__ == "__main__":
     real = "--real" in sys.argv
     only = [a for a in sys.argv[1:] if a.startswith("case_")] or None
     if real:
-        print("real mode is run by the separate real-model script after the protected benchmark finishes")
+        print("real mode: python -m zintchi_ai.agent_quality_real (refuses to start while a protected benchmark runs)")
         sys.exit(2)
     rep = run(real=False, only=only)
     print("done in %.0fs" % rep["sec"])
