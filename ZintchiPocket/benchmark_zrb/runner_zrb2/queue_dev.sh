@@ -1,6 +1,6 @@
 #!/bin/bash
 # Pre-registered dev ablation (appendix 1). Run ONLY after Z-RB run 2 is ALL_DONE and the Phase 0 report is written.
-# S1 code is frozen into /opt/zrb/S1 at launch (commit recorded in rb_dev.log).
+# S1 code was frozen into /opt/zrb/S1 from commit d87c455 on 2026-12-06 (5.9 reasoning, before the autonomous-evolution work); see FROZEN_FROM_COMMIT.
 cd /opt/zrb
 grep -q ALL_DONE rb.log || { echo "Z-RB not finished — refusing to start"; exit 1; }
 D=/home/user/-/ZintchiPocket/benchmark_zrb/zrb2_dev

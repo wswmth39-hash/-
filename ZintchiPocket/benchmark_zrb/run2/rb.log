@@ -24,3 +24,4 @@ baseline_current_r2 test 0.216 {"logic": 0.25, "math": 0.0, "data": 0.0, "bug_fi
 records 96 zero-token 4 of which timeout (infra-affected) ['test-contradiction-501', 'test-contradiction-502', 'test-contradiction-505', 'test-contradiction-506'] unexplained []
 2026-12-06T10:34:39Z start/resume dro_nofb
 2026-12-06T12:04:43Z INFRA dro_nofb: 1 model call returned HTTP 500 at 11:58:01 (366 ms, qwen3.5:4b runner reload after OOM kill #9); affected record test-ambiguous-504 (role program). Marked infra-affected (any model-call error, same rule as timeouts): kept in primary, dropped pairwise in sensitivity.
+2026-12-06T12:27:37Z S1 frozen from commit d87c455 at /opt/zrb/S1 (5.9 reasoning, before the autonomous-evolution work)
