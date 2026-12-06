@@ -22,3 +22,5 @@ records 96 zero-token 4
 baseline_current_r2 test 0.216 {"logic": 0.25, "math": 0.0, "data": 0.0, "bug_find": 0.375, "bug_fix": 0.75, "research": 0.0, "ambiguous": 0.5, "planning": 0.125, "contradiction": 0.0, "learn": 0.188}
 2026-12-06T10:34:37Z end baseline_current_r2 rc=0
 records 96 zero-token 4 of which timeout (infra-affected) ['test-contradiction-501', 'test-contradiction-502', 'test-contradiction-505', 'test-contradiction-506'] unexplained []
+2026-12-06T10:34:39Z start/resume dro_nofb
+2026-12-06T12:04:43Z INFRA dro_nofb: 1 model call returned HTTP 500 at 11:58:01 (366 ms, qwen3.5:4b runner reload after OOM kill #9); affected record test-ambiguous-504 (role program). Marked infra-affected (any model-call error, same rule as timeouts): kept in primary, dropped pairwise in sensitivity.
