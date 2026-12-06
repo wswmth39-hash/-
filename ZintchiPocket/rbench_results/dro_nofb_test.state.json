@@ -1,0 +1,77 @@
+{
+ "lesson_trials": null,
+ "reason_lessons": null,
+ "reason_feedback": null,
+ "model_quality": null,
+ "meta_methods": {
+  "reason:logic_order|relations": [
+   7.0,
+   3.0
+  ],
+  "reason:logic_order|program": [
+   1.0,
+   4.0
+  ],
+  "reason:logic_order|direct": [
+   6.0,
+   3.0
+  ],
+  "reason:compute|program": [
+   35.0,
+   14.0
+  ],
+  "reason:compute|program_alt": [
+   6.0,
+   6.0
+  ],
+  "reason:table|program": [
+   1.0,
+   5.0
+  ],
+  "reason:table|program_alt": [
+   3.0,
+   7.0
+  ],
+  "reason:code_find_bug|spec_tests": [
+   7.0,
+   6.0
+  ],
+  "reason:code_find_bug|review": [
+   5.0,
+   6.0
+  ],
+  "reason:code_fix|fix_tests": [
+   9.0,
+   9.0
+  ],
+  "reason:sources|source_audit": [
+   9.0,
+   1.0
+  ],
+  "reason:sources|direct": [
+   1.0,
+   9.0
+  ],
+  "reason:consistency|triples": [
+   9.0,
+   4.0
+  ],
+  "reason:consistency|program": [
+   1.0,
+   9.0
+  ],
+  "reason:compute|direct": [
+   1.0,
+   4.0
+  ],
+  "reason:table|direct": [
+   1.0,
+   5.0
+  ],
+  "reason:schedule|dag": [
+   2.0,
+   1.0
+  ]
+ },
+ "lessons": []
+}

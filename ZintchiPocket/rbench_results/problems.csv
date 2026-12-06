@@ -1,0 +1,89 @@
+id,phase,kind,structural,empirical,single_solved,ok_baseline_current,ok_baseline_current_r2,ok_baseline_2b,ok_baseline_4b,ok_dro,ok_dro_nofb,ok_dro_2b,ok_vote_2b,dro_calls,dro_tokens,dro_sec,dro_verified,dro_evidence,dro_type,dro_method,dro_answer,truth
+test-logic-500,,logic,6 علاقة,صعبة,0/4,0,0,0,0,1,1,1,0,4,1567,118.67,False,B,logic_order,relations,Huda,Huda
+test-math-500,,math,6 رقم,صعبة,0/4,0,0,0,0,0,0,0,1,6,3192,218.67,False,B,compute,program,None,18
+test-data-500,,data,26 صف,صعبة,0/4,0,0,0,0,0,0,0,0,6,6041,326.49,False,B,table,program,None,"North, 1310"
+test-bug_find-500,,bug_find,3 دالة,متوسطة,2/4,0,0,1,1,1,1,1,1,5,1234,63.27,True,A,code_find_bug,spec_tests,pct_change,pct_change
+test-bug_fix-500,,bug_fix,1 دالة,سهلة,3/4,1,1,0,1,1,1,1,0,6,963,44.03,True,A,code_fix,fix_tests,"```python def clamp(x, lo, hi):     """"""Limit x to the range [lo, hi].""""""     return max(lo, min(hi, x)) ```","def clamp(x, lo, hi):     """"""Limit x to the range [lo, hi].""""""     return max(lo, min(hi, x)) "
+test-research-500,,research,6 مصدر,سهلة,3/4,1,1,0,1,1,1,1,1,3,1838,129.81,True,A,sources,source_audit,"517; sources: S1, S2, S5","517; S1,S2,S5"
+test-ambiguous-500,,ambiguous,2 رقم,متوسطة,2/4,0,0,1,1,0,0,0,1,4,835,27.4,True,A,compute,program,-133,INSUFFICIENT: price
+test-planning-500,,planning,6 مهام/5 اعتماد,متوسطة,1/4,0,0,0,1,1,1,0,0,3,1144,44.04,True,A,compute,program,21,21
+test-contradiction-500,,contradiction,8 جملة,صعبة,0/4,0,0,0,0,1,1,1,1,5,2988,198.71,True,A,consistency,triples,"1,6","1,6"
+test-logic-501,,logic,6 علاقة,صعبة,0/4,0,0,0,0,1,1,0,0,4,1984,78.82,True,A,logic_order,relations,Dana,Dana
+test-math-501,,math,6 رقم,متوسطة,2/4,0,0,1,1,0,0,0,0,3,1344,63.85,True,A,compute,program,-895/6,23
+test-data-501,,data,26 صف,متوسطة,1/4,0,0,0,1,1,1,0,0,7,5530,305.56,True,A,table,program_alt,"CENTER, 1329.","Center, 1329"
+test-bug_find-501,,bug_find,3 دالة,متوسطة,1/4,0,0,0,1,1,1,1,0,5,1589,103.81,True,A,code_find_bug,spec_tests,is_leap,is_leap
+test-bug_fix-501,,bug_fix,1 دالة,سهلة,4/4,1,1,1,1,1,1,1,1,6,930,42.82,True,A,code_fix,fix_tests,"```python def count_pos(xs):     """"""How many items are strictly positive.""""""     return sum(1 for x in xs if x > 0) ```","def count_pos(xs):     """"""How many items are strictly positive.""""""     return sum(1 for x in xs if x > 0) "
+test-research-501,,research,6 مصدر,متوسطة,1/4,0,0,0,1,1,1,1,0,3,1856,131.85,True,A,sources,source_audit,"1910; sources: S1, S2, S5","1910; S1,S2,S5"
+test-ambiguous-501,,ambiguous,2 رقم,متوسطة,2/4,0,0,1,1,0,0,0,1,4,880,32.39,True,A,compute,program,9/2,INSUFFICIENT: price
+test-planning-501,,planning,7 مهام/6 اعتماد,متوسطة,2/4,0,0,1,1,0,0,0,1,6,4527,282.0,False,B,compute,program,None,14
+test-contradiction-501,,contradiction,8 جملة,صعبة,0/4,0,0,0,0,1,1,1,0,6,3390,165.61,True,A,consistency,triples,"7,8","7,8"
+test-logic-502,,logic,6 علاقة,متوسطة,1/4,0,0,0,1,1,1,1,0,4,2023,143.06,False,B,logic_order,relations,Maya,Maya
+test-math-502,,math,6 رقم,صعبة,0/4,0,0,0,0,0,0,0,0,3,1402,98.79,True,A,compute,program,96/17,24
+test-data-502,,data,26 صف,متوسطة,1/4,0,0,0,1,0,0,0,0,5,4425,289.19,False,B,table,program,None,"South, 1419"
+test-bug_find-502,,bug_find,3 دالة,سهلة,4/4,1,1,1,1,1,1,0,1,8,2290,189.5,True,A,code_find_bug,spec_tests,dedupe,dedupe
+test-bug_fix-502,,bug_fix,1 دالة,سهلة,4/4,1,1,1,1,1,1,1,1,6,930,49.08,True,A,code_fix,fix_tests,"```python def count_pos(xs):     """"""How many items are strictly positive.""""""     return sum(1 for x in xs if x > 0) ```","def count_pos(xs):     """"""How many items are strictly positive.""""""     return sum(1 for x in xs if x > 0) "
+test-research-502,,research,6 مصدر,متوسطة,2/4,1,0,0,1,1,1,1,0,3,1683,115.28,True,A,sources,source_audit,"657; sources: S1, S2, S5","657; S1,S2,S5"
+test-ambiguous-502,,ambiguous,3 رقم,متوسطة,1/4,0,0,1,0,1,1,0,1,6,1896,77.58,True,A,compute,program_alt,464/5,464/5
+test-planning-502,,planning,6 مهام/6 اعتماد,سهلة,3/4,0,1,1,1,0,0,0,1,5,3231,186.59,False,B,compute,program,None,22
+test-contradiction-502,,contradiction,8 جملة,صعبة,0/4,0,0,0,0,1,1,1,0,4,3234,151.38,True,A,consistency,triples,"4,5","4,5"
+test-logic-503,,logic,6 علاقة,متوسطة,1/4,0,0,0,1,1,1,1,1,3,1105,85.62,True,A,logic_order,relations,Tariq,Tariq
+test-math-503,,math,6 رقم,متوسطة,1/4,0,0,1,0,0,0,0,0,4,2249,162.43,False,B,compute,program,None,9
+test-data-503,,data,26 صف,متوسطة,1/4,0,0,0,1,1,1,0,0,6,3991,303.0,True,A,table,program_alt,"EAST, 1401","East, 1401"
+test-bug_find-503,,bug_find,3 دالة,سهلة,4/4,1,1,1,1,0,0,0,1,5,1107,45.0,True,A,code_find_bug,spec_tests,mean,dedupe
+test-bug_fix-503,,bug_fix,1 دالة,سهلة,4/4,1,1,1,1,1,1,1,1,6,963,44.01,True,A,code_fix,fix_tests,"```python def is_leap(y):     """"""Gregorian leap year.""""""     return y % 4 == 0 and (y % 100 != 0 or y % 400 == 0) ```","def is_leap(y):     """"""Gregorian leap year.""""""     return y % 4 == 0 and (y % 100 != 0 or y % 400 == 0) "
+test-research-503,,research,6 مصدر,متوسطة,1/4,0,0,0,1,1,1,1,1,3,1858,125.1,True,A,sources,source_audit,"795; sources: S1, S2, S5","795; S1,S2,S5"
+test-ambiguous-503,,ambiguous,2 رقم,متوسطة,2/4,0,0,1,1,0,0,0,1,4,857,26.73,True,A,compute,program,12/5,INSUFFICIENT: price
+test-planning-503,,planning,8 مهام/6 اعتماد,متوسطة,2/4,0,0,1,1,1,1,1,1,2,822,46.97,True,A,schedule,dag,14,14
+test-contradiction-503,,contradiction,8 جملة,صعبة,0/4,0,0,0,0,1,1,1,0,5,2641,189.53,True,A,consistency,triples,"1,2","1,2"
+test-logic-504,,logic,6 علاقة,صعبة,0/4,0,0,0,0,1,1,0,0,3,1188,95.73,True,A,logic_order,relations,Ziad,Ziad
+test-math-504,,math,6 رقم,متوسطة,1/4,0,0,1,0,0,0,0,1,3,1409,82.27,True,A,compute,program,10,23
+test-data-504,,data,26 صف,صعبة,0/4,0,0,0,0,0,0,1,0,5,4255,194.0,False,B,table,program_alt,None,"West, 1160"
+test-bug_find-504,,bug_find,3 دالة,متوسطة,2/4,1,1,0,0,1,1,0,0,8,2116,161.76,False,B,code_find_bug,spec_tests,dedupe,dedupe
+test-bug_fix-504,,bug_fix,1 دالة,سهلة,3/4,0,1,1,1,1,1,1,1,6,963,41.57,True,A,code_fix,fix_tests,"```python def is_leap(y):     """"""Gregorian leap year.""""""     return y % 4 == 0 and (y % 100 != 0 or y % 400 == 0) ```","def is_leap(y):     """"""Gregorian leap year.""""""     return y % 4 == 0 and (y % 100 != 0 or y % 400 == 0) "
+test-research-504,,research,6 مصدر,متوسطة,1/4,0,0,0,1,1,1,1,0,3,1724,118.55,True,A,sources,source_audit,"1879; sources: S1, S2, S5","1879; S1,S2,S5"
+test-ambiguous-504,,ambiguous,3 رقم,متوسطة,1/4,0,0,1,0,0,0,1,1,5,2169,107.24,False,B,compute,program,None,243
+test-planning-504,,planning,7 مهام/5 اعتماد,متوسطة,2/4,1,0,0,1,0,0,1,0,3,1762,112.87,True,A,compute,program,0,22
+test-contradiction-504,,contradiction,8 جملة,صعبة,0/4,0,0,0,0,1,1,1,0,3,2086,119.37,True,A,consistency,triples,"5,7","5,7"
+test-logic-505,,logic,6 علاقة,صعبة,0/4,0,0,0,0,1,1,1,0,3,1226,120.46,True,A,logic_order,relations,Huda,Huda
+test-math-505,,math,6 رقم,متوسطة,2/4,0,1,1,0,0,0,0,1,3,1381,74.36,True,A,compute,program,18,34
+test-data-505,,data,26 صف,متوسطة,1/4,0,0,0,1,1,1,0,0,6,4309,335.5,False,B,table,direct,"SOUTH, 1354","South, 1354"
+test-bug_find-505,,bug_find,3 دالة,متوسطة,1/4,0,0,0,1,0,0,0,0,6,1853,100.07,False,B,code_find_bug,review,None,is_leap
+test-bug_fix-505,,bug_fix,1 دالة,سهلة,4/4,1,1,1,1,1,1,1,1,6,930,51.16,True,A,code_fix,fix_tests,"```python def count_pos(xs):     """"""How many items are strictly positive.""""""     return sum(1 for x in xs if x > 0) ```","def count_pos(xs):     """"""How many items are strictly positive.""""""     return sum(1 for x in xs if x > 0) "
+test-research-505,,research,6 مصدر,سهلة,3/4,1,1,0,1,1,1,1,0,3,1631,261.76,True,A,sources,source_audit,"94; sources: S1, S2, S5","94; S1,S2,S5"
+test-ambiguous-505,,ambiguous,3 رقم,متوسطة,1/4,0,0,1,0,1,1,1,1,6,2868,428.4,True,A,compute,program_alt,194.4,972/5
+test-planning-505,,planning,7 مهام/7 اعتماد,متوسطة,1/4,0,0,1,0,0,0,0,0,6,5045,541.15,False,B,compute,program,None,29
+test-contradiction-505,,contradiction,8 جملة,صعبة,0/4,0,0,0,0,1,1,1,0,4,3540,170.82,True,A,consistency,triples,"2,4","2,4"
+test-logic-506,,logic,6 علاقة,سهلة,4/4,1,1,1,1,1,1,1,1,3,1174,100.75,True,A,logic_order,relations,Ziad,Ziad
+test-math-506,,math,6 رقم,صعبة,0/4,0,0,0,0,1,1,0,1,5,2508,148.97,True,A,compute,program_alt,32.0,32
+test-data-506,,data,26 صف,متوسطة,1/4,0,0,0,1,0,0,0,0,6,5350,312.14,False,B,table,program_alt,None,"West, 1494"
+test-bug_find-506,,bug_find,3 دالة,متوسطة,1/4,0,0,0,1,1,1,0,0,5,1520,91.25,True,A,code_find_bug,spec_tests,is_leap,is_leap
+test-bug_fix-506,,bug_fix,1 دالة,سهلة,3/4,1,1,0,1,1,1,1,0,6,963,46.55,True,A,code_fix,fix_tests,"```python def clamp(x, lo, hi):     """"""Limit x to the range [lo, hi].""""""     return max(lo, min(hi, x)) ```","def clamp(x, lo, hi):     """"""Limit x to the range [lo, hi].""""""     return max(lo, min(hi, x)) "
+test-research-506,,research,6 مصدر,متوسطة,2/4,1,1,0,0,1,1,1,1,3,1822,136.91,True,A,sources,source_audit,"94; sources: S1, S2, S5","94; S1,S2,S5"
+test-ambiguous-506,,ambiguous,2 رقم,سهلة,3/4,1,0,1,1,0,0,0,1,4,835,32.24,True,A,compute,program,-133,INSUFFICIENT: price
+test-planning-506,,planning,7 مهام/7 اعتماد,متوسطة,2/4,0,0,1,1,0,0,0,0,6,5362,331.68,False,B,compute,program,None,22
+test-contradiction-506,,contradiction,8 جملة,صعبة,0/4,0,0,0,0,1,1,1,0,4,2920,148.25,True,A,consistency,triples,"6,7","6,7"
+test-logic-507,,logic,6 علاقة,صعبة,0/4,0,0,0,0,1,1,1,0,3,1221,107.25,True,A,logic_order,relations,Maya,Maya
+test-math-507,,math,6 رقم,متوسطة,1/4,0,0,1,0,0,0,0,1,3,1394,70.4,True,A,compute,program,3,13
+test-data-507,,data,26 صف,متوسطة,1/4,0,0,0,1,0,0,0,1,5,4185,214.88,False,B,table,program_alt,None,"West, 1319"
+test-bug_find-507,,bug_find,3 دالة,متوسطة,2/4,0,0,1,1,1,1,1,1,8,1399,70.16,True,A,code_find_bug,spec_tests,pct_change,pct_change
+test-bug_fix-507,,bug_fix,1 دالة,سهلة,4/4,1,1,1,1,1,1,1,1,6,845,39.26,True,A,code_fix,fix_tests,"```python def mean(xs):     """"""Average of a non-empty list.""""""     return sum(xs) / len(xs) ```","def mean(xs):     """"""Average of a non-empty list.""""""     return sum(xs) / len(xs) "
+test-research-507,,research,6 مصدر,متوسطة,2/4,1,0,0,1,1,1,1,1,3,1874,139.38,True,A,sources,source_audit,"1919; sources: S1, S2, S5","1919; S1,S2,S5"
+test-ambiguous-507,,ambiguous,3 رقم,متوسطة,1/4,0,0,1,0,1,1,0,1,4,928,37.47,True,A,compute,program,108.0,108
+test-planning-507,,planning,6 مهام/2 اعتماد,متوسطة,2/4,0,0,1,1,1,1,0,1,3,1361,62.68,True,A,compute,program,15,15
+test-contradiction-507,,contradiction,8 جملة,صعبة,0/4,0,0,0,0,1,1,1,0,4,2888,118.17,True,A,consistency,triples,"4,5","4,5"
+learn_b-bizdays-950,b,learn,1 رقم,متوسطة,2/4,1,1,0,0,0,0,0,0,3,803,32.98,True,A,compute,program,6,Tuesday
+learn_b-fee-950,b,learn,1 رقم,صعبة,0/4,0,0,0,0,0,0,0,0,3,682,22.03,True,A,compute,program,1999/50,37
+learn_b-bizdays-951,b,learn,1 رقم,صعبة,0/4,0,0,0,0,0,0,0,1,3,688,21.87,True,A,compute,program,0,Wednesday
+learn_b-fee-951,b,learn,1 رقم,صعبة,0/4,0,0,0,0,1,0,1,0,3,708,23.42,True,A,compute,program,196,196
+learn_b-bizdays-952,b,learn,1 رقم,متوسطة,1/4,0,0,1,0,0,0,0,1,3,828,32.9,True,A,compute,program,2,Thursday
+learn_b-fee-952,b,learn,1 رقم,متوسطة,2/4,1,0,0,1,0,0,0,0,6,2304,65.13,False,B,compute,program,None,30
+learn_b-bizdays-953,b,learn,1 رقم,متوسطة,1/4,1,0,0,0,0,0,0,0,6,2212,67.81,False,B,compute,program,None,Monday
+learn_b-fee-953,b,learn,1 رقم,صعبة,0/4,0,0,0,0,1,0,0,0,5,2004,66.54,True,A,compute,program_alt,81,81
+learn_b-bizdays-954,b,learn,1 رقم,صعبة,0/4,0,0,0,0,0,0,0,0,3,798,30.68,True,A,compute,program,1,Thursday
+learn_b-fee-954,b,learn,1 رقم,صعبة,0/4,0,0,0,0,1,0,0,0,5,1519,39.86,True,A,compute,program_alt,128,128
+learn_b-bizdays-955,b,learn,1 رقم,متوسطة,2/4,1,1,0,0,0,0,0,0,3,803,32.76,True,A,compute,program,6,Tuesday
+learn_b-fee-955,b,learn,1 رقم,صعبة,0/4,0,0,0,0,1,0,1,0,5,1573,44.82,True,A,compute,program_alt,123,123
+learn_b-bizdays-956,b,learn,1 رقم,متوسطة,1/4,0,0,0,1,0,0,0,0,3,800,33.34,True,A,compute,program,4,Friday
+learn_b-fee-956,b,learn,1 رقم,صعبة,0/4,0,0,0,0,0,0,0,0,3,721,23.73,True,A,compute,program,-276,6762/25
+learn_b-bizdays-957,b,learn,1 رقم,متوسطة,2/4,1,1,0,0,0,0,0,0,3,803,33.93,True,A,compute,program,6,Tuesday
+learn_b-fee-957,b,learn,1 رقم,صعبة,0/4,0,0,0,0,1,0,1,0,3,739,23.87,True,A,compute,program,60,60

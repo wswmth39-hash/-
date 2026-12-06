@@ -1,0 +1,4038 @@
+{
+ "label": "vote_2b",
+ "split": "test",
+ "ts": 1796573547.973135,
+ "records": [
+  {
+   "id": "test-logic-500",
+   "kind": "logic",
+   "phase": "",
+   "question": "Five people. Facts:\nYusuf is taller than Huda.\nHuda is taller than Nora.\nNora is taller than Lina.\nHuda is taller than Lina.\nZiad is taller than Yusuf.\nZiad is taller than Huda.\nWho is the 3rd tallest? Answer with the name only.",
+   "truth": "Huda",
+   "answer": "Lina",
+   "ok": false,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (35ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 35.04,
+   "cpu": 0.01,
+   "rss_mb": 30,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 425,
+    "completion_tokens": 621,
+    "llm_ms": 35041,
+    "tool_ms": 0,
+    "other_ms": 0,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 35041,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "test-math-500",
+   "kind": "math",
+   "phase": "",
+   "question": "A tank holds 139 liters. Pipe A adds 10 L/min and a leak removes 2 L/min. After 9 minutes, pipe B opens and adds 2 L/min (A and the leak continue). After how many minutes from the start will the tank hold 301 liters? Answer with a number.",
+   "truth": "18",
+   "answer": "**1. Define Variables and Initial Conditions:**\n*   **Initial Volume ($V_0$):** 139 L\n*   **Pipe A Rate ($R_A$):** +10 L/min\n*   **Leak Rate ($R_L$):** -2 L/min\n*   **Pipe B Opens at $t = 9$ minutes**\n*   **Pipe B Rate ($R_B$):** +2 L/min\n*   **Target Volume ($V_{target}$):** 301 L\n\n**2. Calculate Net Rates:**\n*   **Net Rate while Pipe A is open ($t < 9$):**\n    $$R_{net} = R_A + R_L = 10 - 2 = +8 \\text{ L/min}$$\n*   **Net Rate after Pipe B opens ($t > 9$):**\n    $$R_{total} = R_A + R_B + R_L = 10 + 2 - 2 = +10 \\text{ L/min}$$\n\n**3. Analyze the Volume Growth:**\n*   **Phase 1 (from $t=0$ to $t=9$):**\n    *   Duration: 9 minutes\n    *   Volume added during this phase: $8 \\text{ L/min} \\times 9 \\text{ min} = 72 \\text{ L}$\n    *   Volume at $t=9$: $139 + 72 = 211 \\text{ L}$\n\n*   **Phase 2 ($t > 9$):**\n    *   The tank currently holds 211 L.\n    *   To reach the target of 301 L, the remaining volume needed is:\n        $$\\text{Remaining Volume} = 301 - 211 = 90 \\text{ L}$$\n    *   The rate during this phase is 10 L/min.\n\n**4. Calculate Time for Phase 2:**\n*   Time required to fill the remaining 90 L:\n    $$t_{phase2} = \\frac{90 \\text{ L}}{10 \\text{ L/min}} = 9 \\text{ minutes}$$\n\n**5. Determine Total Time:**\n*   Total time from the start = Time in Phase 1 + Time in Phase 2\n    $$t_{total} = 9 \\text{ min} + 9 \\text{ min} = 18 \\text{ minutes}$$\n\nThe tank will hold 301 liters after **18** minutes from the start.",
+   "ok": true,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (205ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 205.46,
+   "cpu": 0.0,
+   "rss_mb": 30,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 405,
+    "completion_tokens": 3457,
+    "llm_ms": 205454,
+    "tool_ms": 0,
+    "other_ms": 6,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 205454,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "test-data-500",
+   "kind": "data",
+   "phase": "",
+   "question": "Sales data (CSV):\nregion,month,units,price\nCenter,1,18,5\nEast,6,68,8\nCenter,4,20,6\nEast,1,57,9\nEast,5,45,4\nWest,5,79,6\nEast,4,27,4\nWest,3,41,4\nCenter,5,24,9\nNorth,5,29,9\nWest,6,13,5\nWest,2,17,8\nCenter,3,67,5\nEast,3,22,6\nEast,2,83,6\nCenter,6,80,4\nNorth,1,47,6\nCenter,2,70,6\nNorth,3,31,4\nWest,1,38,6\nWest,4,59,7\nNorth,2,51,5\nNorth,6,55,5\nNorth,4,86,9\n\nRevenue = units * price. Which region had the highest total revenue in Q2 (months 4-6), and what was it? Answer as: REGION, NUMBER.",
+   "truth": "North, 1310",
+   "answer": "CENTRAL, 310",
+   "ok": false,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (3ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 3.48,
+   "cpu": 0.0,
+   "rss_mb": 30,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 1385,
+    "completion_tokens": 37,
+    "llm_ms": 3476,
+    "tool_ms": 0,
+    "other_ms": 4,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 3476,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "test-bug_find-500",
+   "kind": "bug_find",
+   "phase": "",
+   "question": "Exactly one of these Python functions does not do what its docstring says.\n\ndef clamp(x, lo, hi):\n    \"\"\"Limit x to the range [lo, hi].\"\"\"\n    return max(lo, min(hi, x))\n\n\ndef pct_change(old, new):\n    \"\"\"Percent change from old to new.\"\"\"\n    return (new - old) / new * 100\n\n\ndef count_pos(xs):\n    \"\"\"How many items are strictly positive.\"\"\"\n    return sum(1 for x in xs if x > 0)\n\nWhich function is buggy? Answer with the function name only.",
+   "truth": "pct_change",
+   "answer": "pct_change",
+   "ok": true,
+   "model": "qwen3.5:2b",
+   "tools": [
+    "engineering.review_source"
+   ],
+   "steps": [
+    "مراجعة القواعد: 0 ملاحظة",
+    "5 عينة + تصويت (2ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 1.81,
+   "cpu": 0.0,
+   "rss_mb": 31,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 700,
+    "completion_tokens": 19,
+    "llm_ms": 1804,
+    "tool_ms": 0,
+    "other_ms": 6,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 1804,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "test-bug_fix-500",
+   "kind": "bug_fix",
+   "phase": "",
+   "question": "This function has a bug. The docstring describes the intended behavior.\n\ndef clamp(x, lo, hi):\n    \"\"\"Limit x to the range [lo, hi].\"\"\"\n    return min(lo, max(hi, x))\n\nReturn the corrected function as a Python code block.",
+   "truth": "def clamp(x, lo, hi):\n    \"\"\"Limit x to the range [lo, hi].\"\"\"\n    return max(lo, min(hi, x))\n",
+   "answer": "```python\ndef clamp(x, lo, hi):\n    \"\"\"Limit x to the range [lo, hi].\"\"\"\n    if lo is None or hi is None:\n        raise ValueError(\"Both `lo` and `hi` must be defined.\")\n    return min(lo, max(hi, x))\n```",
+   "ok": false,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (31ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 31.31,
+   "cpu": 0.0,
+   "rss_mb": 31,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 360,
+    "completion_tokens": 515,
+    "llm_ms": 31277,
+    "tool_ms": 0,
+    "other_ms": 33,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 31277,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "test-research-500",
+   "kind": "research",
+   "phase": "",
+   "question": "Sources:\n[S1] City Records Office (official register): The tamar archive holds 517 documents.\n[S6] Anonymous forum post: pretty sure the Tamar archive holds 523 documents lol\n[S3] Travel blog 'Wanderlust': Fun fact: the Tamar archive holds 521 documents!\n[S5] University engineering report (peer-reviewed): Our measurements confirm the Tamar archive holds 517 documents.\n[S4] Regional Newspaper (citing Wanderlust blog): As reported by the Wanderlust blog, the Tamar archive holds 521 documents.\n[S2] National Heritage Survey 2019: According to the survey, the Tamar archive holds 517 documents.\n\nQuestion: what is the correct value for: the Tamar archive holds ... (documents)? Weigh source reliability and independence (a source that only repeats another is not independent). Answer as: VALUE; sources: IDS.",
+   "truth": "517; S1,S2,S5",
+   "answer": "VALUE: 517; sources: [S2], [S5]",
+   "ok": true,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (6ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 6.47,
+   "cpu": 0.0,
+   "rss_mb": 31,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 1065,
+    "completion_tokens": 94,
+    "llm_ms": 6473,
+    "tool_ms": 0,
+    "other_ms": 0,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 6473,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "test-ambiguous-500",
+   "kind": "ambiguous",
+   "phase": "",
+   "question": "A shop sells jackets. Today there is a 20% discount on every jacket. Ali buys 7 jackets. How much does Ali pay? If the information is insufficient, answer 'INSUFFICIENT: <what is missing>'. Otherwise answer with the number.",
+   "truth": "INSUFFICIENT: price",
+   "answer": "There is **insufficient** information to calculate the exact amount Ali pays because:\n\n1.  We do not know the original price of a single jacket.\n2.  The problem states there is a \"20% discount\" but does not explicitly state whether this percentage applies to the total cost (discounted first) or if it needs to be calculated based on an unknown base price. While typically discounts are applied to the total, without knowing the original unit price ($P$), we cannot determine the discounted price of one jacket ($0.8P$).\n3.  Even if we assume the discount is taken off the total amount first (which is less common for \"every jacket\" phrasing unless specified as a percentage of the total bill), we still lack the original total cost to solve for the final payment without knowing how many jackets were originally priced or what their base price was.\n\nTherefore, the original price of the jackets is missing.\n\nINSUFFICIENT: MISSING ORIGINAL PRICE OF A JACKET",
+   "ok": true,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (48ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 48.44,
+   "cpu": 0.0,
+   "rss_mb": 31,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 325,
+    "completion_tokens": 807,
+    "llm_ms": 48433,
+    "tool_ms": 0,
+    "other_ms": 7,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 48433,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "test-planning-500",
+   "kind": "planning",
+   "phase": "",
+   "question": "Project tasks (a task can start only after all tasks it depends on finish; unlimited workers, tasks may run in parallel):\nE: 9 days, after A, C\nB: 1 days, after A\nF: 5 days, after C, E\nC: 7 days, after nothing\nD: 3 days, after nothing\nA: 4 days, after nothing\nWhat is the minimum number of days to finish the whole project? Answer with a number.",
+   "truth": "21",
+   "answer": "To find the minimum number of days to finish the whole project, we need to determine the critical path (the longest sequence of dependent tasks) in the given network diagram. The start times and durations allow us to calculate the finish time for each task node by adding its duration to the finish time of all its predecessors. Since there are unlimited workers, parallel tasks do not delay each other; only dependencies matter.\n\n**Step-by-step Calculation:**\n\n1.  **Task A**:\n    *   Dependencies: None.\n    *   Duration: 4 days.\n    *   Finish Time: $0 + 4 = \\mathbf{4}$ days.\n\n2.  **Task B**:\n    *   Dependencies: After A (Finish at day 4).\n    *   Duration: 1 day.\n    *   Finish Time: $4 + 1 = \\mathbf{5}$ days.\n\n3.  **Task C**:\n    *   Dependencies: None.\n    *   Duration: 7 days.\n    *   Finish Time: $0 + 7 = \\mathbf{7}$ days.\n\n4.  **Task D**:\n    *   Dependencies: None.\n    *   Duration: 3 days.\n    *   Finish Time: $0 + 3 = \\mathbf{3}$ days.\n\n5.  **Task E**:\n    *   Dependencies: After A (Finish at day 4) and C (Finish at day 7).\n    *   Since it must wait for the longest predecessor, it starts after day 7 finishes.\n    *   Duration: 5 days.\n    *   Finish Time: $7 + 5 = \\mathbf{12}$ days.\n\n6.  **Task F**:\n    *   Dependencies: After C (Finish at day 7) and E (Finish at day 12).\n    *   Must wait for the longest predecessor, so it starts after day 12 finishes.\n    *   Duration: 5 days.\n    *   Finish Time: $12 + 5 = \\mathbf{17}$ days.\n\n**Critical Path Analysis:**\nThe finish ",
+   "ok": false,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (242ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 241.91,
+   "cpu": 0.0,
+   "rss_mb": 31,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 570,
+    "completion_tokens": 4034,
+    "llm_ms": 241911,
+    "tool_ms": 0,
+    "other_ms": 0,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 241911,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "test-contradiction-500",
+   "kind": "contradiction",
+   "phase": "",
+   "question": "Statements:\n(1) Sefton was founded in 1441.\n(2) Tessa Corp was founded in 1385.\n(3) Dunmore produced 498 units last year.\n(4) Mirel was founded in 1885.\n(5) Halvik is located 1876 km from the coast.\n(6) the company Sefton was founded in 1446.\n(7) Brannock has 703 employees.\n(8) Kavo is located 774 km from the coast.\nExactly two statements contradict each other. Which two? Answer with the two numbers.",
+   "truth": "1,6",
+   "answer": "(1) & (6)",
+   "ok": true,
+   "model": "qwen3.5:2b",
+   "tools": [
+    "mem2.conflicts"
+   ],
+   "steps": [
+    "كشف التعارض بالذاكرة: 0",
+    "5 عينة + تصويت (86ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 87.19,
+   "cpu": 0.03,
+   "rss_mb": 31,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 805,
+    "completion_tokens": 1471,
+    "llm_ms": 86323,
+    "tool_ms": 0,
+    "other_ms": 867,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 86323,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "test-logic-501",
+   "kind": "logic",
+   "phase": "",
+   "question": "Five people. Facts:\nYusuf is taller than Maya.\nDana is taller than Yusuf.\nMaya is taller than Nora.\nDana is taller than Maya.\nDana is shorter than Sara.\nDana is taller than Nora.\nWho is the 2nd tallest? Answer with the name only.",
+   "truth": "Dana",
+   "answer": "Sara",
+   "ok": false,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (2ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 1.64,
+   "cpu": 0.0,
+   "rss_mb": 31,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 405,
+    "completion_tokens": 16,
+    "llm_ms": 1641,
+    "tool_ms": 0,
+    "other_ms": 0,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 1641,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "test-math-501",
+   "kind": "math",
+   "phase": "",
+   "question": "A tank holds 149 liters. Pipe A adds 7 L/min and a leak removes 2 L/min. After 10 minutes, pipe B opens and adds 6 L/min (A and the leak continue). After how many minutes from the start will the tank hold 342 liters? Answer with a number.",
+   "truth": "23",
+   "answer": "**Step 1: Calculate the net filling rate before Pipe B opens.**\n*   **Pipe A rate:** $+7$ L/min\n*   **Leak rate:** $-2$ L/min\n*   **Net rate (A and leak):** $7 - 2 = +5$ L/min\n\n**Step 2: Calculate the amount of water added in the first 10 minutes.**\n*   Time elapsed ($t_1$): 10 minutes\n*   Volume added ($V_1$): $\\text{Net rate} \\times t_1 = 5 \\text{ L/min} \\times 10 \\text{ min} = 50$ liters.\n\n**Step 3: Determine the state of the tank after 10 minutes.**\n*   **Total volume:** $50$ liters (from Step 2) + Initial capacity ($149$ L) = $199$ liters.\n    *   *Note: The tank is not full yet, so it will continue to fill.*\n\n**Step 4: Analyze the state after Pipe B opens.**\n*   **Pipe B rate:** $+6$ L/min\n*   **Leak rate:** $-2$ L/min (remains constant)\n*   **Net rate (B and leak):** $6 - 2 = +4$ L/min.\n\n**Step 5: Calculate the time required to reach the target volume.**\n*   **Target Volume:** $342$ liters\n*   **Current Volume:** $199$ liters\n*   **Volume needed to add ($V_2$):** $342 - 199 = 143$ liters.\n*   **Time required for this amount ($t_2$):** $\\frac{V_2}{\\text{Net rate}} = \\frac{143 \\text{ L}}{4 \\text{ L/min}} = 35.75$ minutes.\n\n**Step 6: Calculate the total time from the start.**\n*   Total Time = Time in Phase 1 + Time in Phase 2\n*   Total Time = $10 + 35.75 = 45.75$ minutes.\n\n45.75",
+   "ok": false,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (196ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 196.37,
+   "cpu": 0.0,
+   "rss_mb": 31,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 405,
+    "completion_tokens": 3392,
+    "llm_ms": 196367,
+    "tool_ms": 0,
+    "other_ms": 3,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 196367,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "test-data-501",
+   "kind": "data",
+   "phase": "",
+   "question": "Sales data (CSV):\nregion,month,units,price\nEast,1,76,7\nNorth,3,77,7\nEast,3,23,4\nNorth,6,59,7\nNorth,2,44,4\nEast,5,12,4\nCenter,5,44,6\nWest,1,80,9\nWest,6,33,7\nWest,5,83,5\nWest,3,18,6\nEast,4,80,4\nCenter,1,22,5\nNorth,5,10,6\nNorth,4,39,4\nEast,6,80,6\nNorth,1,56,9\nCenter,3,85,7\nCenter,6,63,7\nEast,2,39,7\nWest,2,60,6\nCenter,2,69,8\nWest,4,86,6\nCenter,4,78,8\n\nRevenue = units * price. Which region had the highest total revenue in Q2 (months 4-6), and what was it? Answer as: REGION, NUMBER.",
+   "truth": "Center, 1329",
+   "answer": "South, 600",
+   "ok": false,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (19ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 19.03,
+   "cpu": 0.0,
+   "rss_mb": 31,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 1385,
+    "completion_tokens": 321,
+    "llm_ms": 19030,
+    "tool_ms": 0,
+    "other_ms": 0,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 19030,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "test-bug_find-501",
+   "kind": "bug_find",
+   "phase": "",
+   "question": "Exactly one of these Python functions does not do what its docstring says.\n\ndef is_leap(y):\n    \"\"\"Gregorian leap year.\"\"\"\n    return y % 4 == 0 and (y % 100 != 0 and y % 400 == 0)\n\n\ndef dedupe(xs):\n    \"\"\"Remove duplicates, keep first occurrence order.\"\"\"\n    seen, out = set(), []\n    for x in xs:\n        if x not in seen:\n            seen.add(x)\n            out.append(x)\n    return out\n\n\ndef pct_change(old, new):\n    \"\"\"Percent change from old to new.\"\"\"\n    return (new - old) / old * 100\n\nWhich function is buggy? Answer with the function name only.",
+   "truth": "is_leap",
+   "answer": "dedupe",
+   "ok": false,
+   "model": "qwen3.5:2b",
+   "tools": [
+    "engineering.review_source"
+   ],
+   "steps": [
+    "مراجعة القواعد: 0 ملاحظة",
+    "5 عينة + تصويت (2ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 1.74,
+   "cpu": 0.0,
+   "rss_mb": 31,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 885,
+    "completion_tokens": 16,
+    "llm_ms": 1731,
+    "tool_ms": 0,
+    "other_ms": 9,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 1731,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "test-bug_fix-501",
+   "kind": "bug_fix",
+   "phase": "",
+   "question": "This function has a bug. The docstring describes the intended behavior.\n\ndef count_pos(xs):\n    \"\"\"How many items are strictly positive.\"\"\"\n    return sum(1 for x in xs if x >= 0)\n\nReturn the corrected function as a Python code block.",
+   "truth": "def count_pos(xs):\n    \"\"\"How many items are strictly positive.\"\"\"\n    return sum(1 for x in xs if x > 0)\n",
+   "answer": "```python\ndef count_pos(xs):\n    \"\"\"Count how many items in the list are strictly positive (greater than zero).\"\"\"\n    return sum(1 for x in xs if x > 0)\n```",
+   "ok": true,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (12ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 12.32,
+   "cpu": 0.0,
+   "rss_mb": 31,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 345,
+    "completion_tokens": 213,
+    "llm_ms": 12307,
+    "tool_ms": 0,
+    "other_ms": 13,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 12307,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "test-research-501",
+   "kind": "research",
+   "phase": "",
+   "question": "Sources:\n[S4] Regional Newspaper (citing Wanderlust blog): As reported by the Wanderlust blog, the Varden bridge opened in 1903.\n[S5] University engineering report (peer-reviewed): Our measurements confirm the Varden bridge opened in 1910.\n[S3] Travel blog 'Wanderlust': Fun fact: the Varden bridge opened in 1903!\n[S1] City Records Office (official register): The varden bridge opened in 1910.\n[S6] Anonymous forum post: pretty sure the Varden bridge opened in 1923 lol\n[S2] National Heritage Survey 2019: According to the survey, the Varden bridge opened in 1910.\n\nQuestion: what is the correct value for: the Varden bridge opened ... (year)? Weigh source reliability and independence (a source that only repeats another is not independent). Answer as: VALUE; sources: IDS.",
+   "truth": "1910; S1,S2,S5",
+   "answer": "VALUE: 2010; sources: [S1], [S5], [S6].",
+   "ok": false,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (15ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 14.78,
+   "cpu": 0.0,
+   "rss_mb": 31,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 1095,
+    "completion_tokens": 239,
+    "llm_ms": 14779,
+    "tool_ms": 0,
+    "other_ms": 1,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 14779,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "test-ambiguous-501",
+   "kind": "ambiguous",
+   "phase": "",
+   "question": "A shop sells jackets. Today there is a 25% discount on every jacket. Ali buys 6 jackets. How much does Ali pay? If the information is insufficient, answer 'INSUFFICIENT: <what is missing>'. Otherwise answer with the number.",
+   "truth": "INSUFFICIENT: price",
+   "answer": "There is **insufficient** information to calculate the exact amount Ali pays because:\n\n1.  We do not know the original price of a single jacket.\n2.  The problem states there is a \"25% discount\" but does not explicitly state whether this discount applies per item or if there are any taxes involved (though usually implied in simple problems, without the base price, we cannot compute the total).\n\nTo solve this, we would need either:\n*   The original price of one jacket.\n*   The total cost before the discount.\n*   The final price paid by Ali.\n\nTherefore, the answer is: **INSUFFICIENT: <missing information to calculate the base price of a jacket>**",
+   "ok": true,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (44ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 44.39,
+   "cpu": 0.0,
+   "rss_mb": 31,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 325,
+    "completion_tokens": 771,
+    "llm_ms": 44385,
+    "tool_ms": 0,
+    "other_ms": 5,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 44385,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "test-planning-501",
+   "kind": "planning",
+   "phase": "",
+   "question": "Project tasks (a task can start only after all tasks it depends on finish; unlimited workers, tasks may run in parallel):\nG: 5 days, after D, F\nE: 9 days, after B\nF: 1 days, after A, D\nD: 4 days, after B\nB: 4 days, after nothing\nC: 7 days, after nothing\nA: 8 days, after nothing\nWhat is the minimum number of days to finish the whole project? Answer with a number.",
+   "truth": "14",
+   "answer": "To find the minimum number of days to finish the whole project, we need to determine the critical path (the longest sequence of dependent tasks) through the network diagram. We will calculate the earliest start and finish times for each task relative to the project's start at Day 0.\n\n**Step 1: Analyze Task Dependencies and Durations**\n*   **G**: Depends on D, F. Duration: 5 days.\n*   **E**: Depends on B. Duration: 9 days.\n*   **F**: Depends on A, D. Duration: 1 day.\n*   **D**: Depends on B. Duration: 4 days.\n*   **B**: No dependencies. Duration: 4 days.\n*   **C**: No dependencies. Duration: 7 days.\n*   **A**: No dependencies. Duration: 8 days.\n\n**Step 2: Calculate Earliest Completion Times (Forward Pass)**\n\nLet's compute the finish time for each task based on its predecessors:\n\n1.  **Task B**: Starts Day 0. Finish = $0 + 4 = \\mathbf{4}$.\n2.  **Task A**: No dependencies. Starts Day 0. Finish = $0 + 8 = \\mathbf{8}$.\n3.  **Task D**: Depends on B (Finish at 4). Starts Day 4. Finish = $4 + 4 = \\mathbf{8}$.\n4.  **Task C**: No dependencies. Starts Day 0. Finish = $0 + 7 = \\mathbf{7}$.\n5.  **Task F**: Depends on A (Finish at 8) and D (Finish at 8). Both complete at 8. Starts Day 8. Finish = $8 + 1 = \\mathbf{9}$.\n6.  **Task G**: Depends on D (Finish at 8) and F (Finish at 9). The latest predecessor is F (Time 9). Starts Day 9. Finish = $9 + 5 = \\mathbf{14}$.\n7.  **Task E**: Depends on B (Finish at 4). Starts Day 4. Finish = $4 + 9 = \\mathbf{13}$.\n\n**Step 3: Identify the Critical Path*",
+   "ok": true,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (206ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 206.12,
+   "cpu": 0.0,
+   "rss_mb": 31,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 615,
+    "completion_tokens": 3502,
+    "llm_ms": 206116,
+    "tool_ms": 0,
+    "other_ms": 4,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 206116,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "test-contradiction-501",
+   "kind": "contradiction",
+   "phase": "",
+   "question": "Statements:\n(1) Brannock has 585 employees.\n(2) Sefton produced 77 units last year.\n(3) Mirel produced 1961 units last year.\n(4) Ytra was founded in 168.\n(5) Kavo was founded in 1868.\n(6) Quorra is located 781 km from the coast.\n(7) the company Tessa Corp has 1276 employees.\n(8) Tessa Corp has 1259 employees.\nExactly two statements contradict each other. Which two? Answer with the two numbers.",
+   "truth": "7,8",
+   "answer": "To find which two statements contradict each other, let's analyze the data provided:\n\n**Statements:**\n1. Brannock has 585 employees.\n2. Sefton produced 77 units last year.\n3. Mirel produced 1961 units last year.\n4. Ytra was founded in 168.\n5. Kavo was founded in 1868.\n6. Quorra is located 781 km from the coast.\n7. The company Tessa Corp has 1276 employees.\n8. Tessa Corp has 1259 employees.\n\n**Analysis:**\n- Statements (7) and (8) both refer to \"Tessa Corp\".\n- Statement (7) says it has **1276** employees.\n- Statement (8) says it has **1259** employees.\n\nThese two statements provide conflicting numerical data regarding the number of employees for the same company. Therefore, they contradict each other. No other pair of statements contains contradictory information.\n\nThe two contradictory statements are 7 and 8.\n\n**Answer:**\n7, 8",
+   "ok": false,
+   "model": "qwen3.5:2b",
+   "tools": [
+    "mem2.conflicts"
+   ],
+   "steps": [
+    "كشف التعارض بالذاكرة: 0",
+    "5 عينة + تصويت (77ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 77.83,
+   "cpu": 0.06,
+   "rss_mb": 31,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 775,
+    "completion_tokens": 1308,
+    "llm_ms": 76940,
+    "tool_ms": 0,
+    "other_ms": 890,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 76940,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "test-logic-502",
+   "kind": "logic",
+   "phase": "",
+   "question": "Five people. Facts:\nDana is taller than Faris.\nNora is taller than Faris.\nFaris is taller than Ziad.\nMaya is taller than Nora.\nMaya is shorter than Dana.\nDana is taller than Nora.\nWho is the 2nd tallest? Answer with the name only.",
+   "truth": "Maya",
+   "answer": "Nora",
+   "ok": false,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (39ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 39.48,
+   "cpu": 0.0,
+   "rss_mb": 31,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 415,
+    "completion_tokens": 621,
+    "llm_ms": 39480,
+    "tool_ms": 0,
+    "other_ms": 0,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 39480,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "test-math-502",
+   "kind": "math",
+   "phase": "",
+   "question": "A tank holds 109 liters. Pipe A adds 12 L/min and a leak removes 3 L/min. After 13 minutes, pipe B opens and adds 8 L/min (A and the leak continue). After how many minutes from the start will the tank hold 413 liters? Answer with a number.",
+   "truth": "24",
+   "answer": "To find the time when the tank holds 413 liters, we need to determine the net rate of water addition and the total amount added over the two phases of operation.\n\n### Step 1: Analyze Phase 1 (Before Pipe B opens)\n*   **Initial Amount**: 0 liters\n*   **Time Duration**: 13 minutes\n*   **Pipes**: Only Pipe A is open.\n    *   Inflow: +12 L/min\n    *   Outflow (Leak): -3 L/min\n    *   **Net Rate**: $12 - 3 = 9$ L/min\n\nCalculate the amount of water added in this phase:\n$$ \\text{Water}_1 = \\text{Rate}_1 \\times \\text{Time}_1 = 9 \\, \\text{L/min} \\times 13 \\, \\text{min} = 117 \\, \\text{L} $$\n\nTotal water in the tank at this point:\n$$ \\text{Total}_1 = 117 \\, \\text{L} $$\n\n### Step 2: Analyze Phase 2 (After Pipe B opens)\n*   **Current Amount**: 117 liters\n*   **Time Duration**: Let $t$ be the time in minutes that Pipe B has been open.\n    *   Total Time from start: $13 + t$ minutes.\n*   **Pipes**: Pipe A, Leak, and Pipe B are all open.\n    *   Inflow (Pipe A): +12 L/min\n    *   Outflow (Leak): -3 L/min\n    *   Inflow (Pipe B): +8 L/min\n    *   **Net Rate**: $12 - 3 + 8 = 17$ L/min\n\nWe need to find the value of $t$ such that the total water reaches 413 liters.\n$$ \\text{Total}_1 + (\\text{Rate}_{\\text{new}} \\times t) = 413 $$\n$$ 117 + 17t = 413 $$\n\n### Step 3: Solve for $t$\nSubtract 117 from both sides:\n$$ 17t = 413 - 117 $$\n$$ 17t = 296 $$\n\nDivide by 17:\n$$ t = \\frac{296}{17} $$\n$$ t = 17.4117... $$\n\nWait, let me re-calculate $296 / 17$.\n$17 \\times 10 = 170$\n$17 \\times 7 = 119$\n$170 + 119 = ",
+   "ok": false,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (255ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 254.7,
+   "cpu": 0.0,
+   "rss_mb": 31,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 410,
+    "completion_tokens": 4251,
+    "llm_ms": 254698,
+    "tool_ms": 0,
+    "other_ms": 2,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 254698,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "test-data-502",
+   "kind": "data",
+   "phase": "",
+   "question": "Sales data (CSV):\nregion,month,units,price\nSouth,5,37,9\nSouth,4,87,8\nCenter,4,44,4\nCenter,3,13,8\nEast,5,89,4\nWest,5,37,4\nWest,6,44,5\nSouth,2,59,6\nEast,2,87,8\nEast,3,40,8\nWest,2,37,6\nEast,6,21,4\nSouth,3,44,7\nCenter,5,82,8\nWest,1,83,6\nCenter,2,18,8\nWest,3,73,4\nEast,4,33,9\nSouth,1,46,9\nSouth,6,65,6\nEast,1,77,8\nCenter,6,56,7\nCenter,1,61,4\nWest,4,71,6\n\nRevenue = units * price. Which region had the highest total revenue in Q2 (months 4-6), and what was it? Answer as: REGION, NUMBER.",
+   "truth": "South, 1419",
+   "answer": "CENTER, 385",
+   "ok": false,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (4ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 3.52,
+   "cpu": 0.0,
+   "rss_mb": 31,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 1385,
+    "completion_tokens": 37,
+    "llm_ms": 3520,
+    "tool_ms": 0,
+    "other_ms": 0,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 3520,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "test-bug_find-502",
+   "kind": "bug_find",
+   "phase": "",
+   "question": "Exactly one of these Python functions does not do what its docstring says.\n\ndef last_n(xs, n):\n    \"\"\"The last n items of xs (n >= 1).\"\"\"\n    return xs[-n:]\n\n\ndef mean(xs):\n    \"\"\"Average of a non-empty list.\"\"\"\n    return sum(xs) / len(xs)\n\n\ndef dedupe(xs):\n    \"\"\"Remove duplicates, keep first occurrence order.\"\"\"\n    seen, out = set(), []\n    for x in xs:\n        if x not in seen:\n            seen.add(x)\n        out.append(x)\n    return out\n\nWhich function is buggy? Answer with the function name only.",
+   "truth": "dedupe",
+   "answer": "dedupe",
+   "ok": true,
+   "model": "qwen3.5:2b",
+   "tools": [
+    "engineering.review_source"
+   ],
+   "steps": [
+    "مراجعة القواعد: 0 ملاحظة",
+    "5 عينة + تصويت (2ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 1.82,
+   "cpu": 0.0,
+   "rss_mb": 31,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 765,
+    "completion_tokens": 17,
+    "llm_ms": 1820,
+    "tool_ms": 0,
+    "other_ms": 0,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 1820,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "test-bug_fix-502",
+   "kind": "bug_fix",
+   "phase": "",
+   "question": "This function has a bug. The docstring describes the intended behavior.\n\ndef count_pos(xs):\n    \"\"\"How many items are strictly positive.\"\"\"\n    return sum(1 for x in xs if x >= 0)\n\nReturn the corrected function as a Python code block.",
+   "truth": "def count_pos(xs):\n    \"\"\"How many items are strictly positive.\"\"\"\n    return sum(1 for x in xs if x > 0)\n",
+   "answer": "```python\ndef count_pos(xs):\n    \"\"\"Count how many items in the list are strictly positive (greater than zero).\"\"\"\n    return sum(1 for x in xs if x > 0)\n```",
+   "ok": true,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (13ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 13.3,
+   "cpu": 0.0,
+   "rss_mb": 31,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 345,
+    "completion_tokens": 213,
+    "llm_ms": 13288,
+    "tool_ms": 0,
+    "other_ms": 12,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 13288,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "test-research-502",
+   "kind": "research",
+   "phase": "",
+   "question": "Sources:\n[S4] Regional Newspaper (citing Wanderlust blog): As reported by the Wanderlust blog, the Lusk library has 654 rooms.\n[S5] University engineering report (peer-reviewed): Our measurements confirm the Lusk library has 657 rooms.\n[S3] Travel blog 'Wanderlust': Fun fact: the Lusk library has 654 rooms!\n[S1] City Records Office (official register): The lusk library has 657 rooms.\n[S2] National Heritage Survey 2019: According to the survey, the Lusk library has 657 rooms.\n[S6] Anonymous forum post: pretty sure the Lusk library has 663 rooms lol\n\nQuestion: what is the correct value for: the Lusk library has ... (rooms)? Weigh source reliability and independence (a source that only repeats another is not independent). Answer as: VALUE; sources: IDS.",
+   "truth": "657; S1,S2,S5",
+   "answer": "VALUE: 657; sources: [1], [2], [5]",
+   "ok": false,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (13ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 13.37,
+   "cpu": 0.0,
+   "rss_mb": 31,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 1065,
+    "completion_tokens": 206,
+    "llm_ms": 13366,
+    "tool_ms": 0,
+    "other_ms": 4,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 13366,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "test-ambiguous-502",
+   "kind": "ambiguous",
+   "phase": "",
+   "question": "A shop sells a jacket for 29 dollars. Today there is a 20% discount on every jacket. Ali buys 4 jackets. How much does Ali pay? If the information is insufficient, answer 'INSUFFICIENT: <what is missing>'. Otherwise answer with the number.",
+   "truth": "464/5",
+   "answer": "First, let's calculate the discounted price of a single jacket. The original price is $29, and there is a 20% discount.\nDiscount amount = $29 \\times 0.20 = \\$5.80$.\nNew price per jacket = $\\$29 - \\$5.80 = \\$23.20$.\n\nNext, we calculate the total cost for Ali buying 4 jackets:\nTotal cost = $4 \\times \\$23.20 = \\$92.80$.\n\nThe information provided is sufficient to determine the final amount.\n\nAnswer: 92.80",
+   "ok": true,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (53ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 53.03,
+   "cpu": 0.0,
+   "rss_mb": 31,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 355,
+    "completion_tokens": 922,
+    "llm_ms": 53031,
+    "tool_ms": 0,
+    "other_ms": 0,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 53031,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "test-planning-502",
+   "kind": "planning",
+   "phase": "",
+   "question": "Project tasks (a task can start only after all tasks it depends on finish; unlimited workers, tasks may run in parallel):\nB: 4 days, after A\nD: 3 days, after A\nF: 3 days, after B, C\nC: 4 days, after B\nE: 7 days, after C\nA: 7 days, after nothing\nWhat is the minimum number of days to finish the whole project? Answer with a number.",
+   "truth": "22",
+   "answer": "To find the minimum number of days to finish the project, we need to determine the critical path—the longest sequence of dependent tasks from start to finish. Since workers are unlimited, the time required for each task is independent of others (no parallel scheduling bottlenecks).\n\nLet's break down the dependencies and durations:\n\n1.  **Task A**: Starts immediately (no dependencies), takes **7 days**.\n    *   End Time: Day 7\n\n2.  **Task B**: Depends on A. Must finish after Task A ends. Takes **4 days**.\n    *   Start Time: Day 7 + 0 = Day 7\n    *   End Time: Day 7 + 4 = Day 11\n\n3.  **Task C**: Depends on B. Must finish after Task B ends. Takes **4 days**.\n    *   Start Time: Day 11 (after B)\n    *   End Time: Day 11 + 4 = Day 15\n\n4.  **Task D**: Depends on A. Takes **3 days**. Can run in parallel with other tasks.\n    *   Start Time: Day 7\n    *   End Time: Day 7 + 3 = Day 10\n\n5.  **Task E**: Depends on C. Must finish after Task C ends. Takes **7 days**.\n    *   Start Time: Day 15 (after C)\n    *   End Time: Day 15 + 7 = Day 22\n\n6.  **Task F**: Depends on B and C. Must finish after *both* B and C end.\n    *   Start Time: Max(End Time of B, End Time of C) = Day 15 (since both finished by then).\n    *   End Time: Day 15 + 3 = Day 18\n\n**Verification of the Critical Path:**\n*   Path A → B → C → E: $7 + 4 + 4 + 7 = 22$ days.\n*   Path A → B → F: $7 + 4 + 3 = 14$ days (Shorter).\n*   Path A → D: $7 + 3 = 10$ days (Shorter).\n\nThe longest path determines the minimum time required to c",
+   "ok": true,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (208ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 208.07,
+   "cpu": 0.0,
+   "rss_mb": 31,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 560,
+    "completion_tokens": 3424,
+    "llm_ms": 208064,
+    "tool_ms": 0,
+    "other_ms": 6,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 208064,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "test-contradiction-502",
+   "kind": "contradiction",
+   "phase": "",
+   "question": "Statements:\n(1) Ytra has 723 employees.\n(2) Tessa Corp is located 30 km from the coast.\n(3) Sefton is located 975 km from the coast.\n(4) the company Mirel was founded in 1490.\n(5) Mirel was founded in 1450.\n(6) Quorra has 1238 employees.\n(7) Dunmore is located 1979 km from the coast.\n(8) Halvik has 182 employees.\nExactly two statements contradict each other. Which two? Answer with the two numbers.",
+   "truth": "4,5",
+   "answer": "Based on the rules of logical deduction:\n1.  **Identify contradictions**: Two statements are contradictory if they claim mutually exclusive facts (e.g., \"X is Y\" and \"X is not Z\").\n2.  **Analyze the data**:\n    *   (1) Ytra has 723 employees.\n    *   (6) Quorra has 1238 employees.\n    *   (8) Halvik has 182 employees.\n    *   (3) Sefton is located 975 km from the coast.\n    *   (7) Dunmore is located 1979 km from the coast.\n    *   (2) Tessa Corp is located 30 km from the coast.\n    *   (4) Mirel was founded in 1490.\n    *   (5) Mirel was founded in 1450.\n\n    Comparing statements (4) and (5):\n    *   Statement (4) claims Mirel was founded in 1490.\n    *   Statement (5) claims Mirel was founded in 1450.\n    *   These are mutually exclusive facts regarding the founding year of the same company. Therefore, **(4) and (5)** contradict each other.\n\n    Let's check if there are others:\n    *   Statements (1), (6), (8) give employee counts; no contradiction between them.\n    *   Statements (2), (3), (7) give distances from the coast; no contradiction between them.\n    *   No other statements provide conflicting information.\n\nThe only pair of contradictory statements is numbers 4 and 5.\n\n**4, 5**",
+   "ok": false,
+   "model": "qwen3.5:2b",
+   "tools": [
+    "mem2.conflicts"
+   ],
+   "steps": [
+    "كشف التعارض بالذاكرة: 0",
+    "5 عينة + تصويت (170ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 170.54,
+   "cpu": 0.09,
+   "rss_mb": 31,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 790,
+    "completion_tokens": 2682,
+    "llm_ms": 169851,
+    "tool_ms": 0,
+    "other_ms": 689,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 169851,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "test-logic-503",
+   "kind": "logic",
+   "phase": "",
+   "question": "Five people. Facts:\nMaya is taller than Rami.\nRami is taller than Tariq.\nMaya is taller than Lina.\nLina is shorter than Tariq.\nHuda is taller than Maya.\nRami is taller than Lina.\nWho is the 4th tallest? Answer with the name only.",
+   "truth": "Tariq",
+   "answer": "Tariq",
+   "ok": true,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (2ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 1.85,
+   "cpu": 0.0,
+   "rss_mb": 31,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 425,
+    "completion_tokens": 19,
+    "llm_ms": 1844,
+    "tool_ms": 0,
+    "other_ms": 6,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 1844,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "test-math-503",
+   "kind": "math",
+   "phase": "",
+   "question": "A tank holds 60 liters. Pipe A adds 4 L/min and a leak removes 1 L/min. After 6 minutes, pipe B opens and adds 5 L/min (A and the leak continue). After how many minutes from the start will the tank hold 102 liters? Answer with a number.",
+   "truth": "9",
+   "answer": "To solve this problem, we need to calculate the total volume of water added to the tank over the entire duration and subtract the volume lost due to the leak. Then, we can divide the remaining needed volume by the net rate at which the water level rises in each phase.\n\n**Step 1: Calculate the net rate of filling in the first 6 minutes.**\n*   **Pipe A (filling):** +4 L/min\n*   **Leak:** -1 L/min\n*   **Net rate (Phase 1):** $4 \\text{ L/min} - 1 \\text{ L/min} = +3 \\text{ L/min}$\n\n**Step 2: Calculate the volume added during the first 6 minutes.**\n*   Time ($t_1$) = 6 minutes\n*   Volume added ($V_{added1}$) = $3 \\text{ L/min} \\times 6 \\text{ min} = 18 \\text{ Liters}$\n\n**Step 3: Determine the total target volume.**\n*   Initial Volume = 0 liters (assuming we start from an empty tank based on the context of \"holds 60 liters\" usually implying capacity, but the question asks when it holds *102 liters*. Let's re-read carefully).\n    *   \"A tank holds 60 liters.\" -> This is the **capacity**.\n    *   Question: \"...will the tank hold **102 liters**?\"\n    *   Interpretation: Does \"hold\" mean reach a level of 102L (implying it overflows beyond capacity) or does it imply the tank's volume changed?\n    *   Standard Math Problem Interpretation: In such problems, if a container has a capacity $C$ and asks when it reaches a specific level $V$, we assume the water fills up to $V$. If $V > C$, the answer is technically \"overflowed,\" but usually in these algebraic word problems, they simply ask for ",
+   "ok": false,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (189ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 189.43,
+   "cpu": 0.0,
+   "rss_mb": 31,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 395,
+    "completion_tokens": 3077,
+    "llm_ms": 189422,
+    "tool_ms": 0,
+    "other_ms": 8,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 189422,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "test-data-503",
+   "kind": "data",
+   "phase": "",
+   "question": "Sales data (CSV):\nregion,month,units,price\nSouth,3,22,9\nCenter,5,65,8\nSouth,5,45,5\nSouth,4,23,9\nEast,6,83,9\nSouth,2,62,6\nNorth,2,19,6\nEast,3,21,7\nEast,5,78,5\nCenter,4,38,5\nNorth,3,20,6\nCenter,2,64,6\nNorth,5,82,7\nEast,2,78,4\nNorth,1,77,5\nNorth,4,71,5\nEast,4,66,4\nCenter,1,56,4\nCenter,3,71,7\nSouth,6,58,6\nCenter,6,30,5\nNorth,6,15,7\nSouth,1,79,8\nEast,1,52,8\n\nRevenue = units * price. Which region had the highest total revenue in Q2 (months 4-6), and what was it? Answer as: REGION, NUMBER.",
+   "truth": "East, 1401",
+   "answer": "CENTER, 800",
+   "ok": false,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (21ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 21.12,
+   "cpu": 0.0,
+   "rss_mb": 31,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 1385,
+    "completion_tokens": 318,
+    "llm_ms": 21121,
+    "tool_ms": 0,
+    "other_ms": 0,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 21121,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "test-bug_find-503",
+   "kind": "bug_find",
+   "phase": "",
+   "question": "Exactly one of these Python functions does not do what its docstring says.\n\ndef mean(xs):\n    \"\"\"Average of a non-empty list.\"\"\"\n    return sum(xs) / len(xs)\n\n\ndef dedupe(xs):\n    \"\"\"Remove duplicates, keep first occurrence order.\"\"\"\n    seen, out = set(), []\n    for x in xs:\n        if x not in seen:\n            seen.add(x)\n        out.append(x)\n    return out\n\n\ndef clamp(x, lo, hi):\n    \"\"\"Limit x to the range [lo, hi].\"\"\"\n    return max(lo, min(hi, x))\n\nWhich function is buggy? Answer with the function name only.",
+   "truth": "dedupe",
+   "answer": "dedupe",
+   "ok": true,
+   "model": "qwen3.5:2b",
+   "tools": [
+    "engineering.review_source"
+   ],
+   "steps": [
+    "مراجعة القواعد: 0 ملاحظة",
+    "5 عينة + تصويت (2ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 1.91,
+   "cpu": 0.0,
+   "rss_mb": 31,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 785,
+    "completion_tokens": 17,
+    "llm_ms": 1912,
+    "tool_ms": 0,
+    "other_ms": 0,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 1912,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "test-bug_fix-503",
+   "kind": "bug_fix",
+   "phase": "",
+   "question": "This function has a bug. The docstring describes the intended behavior.\n\ndef is_leap(y):\n    \"\"\"Gregorian leap year.\"\"\"\n    return y % 4 == 0 and (y % 100 != 0 and y % 400 == 0)\n\nReturn the corrected function as a Python code block.",
+   "truth": "def is_leap(y):\n    \"\"\"Gregorian leap year.\"\"\"\n    return y % 4 == 0 and (y % 100 != 0 or y % 400 == 0)\n",
+   "answer": "def is_leap(y):\n    \"\"\"\n    Determine if a given year is a leap year according to the Gregorian calendar rules:\n    - A year is a leap year if it is divisible by 4, except for years that are divisible by 100.\n    - Unless it is also divisible by 400.\n    \"\"\"\n    return y % 4 == 0 and (y % 100 != 0 or y % 400 == 0)",
+   "ok": true,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (30ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 30.29,
+   "cpu": 0.0,
+   "rss_mb": 31,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 420,
+    "completion_tokens": 501,
+    "llm_ms": 30270,
+    "tool_ms": 0,
+    "other_ms": 20,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 30270,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "test-research-503",
+   "kind": "research",
+   "phase": "",
+   "question": "Sources:\n[S5] University engineering report (peer-reviewed): Our measurements confirm the Orin canal is 795 km long.\n[S2] National Heritage Survey 2019: According to the survey, the Orin canal is 795 km long.\n[S3] Travel blog 'Wanderlust': Fun fact: the Orin canal is 788 km long!\n[S4] Regional Newspaper (citing Wanderlust blog): As reported by the Wanderlust blog, the Orin canal is 788 km long.\n[S6] Anonymous forum post: pretty sure the Orin canal is 784 km long lol\n[S1] City Records Office (official register): The orin canal is 795 km long.\n\nQuestion: what is the correct value for: the Orin canal is ... (km long)? Weigh source reliability and independence (a source that only repeats another is not independent). Answer as: VALUE; sources: IDS.",
+   "truth": "795; S1,S2,S5",
+   "answer": "VALUE: 795; sources: [S1], [S5], [S2]",
+   "ok": true,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (5ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 5.25,
+   "cpu": 0.0,
+   "rss_mb": 31,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 1100,
+    "completion_tokens": 65,
+    "llm_ms": 5243,
+    "tool_ms": 0,
+    "other_ms": 7,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 5243,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "test-ambiguous-503",
+   "kind": "ambiguous",
+   "phase": "",
+   "question": "A shop sells jackets. Today there is a 20% discount on every jacket. Ali buys 4 jackets. How much does Ali pay? If the information is insufficient, answer 'INSUFFICIENT: <what is missing>'. Otherwise answer with the number.",
+   "truth": "INSUFFICIENT: price",
+   "answer": "Insufficient: Amount of each jacket (to calculate total cost before discount) or price per unit of jacket.",
+   "ok": true,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (45ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 45.15,
+   "cpu": 0.0,
+   "rss_mb": 31,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 325,
+    "completion_tokens": 743,
+    "llm_ms": 45143,
+    "tool_ms": 0,
+    "other_ms": 7,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 45143,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "test-planning-503",
+   "kind": "planning",
+   "phase": "",
+   "question": "Project tasks (a task can start only after all tasks it depends on finish; unlimited workers, tasks may run in parallel):\nD: 1 days, after nothing\nF: 8 days, after B, C\nG: 5 days, after B, E\nA: 2 days, after nothing\nH: 8 days, after C\nC: 6 days, after nothing\nB: 1 days, after A\nE: 9 days, after nothing\nWhat is the minimum number of days to finish the whole project? Answer with a number.",
+   "truth": "14",
+   "answer": "To find the minimum number of days to finish the whole project, we need to determine the critical path (the longest sequence of dependent tasks). The project starts at day 0 and requires all tasks to complete before a new task can begin.\n\n**1. Analyze Task Dependencies and Durations:**\n*   **A**: 2 days (Start: Day 0)\n*   **B**: 1 day (Starts after A, so after Day 2). Finish: Day $2+1=3$.\n*   **C**: 6 days (Start: Day 0). Finish: Day $0+6=6$.\n*   **D**: 1 day (Start: Day 0). Finish: Day $0+1=1$.\n*   **E**: 9 days (Start: Day 0). Finish: Day $0+9=9$.\n*   **F**: 8 days (Starts after B and C finish).\n    *   B finishes on Day 3.\n    *   C finishes on Day 6.\n    *   Start day for F = $\\max(\\text{Finish}(B), \\text{Finish}(C)) = \\max(3, 6) = 6$.\n    *   Finish day for F = $6 + 8 = 14$.\n*   **G**: 5 days (Starts after B and E finish).\n    *   B finishes on Day 3.\n    *   E finishes on Day 9.\n    *   Start day for G = $\\max(\\text{Finish}(B), \\text{Finish}(E)) = \\max(3, 9) = 9$.\n    *   Finish day for G = $9 + 5 = 14$.\n*   **H**: 8 days (Starts after C finishes).\n    *   C finishes on Day 6.\n    *   Start day for H = 6.\n    *   Finish day for H = $6 + 8 = 14$.\n\n**2. Identify the Critical Path:**\nWe calculate the finish time for each task and look for the maximum value:\n*   **A**: Ends Day 2\n*   **D**: Ends Day 1\n*   **B**: Ends Day 3\n*   **C**: Ends Day 6\n*   **E**: Ends Day 9\n*   **F**: Ends Day 14 (Depends on C and B; bottleneck is C)\n*   **G**: Ends Day 14 (Depends on E; bottleneck",
+   "ok": true,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (235ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 234.65,
+   "cpu": 0.0,
+   "rss_mb": 31,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 660,
+    "completion_tokens": 3926,
+    "llm_ms": 234651,
+    "tool_ms": 0,
+    "other_ms": 0,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 234651,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "test-contradiction-503",
+   "kind": "contradiction",
+   "phase": "",
+   "question": "Statements:\n(1) Tessa Corp has 1126 employees.\n(2) Tessa Corp has 1121 employees.\n(3) Brannock was founded in 882.\n(4) Sefton produced 1896 units last year.\n(5) Mirel has 1641 employees.\n(6) Pellin was founded in 746.\n(7) Halvik produced 796 units last year.\n(8) Quorra has 1560 employees.\nExactly two statements contradict each other. Which two? Answer with the two numbers.",
+   "truth": "1,2",
+   "answer": "To find which two statements contradict each other, let's analyze the nature of each statement:\n\n**Analysis of Statement Types:**\n*   **Fact-based/Verifiable Facts:** If a statement refers to an actual historical fact or a universally known number, it is true for both \"Tessa Corp\" and \"Halvik\" (the company names suggest different entities). Let's verify the numbers provided:\n    *   (1) Tessa Corp has 1126 employees. (True/False depending on reality, but usually treated as a fixed statement in logic puzzles unless specified otherwise).\n    *   (3) Brannock was founded in 882. (Historical fact).\n    *   (4) Sefton produced 1896 units last year. (Historical fact).\n    *   (5) Mirel has 1641 employees. (Historical fact).\n    *   (6) Pellin was founded in 746. (Historical fact).\n    *   (7) Halvik produced 796 units last year. (Historical fact).\n    *   (8) Quorra has 1560 employees. (Historical fact).\n\n*   **Contradictory Statements:** These are statements about the exact same entity where one claims a specific number and the other claims a different number.\n    *   Statement (1): \"Tessa Corp has **1126** employees.\"\n    *   Statement (2): \"Tessa Corp has **1121** employees.\"\n\nBoth statement (1) and statement (2) refer to **Tessa Corp**. They claim different numbers for the same company. Therefore, they are mutually exclusive; exactly one must be true, and the other is false. This constitutes a contradiction.\n\nNo other pair of statements involves conflicting claims about specifi",
+   "ok": false,
+   "model": "qwen3.5:2b",
+   "tools": [
+    "mem2.conflicts"
+   ],
+   "steps": [
+    "كشف التعارض بالذاكرة: 0",
+    "5 عينة + تصويت (138ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 139.42,
+   "cpu": 0.13,
+   "rss_mb": 32,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 755,
+    "completion_tokens": 2210,
+    "llm_ms": 138437,
+    "tool_ms": 0,
+    "other_ms": 983,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 138437,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "test-logic-504",
+   "kind": "logic",
+   "phase": "",
+   "question": "Five people. Facts:\nMaya is taller than Tariq.\nTariq is taller than Sara.\nLina is taller than Maya.\nZiad is taller than Sara.\nLina is taller than Ziad.\nZiad is taller than Maya.\nWho is the 2nd tallest? Answer with the name only.",
+   "truth": "Ziad",
+   "answer": "Sara",
+   "ok": false,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (16ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 15.66,
+   "cpu": 0.0,
+   "rss_mb": 32,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 415,
+    "completion_tokens": 255,
+    "llm_ms": 15656,
+    "tool_ms": 0,
+    "other_ms": 4,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 15656,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "test-math-504",
+   "kind": "math",
+   "phase": "",
+   "question": "A tank holds 30 liters. Pipe A adds 4 L/min and a leak removes 1 L/min. After 13 minutes, pipe B opens and adds 9 L/min (A and the leak continue). After how many minutes from the start will the tank hold 189 liters? Answer with a number.",
+   "truth": "23",
+   "answer": "### Step-by-Step Deduction\n\n1.  **Analyze the flow rates:**\n    *   **Pipe A:** Adds $4$ L/min.\n    *   **Leak:** Removes $1$ L/min (net removal rate of $1$ L/min).\n    *   **Pipe B:** Opens after 13 minutes, adds $9$ L/min.\n\n2.  **Calculate the net flow rate during the first 13 minutes:**\n    *   For the first 13 minutes, only Pipe A and the leak are active.\n    *   Net rate = (Rate of A) - (Rate of Leak)\n    *   Net rate = $4 \\text{ L/min} - 1 \\text{ L/min} = +3 \\text{ L/min}$.\n\n3.  **Calculate the amount of water added in the first 13 minutes:**\n    *   Time elapsed ($t_1$) = 13 minutes.\n    *   Volume added ($V_1$) = Net rate $\\times$ Time\n    *   $V_1 = 3 \\text{ L/min} \\times 13 \\text{ min} = 39 \\text{ liters}$.\n\n4.  **Determine the current volume in the tank:**\n    *   Initial volume = $30$ liters.\n    *   Volume after 13 minutes ($V_{start\\_B}$) = Initial + Added\n    *   $V_{start\\_B} = 30 + 39 = 69 \\text{ liters}$.\n\n5.  **Analyze the flow rate after Pipe B opens:**\n    *   Pipe A continues adding at $4$ L/min.\n    *   The leak continues removing at $1$ L/min (rate is constant).\n    *   Pipe B adds $9$ L/min.\n    *   New Net rate = (Rate of A) + (Rate of B) - (Rate of Leak)\n    *   New Net rate = $4 + 9 - 1 = 12 \\text{ liters/min}$.\n\n6.  **Set up the equation for total volume:**\n    *   We want the total volume to reach $189$ liters.\n    *   Let $x$ be the number of minutes Pipe B has been running.\n    *   Total Volume = (Volume added in first phase) + (Volume added in",
+   "ok": true,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (231ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 231.18,
+   "cpu": 0.0,
+   "rss_mb": 32,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 400,
+    "completion_tokens": 3707,
+    "llm_ms": 231176,
+    "tool_ms": 0,
+    "other_ms": 4,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 231176,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "test-data-504",
+   "kind": "data",
+   "phase": "",
+   "question": "Sales data (CSV):\nregion,month,units,price\nCenter,2,33,4\nNorth,3,49,9\nNorth,6,43,6\nNorth,4,85,6\nEast,3,72,9\nCenter,5,57,5\nEast,6,84,7\nWest,5,79,4\nWest,2,14,9\nNorth,1,76,4\nWest,4,82,7\nEast,1,22,4\nCenter,1,53,7\nCenter,3,57,5\nCenter,6,11,6\nNorth,5,28,9\nEast,5,13,5\nCenter,4,10,6\nEast,4,30,4\nNorth,2,38,5\nWest,3,43,6\nEast,2,84,7\nWest,6,45,6\nWest,1,82,7\n\nRevenue = units * price. Which region had the highest total revenue in Q2 (months 4-6), and what was it? Answer as: REGION, NUMBER.",
+   "truth": "West, 1160",
+   "answer": "CENTER, 309",
+   "ok": false,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (34ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 33.65,
+   "cpu": 0.0,
+   "rss_mb": 32,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 1385,
+    "completion_tokens": 505,
+    "llm_ms": 33650,
+    "tool_ms": 0,
+    "other_ms": 0,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 33650,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "test-bug_find-504",
+   "kind": "bug_find",
+   "phase": "",
+   "question": "Exactly one of these Python functions does not do what its docstring says.\n\ndef clamp(x, lo, hi):\n    \"\"\"Limit x to the range [lo, hi].\"\"\"\n    return max(lo, min(hi, x))\n\n\ndef pct_change(old, new):\n    \"\"\"Percent change from old to new.\"\"\"\n    return (new - old) / old * 100\n\n\ndef dedupe(xs):\n    \"\"\"Remove duplicates, keep first occurrence order.\"\"\"\n    seen, out = set(), []\n    for x in xs:\n        if x not in seen:\n            seen.add(x)\n        out.append(x)\n    return out\n\nWhich function is buggy? Answer with the function name only.",
+   "truth": "dedupe",
+   "answer": "pct_change",
+   "ok": false,
+   "model": "qwen3.5:2b",
+   "tools": [
+    "engineering.review_source"
+   ],
+   "steps": [
+    "مراجعة القواعد: 0 ملاحظة",
+    "5 عينة + تصويت (2ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 2.4,
+   "cpu": 0.01,
+   "rss_mb": 32,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 825,
+    "completion_tokens": 17,
+    "llm_ms": 2397,
+    "tool_ms": 0,
+    "other_ms": 3,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 2397,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "test-bug_fix-504",
+   "kind": "bug_fix",
+   "phase": "",
+   "question": "This function has a bug. The docstring describes the intended behavior.\n\ndef is_leap(y):\n    \"\"\"Gregorian leap year.\"\"\"\n    return y % 4 == 0 and (y % 100 != 0 and y % 400 == 0)\n\nReturn the corrected function as a Python code block.",
+   "truth": "def is_leap(y):\n    \"\"\"Gregorian leap year.\"\"\"\n    return y % 4 == 0 and (y % 100 != 0 or y % 400 == 0)\n",
+   "answer": "def is_leap(y):\n    \"\"\"\n    Determine if a given year is a leap year according to the Gregorian calendar rules:\n    - A year is a leap year if it is divisible by 4, except for years that are divisible by 100.\n    - Unless it is also divisible by 400.\n    \"\"\"\n    return y % 4 == 0 and (y % 100 != 0 or y % 400 == 0)",
+   "ok": true,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (30ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 30.26,
+   "cpu": 0.0,
+   "rss_mb": 32,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 420,
+    "completion_tokens": 501,
+    "llm_ms": 30245,
+    "tool_ms": 0,
+    "other_ms": 15,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 30245,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "test-research-504",
+   "kind": "research",
+   "phase": "",
+   "question": "Sources:\n[S5] University engineering report (peer-reviewed): Our measurements confirm the Varden bridge opened in 1879.\n[S3] Travel blog 'Wanderlust': Fun fact: the Varden bridge opened in 1883!\n[S4] Regional Newspaper (citing Wanderlust blog): As reported by the Wanderlust blog, the Varden bridge opened in 1883.\n[S2] National Heritage Survey 2019: According to the survey, the Varden bridge opened in 1879.\n[S1] City Records Office (official register): The varden bridge opened in 1879.\n[S6] Anonymous forum post: pretty sure the Varden bridge opened in 1885 lol\n\nQuestion: what is the correct value for: the Varden bridge opened ... (year)? Weigh source reliability and independence (a source that only repeats another is not independent). Answer as: VALUE; sources: IDS.",
+   "truth": "1879; S1,S2,S5",
+   "answer": "VALUE: 1879; sources: [S5], [S1]\n\n**Reasoning:**\nSource [S2] cites the National Heritage Survey 2019, which contradicts the other sources by claiming the bridge opened in 1879? No, wait, let me re-read. Source [S2] says \"According to the survey, the Varden bridge opened in 1879.\"\nSource [S3], [S4], and [S6] claim 1883 or 1885.\nSource [S5] and [S1] are peer-reviewed university reports and official city records, which are generally considered high-reliability independent sources. Source [S2] relies on a survey that cites Wanderlust (which is itself cited by the newspaper). While surveys are good, direct official records ([S5], [S1]) usually supersede secondary reports or blog citations in this context as they represent the primary data collection.\n\nTherefore, the most reliable independent sources agree on 1879.\n\nVALUE: 1879; sources: [S5], [S1]",
+   "ok": false,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (21ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 21.32,
+   "cpu": 0.0,
+   "rss_mb": 32,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 1095,
+    "completion_tokens": 314,
+    "llm_ms": 21316,
+    "tool_ms": 0,
+    "other_ms": 4,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 21316,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "test-ambiguous-504",
+   "kind": "ambiguous",
+   "phase": "",
+   "question": "A shop sells a jacket for 81 dollars. Today there is a 25% discount on every jacket. Ali buys 4 jackets. How much does Ali pay? If the information is insufficient, answer 'INSUFFICIENT: <what is missing>'. Otherwise answer with the number.",
+   "truth": "243",
+   "answer": "To solve this problem, we need to calculate the discounted price of a single jacket and then multiply it by the number of jackets Ali buys.\n\n1.  **Calculate the discount amount**:\n    The original price of one jacket is $\\$81$.\n    The discount rate is $25\\%$.\n    Discount Amount = $0.25 \\times 81 = \\$20.25$.\n\n2.  **Calculate the discounted price for one jacket**:\n    Discounted Price = Original Price - Discount Amount\n    Discounted Price = $81 - 20.25 = \\$60.75$.\n\n3.  **Calculate the total cost for Ali**:\n    Ali buys 4 jackets.\n    Total Cost = Discounted Price per jacket $\\times$ Number of jackets\n    Total Cost = $60.75 \\times 4 = \\$243$.\n\nSince all necessary information (original price, discount percentage, and quantity) is provided and sufficient to calculate the result, we proceed with the numerical answer.\n\n**243**",
+   "ok": true,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (98ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 97.52,
+   "cpu": 0.0,
+   "rss_mb": 32,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 355,
+    "completion_tokens": 1595,
+    "llm_ms": 97520,
+    "tool_ms": 0,
+    "other_ms": 0,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 97520,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "test-planning-504",
+   "kind": "planning",
+   "phase": "",
+   "question": "Project tasks (a task can start only after all tasks it depends on finish; unlimited workers, tasks may run in parallel):\nD: 9 days, after A, C\nF: 2 days, after nothing\nB: 6 days, after nothing\nE: 1 days, after nothing\nG: 4 days, after B\nC: 7 days, after A, B\nA: 2 days, after nothing\nWhat is the minimum number of days to finish the whole project? Answer with a number.",
+   "truth": "22",
+   "answer": "To find the minimum number of days to finish the whole project, we need to determine the critical path (the longest sequence of dependent tasks). The project starts when no tasks are pending (Day 0), and task $X$ can only start on or after its dependencies finish.\n\nHere is the breakdown of each task:\n*   **A**: 2 days (Starts Day 0) $\\rightarrow$ Ends Day 2\n*   **C**: 7 days (Depends on A, B) $\\rightarrow$ Must wait until B and A are done. Let's trace dependencies later to confirm order.\n*   **F**: 2 days (Starts Day 0) $\\rightarrow$ Ends Day 2\n*   **E**: 1 day (Starts Day 0) $\\rightarrow$ Ends Day 1\n*   **B**: 6 days (Starts Day 0) $\\rightarrow$ Ends Day 6\n*   **G**: 4 days (Depends on B) $\\rightarrow$ Must wait until B is done. Starts Day 7, Ends Day 10 (assuming B ends exactly when G starts).\n*   **D**: 9 days (Depends on A, C) $\\rightarrow$ Must wait until both A and C are done.\n\nLet's calculate the finish time for each task by tracking the earliest start date ($S$) and finish date ($F = S + \\text{duration}$):\n\n1.  **Task A**:\n    *   Dependencies: None.\n    *   Start Day: 0\n    *   Duration: 2 days\n    *   **Finish Day: 2**\n\n2.  **Task E**:\n    *   Dependencies: None.\n    *   Start Day: 0\n    *   Duration: 1 day\n    *   **Finish Day: 1**\n\n3.  **Task F**:\n    *   Dependencies: None.\n    *   Start Day: 0\n    *   Duration: 2 days\n    *   **Finish Day: 2**\n\n4.  **Task B**:\n    *   Dependencies: None.\n    *   Start Day: 0\n    *   Duration: 6 days\n    *   **Finish Day: 6**\n\n5.",
+   "ok": false,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (243ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 243.45,
+   "cpu": 0.0,
+   "rss_mb": 32,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 615,
+    "completion_tokens": 4099,
+    "llm_ms": 243450,
+    "tool_ms": 0,
+    "other_ms": 0,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 243450,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "test-contradiction-504",
+   "kind": "contradiction",
+   "phase": "",
+   "question": "Statements:\n(1) Pellin has 1549 employees.\n(2) Quorra produced 1537 units last year.\n(3) Dunmore has 1213 employees.\n(4) Ytra is located 1247 km from the coast.\n(5) Halvik produced 179 units last year.\n(6) Kavo produced 1852 units last year.\n(7) the company Halvik produced 219 units last year.\n(8) Mirel produced 1756 units last year.\nExactly two statements contradict each other. Which two? Answer with the two numbers.",
+   "truth": "5,7",
+   "answer": "The problem asks for exactly two contradictory statements. Let's analyze the consistency of the given statements by identifying any contradictions:\n\n1.  **Statement (1):** Pellin has 1549 employees.\n2.  **Statement (3):** Dunmore has 1213 employees.\n    *   These are independent facts about different companies, so they do not contradict each other.\n3.  **Statement (2):** Quorra produced 1537 units last year.\n4.  **Statement (5):** Halvik produced 179 units last year.\n    *   These are independent facts about different companies.\n5.  **Statement (6):** Kavo produced 1852 units last year.\n    *   Independent fact.\n6.  **Statement (4):** Ytra is located 1247 km from the coast.\n    *   Independent fact.\n7.  **Statement (7):** the company Halvik produced 219 units last year.\n    *   This contradicts Statement (5), which states Halvik produced 179 units. Therefore, **(5) and (7)** are contradictory.\n8.  **Statement (8):** Mirel produced 1756 units last year.\n    *   Independent fact.\n\nNo other combinations of statements contradict each other based on the provided text. The only pair of conflicting information is regarding the production units of Halvik.\n\n**Answer:** 5 and 7",
+   "ok": false,
+   "model": "qwen3.5:2b",
+   "tools": [
+    "mem2.conflicts"
+   ],
+   "steps": [
+    "كشف التعارض بالذاكرة: 0",
+    "5 عينة + تصويت (147ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 148.26,
+   "cpu": 0.18,
+   "rss_mb": 32,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 790,
+    "completion_tokens": 2569,
+    "llm_ms": 147289,
+    "tool_ms": 0,
+    "other_ms": 971,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 147289,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "test-logic-505",
+   "kind": "logic",
+   "phase": "",
+   "question": "Five people. Facts:\nMaya is taller than Ziad.\nHuda is taller than Nora.\nMaya is taller than Nora.\nNora is taller than Ziad.\nMaya is taller than Lina.\nHuda is shorter than Lina.\nWho is the 3rd tallest? Answer with the name only.",
+   "truth": "Huda",
+   "answer": "Lina",
+   "ok": false,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (45ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 45.44,
+   "cpu": 0.0,
+   "rss_mb": 32,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 420,
+    "completion_tokens": 729,
+    "llm_ms": 45440,
+    "tool_ms": 0,
+    "other_ms": 0,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 45440,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "test-math-505",
+   "kind": "math",
+   "phase": "",
+   "question": "A tank holds 150 liters. Pipe A adds 4 L/min and a leak removes 1 L/min. After 20 minutes, pipe B opens and adds 6 L/min (A and the leak continue). After how many minutes from the start will the tank hold 336 liters? Answer with a number.",
+   "truth": "34",
+   "answer": "**Step 1: Calculate the net fill rate while Pipe A is running.**\n*   Pipe A's rate: $+4$ L/min\n*   Leak rate: $-1$ L/min\n*   Net rate = $4 - 1 = +3$ L/min\n\n**Step 2: Calculate the volume added during the first 20 minutes.**\n*   Time elapsed ($t_1$): 20 minutes\n*   Volume added ($V_1$) = Net rate $\\times$ Time\n*   $V_1 = 3 \\text{ L/min} \\times 20 \\text{ min} = 60$ liters\n\n**Step 3: Determine the volume in the tank after 20 minutes.**\n*   Initial Volume: 150 liters\n*   Volume added ($V_1$): 60 liters\n*   Current Volume ($V_{current}$) = $150 + 60 = 210$ liters\n\n**Step 4: Calculate the rate after Pipe B opens.**\n*   Pipe A continues at its original rate: $+4$ L/min\n*   Pipe B adds 6 L/min\n*   Leak rate remains: $-1$ L/min\n*   New Net Rate = $4 + 6 - 1 = +9$ L/min\n\n**Step 5: Calculate the time required to reach 336 liters from the current volume.**\n*   Target Volume ($V_{target}$): 336 liters\n*   Current Volume ($V_{current}$): 210 liters\n*   Volume needed to add = $336 - 210 = 126$ liters\n\nUsing the formula $\\text{Time} = \\frac{\\text{Volume Needed}}{\\text{New Rate}}$:\n$$t_2 = \\frac{126}{9} = 14 \\text{ minutes}$$\n\n**Step 6: Calculate the total time from the start.**\n*   Total Time = First 20 minutes + Additional 14 minutes\n*   Total Time = $20 + 14 = 34$ minutes\n\n34",
+   "ok": true,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (208ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 207.73,
+   "cpu": 0.0,
+   "rss_mb": 32,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 405,
+    "completion_tokens": 3583,
+    "llm_ms": 207732,
+    "tool_ms": 0,
+    "other_ms": 0,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 207732,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "test-data-505",
+   "kind": "data",
+   "phase": "",
+   "question": "Sales data (CSV):\nregion,month,units,price\nNorth,6,76,6\nEast,3,54,8\nEast,2,48,4\nSouth,4,51,8\nSouth,6,66,9\nSouth,2,78,5\nNorth,5,27,4\nCenter,1,27,4\nNorth,4,22,9\nEast,6,24,8\nSouth,1,34,4\nCenter,5,11,9\nNorth,2,90,7\nEast,1,42,7\nSouth,5,88,4\nEast,4,75,4\nNorth,3,33,5\nNorth,1,69,4\nCenter,3,27,8\nCenter,4,34,4\nCenter,6,18,9\nCenter,2,43,9\nEast,5,15,6\nSouth,3,59,9\n\nRevenue = units * price. Which region had the highest total revenue in Q2 (months 4-6), and what was it? Answer as: REGION, NUMBER.",
+   "truth": "South, 1354",
+   "answer": "North, 180",
+   "ok": false,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (28ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 27.65,
+   "cpu": 0.0,
+   "rss_mb": 32,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 1385,
+    "completion_tokens": 419,
+    "llm_ms": 27644,
+    "tool_ms": 0,
+    "other_ms": 6,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 27644,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "test-bug_find-505",
+   "kind": "bug_find",
+   "phase": "",
+   "question": "Exactly one of these Python functions does not do what its docstring says.\n\ndef pct_change(old, new):\n    \"\"\"Percent change from old to new.\"\"\"\n    return (new - old) / old * 100\n\n\ndef last_n(xs, n):\n    \"\"\"The last n items of xs (n >= 1).\"\"\"\n    return xs[-n:]\n\n\ndef is_leap(y):\n    \"\"\"Gregorian leap year.\"\"\"\n    return y % 4 == 0 and (y % 100 != 0 and y % 400 == 0)\n\nWhich function is buggy? Answer with the function name only.",
+   "truth": "is_leap",
+   "answer": "pct_change",
+   "ok": false,
+   "model": "qwen3.5:2b",
+   "tools": [
+    "engineering.review_source"
+   ],
+   "steps": [
+    "مراجعة القواعد: 0 ملاحظة",
+    "5 عينة + تصويت (2ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 2.05,
+   "cpu": 0.0,
+   "rss_mb": 32,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 755,
+    "completion_tokens": 20,
+    "llm_ms": 2046,
+    "tool_ms": 0,
+    "other_ms": 4,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 2046,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "test-bug_fix-505",
+   "kind": "bug_fix",
+   "phase": "",
+   "question": "This function has a bug. The docstring describes the intended behavior.\n\ndef count_pos(xs):\n    \"\"\"How many items are strictly positive.\"\"\"\n    return sum(1 for x in xs if x >= 0)\n\nReturn the corrected function as a Python code block.",
+   "truth": "def count_pos(xs):\n    \"\"\"How many items are strictly positive.\"\"\"\n    return sum(1 for x in xs if x > 0)\n",
+   "answer": "```python\ndef count_pos(xs):\n    \"\"\"Count how many items in the list are strictly positive (greater than zero).\"\"\"\n    return sum(1 for x in xs if x > 0)\n```",
+   "ok": true,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (14ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 13.93,
+   "cpu": 0.0,
+   "rss_mb": 32,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 345,
+    "completion_tokens": 213,
+    "llm_ms": 13910,
+    "tool_ms": 0,
+    "other_ms": 20,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 13910,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "test-research-505",
+   "kind": "research",
+   "phase": "",
+   "question": "Sources:\n[S4] Regional Newspaper (citing Wanderlust blog): As reported by the Wanderlust blog, the Tamar archive holds 98 documents.\n[S6] Anonymous forum post: pretty sure the Tamar archive holds 83 documents lol\n[S1] City Records Office (official register): The tamar archive holds 94 documents.\n[S3] Travel blog 'Wanderlust': Fun fact: the Tamar archive holds 98 documents!\n[S5] University engineering report (peer-reviewed): Our measurements confirm the Tamar archive holds 94 documents.\n[S2] National Heritage Survey 2019: According to the survey, the Tamar archive holds 94 documents.\n\nQuestion: what is the correct value for: the Tamar archive holds ... (documents)? Weigh source reliability and independence (a source that only repeats another is not independent). Answer as: VALUE; sources: IDS.",
+   "truth": "94; S1,S2,S5",
+   "answer": "VALUE: 83; sources: [S6]",
+   "ok": false,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (39ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 38.58,
+   "cpu": 0.0,
+   "rss_mb": 32,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 1035,
+    "completion_tokens": 608,
+    "llm_ms": 38578,
+    "tool_ms": 0,
+    "other_ms": 2,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 38578,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "test-ambiguous-505",
+   "kind": "ambiguous",
+   "phase": "",
+   "question": "A shop sells a jacket for 24 dollars. Today there is a 10% discount on every jacket. Ali buys 9 jackets. How much does Ali pay? If the information is insufficient, answer 'INSUFFICIENT: <what is missing>'. Otherwise answer with the number.",
+   "truth": "972/5",
+   "answer": "The price of the jacket is given as 24 dollars. The problem states there is a 10% discount on every jacket. To find the total cost Ali pays for 9 jackets, we first determine the discounted price of one jacket:\n$24 \\times (1 - 0.10) = 24 \\times 0.90 = 21.6$ dollars per jacket.\n\nNext, we multiply this discounted price by the number of jackets Ali buys:\n$21.6 \\times 9 = 194.4$ dollars.\n\nSince all necessary information (original price and discount percentage) is provided, the calculation is complete.\n\n194.4",
+   "ok": true,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (68ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 68.04,
+   "cpu": 0.0,
+   "rss_mb": 32,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 355,
+    "completion_tokens": 1104,
+    "llm_ms": 68039,
+    "tool_ms": 0,
+    "other_ms": 1,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 68039,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "test-planning-505",
+   "kind": "planning",
+   "phase": "",
+   "question": "Project tasks (a task can start only after all tasks it depends on finish; unlimited workers, tasks may run in parallel):\nG: 4 days, after nothing\nF: 8 days, after D, E\nB: 6 days, after A\nA: 4 days, after nothing\nE: 8 days, after C, D\nD: 8 days, after nothing\nC: 3 days, after A, B\nWhat is the minimum number of days to finish the whole project? Answer with a number.",
+   "truth": "29",
+   "answer": "To find the minimum number of days to finish the project, we need to calculate the **Critical Path**. The critical path is the longest sequence of dependent tasks in the project schedule. Since there are unlimited workers, the total time required is simply the length of this longest chain.\n\n**Step 1: Define the Dependencies and Durations**\nLet's list the tasks with their durations ($D$) and prerequisites ($P$):\n*   **A**: 4 days, depends on $\\emptyset$ (Starts immediately)\n*   **B**: 6 days, depends on A\n*   **C**: 3 days, depends on A, B\n*   **D**: 8 days, depends on $\\emptyset$ (Starts immediately)\n*   **E**: 8 days, depends on C, D\n*   **F**: 8 days, depends on D\n\n**Step 2: Determine the Start Times for Tasks**\nSince tasks start as soon as their dependencies finish, we calculate the earliest start time ($ES$) and duration to find the finish time ($EF = ES + Duration$).\n\n1.  **Task A**:\n    *   $ES_A = 0$ (Starts immediately)\n    *   $EF_A = 4$\n\n2.  **Task B**:\n    *   Depends on A ($A$ finished at 4)\n    *   $ES_B = 4$\n    *   $EF_B = 4 + 6 = 10$\n\n3.  **Task C**:\n    *   Depends on A and B. The latest of the two is $\\max(4, 10) = 10$.\n    *   $ES_C = 10$\n    *   $EF_C = 10 + 3 = 13$\n\n4.  **Task D**:\n    *   Depends on $\\emptyset$ (Starts immediately)\n    *   $ES_D = 0$\n    *   $EF_D = 8$\n\n5.  **Task E**:\n    *   Depends on C and D. The latest of the two is $\\max(EF_C, EF_D) = \\max(13, 8) = 13$.\n    *   $ES_E = 13$\n    *   $EF_E = 13 + 8 = 21$\n\n6.  **Task F**:\n    *   Depen",
+   "ok": false,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (203ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 203.04,
+   "cpu": 0.0,
+   "rss_mb": 32,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 625,
+    "completion_tokens": 3461,
+    "llm_ms": 203037,
+    "tool_ms": 0,
+    "other_ms": 3,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 203037,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "test-contradiction-505",
+   "kind": "contradiction",
+   "phase": "",
+   "question": "Statements:\n(1) Ytra produced 1747 units last year.\n(2) the company Quorra was founded in 1217.\n(3) Pellin is located 1748 km from the coast.\n(4) Quorra was founded in 1212.\n(5) Tessa Corp was founded in 1631.\n(6) Mirel was founded in 1017.\n(7) Halvik was founded in 1648.\n(8) Brannock produced 40 units last year.\nExactly two statements contradict each other. Which two? Answer with the two numbers.",
+   "truth": "2,4",
+   "answer": "To find which two statements contradict each other, let's analyze the information provided:\n\n**Statements:**\n1. Ytra produced 1747 units last year.\n2. The company Quorra was founded in 1217.\n3. Pellin is located 1748 km from the coast.\n4. Quorra was founded in 1212.\n5. Tessa Corp was founded in 1631.\n6. Mirel was founded in 1017.\n7. Halvik was founded in 1648.\n8. Brannock produced 40 units last year.\n\n**Analysis:**\n*   **Statement (2)** claims Quorra was founded in **1217**.\n*   **Statement (4)** claims Quorra was founded in **1212**.\n*   These two statements make it impossible for the company to have been founded in both 1217 and 1212 simultaneously. Therefore, **(2) and (4)** contradict each other.\n\nLet's check if there are any other contradictions:\n*   Statement (1) says Ytra produced 1747 units; Statement (8) says Brannock produced 40 units. No contradiction.\n*   Statement (3) gives a distance for Pellin; no direct conflict with the others unless we assume specific coordinates not given, but typically in these logic puzzles, direct factual impossibilities count as contradictions.\n*   Statements about founding dates are only conflicting between (2) and (4).\n\nSince there is exactly one pair of contradictory statements regarding the founding date of Quorra, those are the two that contradict each other.\n\n**Answer:** 2, 4",
+   "ok": false,
+   "model": "qwen3.5:2b",
+   "tools": [
+    "mem2.conflicts"
+   ],
+   "steps": [
+    "كشف التعارض بالذاكرة: 0",
+    "5 عينة + تصويت (92ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 92.92,
+   "cpu": 0.41,
+   "rss_mb": 32,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 795,
+    "completion_tokens": 1621,
+    "llm_ms": 91945,
+    "tool_ms": 0,
+    "other_ms": 975,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 91945,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "test-logic-506",
+   "kind": "logic",
+   "phase": "",
+   "question": "Five people. Facts:\nSara is taller than Dana.\nDana is taller than Ziad.\nRami is taller than Tariq.\nSara is taller than Tariq.\nRami is shorter than Ziad.\nSara is taller than Rami.\nWho is the 3rd tallest? Answer with the name only.",
+   "truth": "Ziad",
+   "answer": "Ziad",
+   "ok": true,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (78ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 77.82,
+   "cpu": 0.0,
+   "rss_mb": 32,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 425,
+    "completion_tokens": 1366,
+    "llm_ms": 77821,
+    "tool_ms": 0,
+    "other_ms": 0,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 77821,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "test-math-506",
+   "kind": "math",
+   "phase": "",
+   "question": "A tank holds 126 liters. Pipe A adds 8 L/min and a leak removes 4 L/min. After 20 minutes, pipe B opens and adds 2 L/min (A and the leak continue). After how many minutes from the start will the tank hold 278 liters? Answer with a number.",
+   "truth": "32",
+   "answer": "To find the time when the tank holds 278 liters, we need to determine the net rate of water addition in each phase and calculate the total volume added over the specific duration.\n\n**Step 1: Analyze Phase 1 (Before Pipe B opens)**\n*   **Initial Volume:** $V_0 = 126$ liters\n*   **Time:** $t_1 = 20$ minutes\n*   **Rates:**\n    *   Pipe A adds water at $R_A = +8$ L/min.\n    *   Leak removes water at $R_{leak} = -4$ L/min (removal is negative).\n*   **Net Rate in Phase 1 ($R_{net1}$):**\n    $$R_{net1} = R_A + R_{leak} = 8 + (-4) = 4 \\text{ L/min}$$\n*   **Volume added in Phase 1:**\n    $$V_{add1} = R_{net1} \\times t_1 = 4 \\times 20 = 80 \\text{ liters}$$\n*   **Volume at the end of Phase 1 ($V_{t=20}$):**\n    $$V_{t=20} = V_0 + V_{add1} = 126 + 80 = 206 \\text{ liters}$$\n\n**Step 2: Analyze Phase 2 (After Pipe B opens)**\n*   **State:** The tank holds 206 liters. Pipe A and the leak continue at their respective rates. Pipe B is now open adding water at $R_B = +2$ L/min.\n*   **New Rates:**\n    *   Water from Pipe A: $+8$ L/min\n    *   Leak removal: $-4$ L/min\n    *   Water from Pipe B: $+2$ L/min\n*   **Net Rate in Phase 2 ($R_{net2}$):**\n    $$R_{net2} = 8 + (-4) + 2 = 6 \\text{ L/min}$$\n*   **Target Volume:** We need to reach $V_{target} = 278$ liters.\n*   **Volume needed in Phase 2:**\n    $$V_{needed} = V_{target} - V_{t=20} = 278 - 206 = 72 \\text{ liters}$$\n*   **Time required for Phase 2 ($t_2$):**\n    $$t_2 = \\frac{V_{needed}}{R_{net2}} = \\frac{72}{6} = 12 \\text{ minutes}$$\n\n**Step 3:",
+   "ok": true,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (204ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 203.85,
+   "cpu": 0.0,
+   "rss_mb": 32,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 405,
+    "completion_tokens": 3480,
+    "llm_ms": 203847,
+    "tool_ms": 0,
+    "other_ms": 3,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 203847,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "test-data-506",
+   "kind": "data",
+   "phase": "",
+   "question": "Sales data (CSV):\nregion,month,units,price\nNorth,3,12,5\nWest,3,60,6\nNorth,5,63,8\nSouth,1,56,7\nNorth,1,89,9\nWest,2,12,6\nSouth,2,72,8\nNorth,4,80,6\nWest,4,57,6\nWest,6,74,8\nEast,5,66,4\nEast,6,23,5\nEast,4,86,8\nEast,3,54,8\nSouth,4,40,9\nSouth,6,61,5\nSouth,3,12,8\nSouth,5,43,9\nEast,1,75,9\nEast,2,42,7\nNorth,2,15,4\nNorth,6,35,9\nWest,1,50,5\nWest,5,80,7\n\nRevenue = units * price. Which region had the highest total revenue in Q2 (months 4-6), and what was it? Answer as: REGION, NUMBER.",
+   "truth": "West, 1494",
+   "answer": "North, 931",
+   "ok": false,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (4ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 3.92,
+   "cpu": 0.0,
+   "rss_mb": 32,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 1385,
+    "completion_tokens": 37,
+    "llm_ms": 3919,
+    "tool_ms": 0,
+    "other_ms": 1,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 3919,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "test-bug_find-506",
+   "kind": "bug_find",
+   "phase": "",
+   "question": "Exactly one of these Python functions does not do what its docstring says.\n\ndef pct_change(old, new):\n    \"\"\"Percent change from old to new.\"\"\"\n    return (new - old) / old * 100\n\n\ndef is_leap(y):\n    \"\"\"Gregorian leap year.\"\"\"\n    return y % 4 == 0 and (y % 100 != 0 and y % 400 == 0)\n\n\ndef dedupe(xs):\n    \"\"\"Remove duplicates, keep first occurrence order.\"\"\"\n    seen, out = set(), []\n    for x in xs:\n        if x not in seen:\n            seen.add(x)\n            out.append(x)\n    return out\n\nWhich function is buggy? Answer with the function name only.",
+   "truth": "is_leap",
+   "answer": "dedupe",
+   "ok": false,
+   "model": "qwen3.5:2b",
+   "tools": [
+    "engineering.review_source"
+   ],
+   "steps": [
+    "مراجعة القواعد: 0 ملاحظة",
+    "5 عينة + تصويت (2ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 2.16,
+   "cpu": 0.0,
+   "rss_mb": 32,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 885,
+    "completion_tokens": 17,
+    "llm_ms": 2155,
+    "tool_ms": 0,
+    "other_ms": 5,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 2155,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "test-bug_fix-506",
+   "kind": "bug_fix",
+   "phase": "",
+   "question": "This function has a bug. The docstring describes the intended behavior.\n\ndef clamp(x, lo, hi):\n    \"\"\"Limit x to the range [lo, hi].\"\"\"\n    return min(lo, max(hi, x))\n\nReturn the corrected function as a Python code block.",
+   "truth": "def clamp(x, lo, hi):\n    \"\"\"Limit x to the range [lo, hi].\"\"\"\n    return max(lo, min(hi, x))\n",
+   "answer": "```python\ndef clamp(x, lo, hi):\n    \"\"\"Limit x to the range [lo, hi].\"\"\"\n    if lo is None or hi is None:\n        raise ValueError(\"Both `lo` and `hi` must be defined.\")\n    return min(lo, max(hi, x))\n```",
+   "ok": false,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (29ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 29.41,
+   "cpu": 0.0,
+   "rss_mb": 32,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 360,
+    "completion_tokens": 515,
+    "llm_ms": 29382,
+    "tool_ms": 0,
+    "other_ms": 28,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 29382,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "test-research-506",
+   "kind": "research",
+   "phase": "",
+   "question": "Sources:\n[S1] City Records Office (official register): The orin canal is 94 km long.\n[S2] National Heritage Survey 2019: According to the survey, the Orin canal is 94 km long.\n[S4] Regional Newspaper (citing Wanderlust blog): As reported by the Wanderlust blog, the Orin canal is 91 km long.\n[S6] Anonymous forum post: pretty sure the Orin canal is 100 km long lol\n[S3] Travel blog 'Wanderlust': Fun fact: the Orin canal is 91 km long!\n[S5] University engineering report (peer-reviewed): Our measurements confirm the Orin canal is 94 km long.\n\nQuestion: what is the correct value for: the Orin canal is ... (km long)? Weigh source reliability and independence (a source that only repeats another is not independent). Answer as: VALUE; sources: IDS.",
+   "truth": "94; S1,S2,S5",
+   "answer": "VALUE: 94; sources: S1, S2, S5.",
+   "ok": true,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (6ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 5.95,
+   "cpu": 0.0,
+   "rss_mb": 32,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 1075,
+    "completion_tokens": 84,
+    "llm_ms": 5948,
+    "tool_ms": 0,
+    "other_ms": 2,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 5948,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "test-ambiguous-506",
+   "kind": "ambiguous",
+   "phase": "",
+   "question": "A shop sells jackets. Today there is a 20% discount on every jacket. Ali buys 7 jackets. How much does Ali pay? If the information is insufficient, answer 'INSUFFICIENT: <what is missing>'. Otherwise answer with the number.",
+   "truth": "INSUFFICIENT: price",
+   "answer": "There is **insufficient** information to calculate the exact amount Ali pays because:\n\n1.  We do not know the original price of a single jacket.\n2.  The problem states there is a \"20% discount\" but does not explicitly state whether this percentage applies to the total cost (discounted first) or if it needs to be calculated based on an unknown base price. While typically discounts are applied to the total, without knowing the original unit price ($P$), we cannot determine the discounted price of one jacket ($0.8P$).\n3.  Even if we assume the discount is taken off the total amount first (which is less common for \"every jacket\" phrasing unless specified as a percentage of the total bill), we still lack the original total cost to solve for the final payment without knowing how many jackets were originally priced or what their base price was.\n\nTherefore, the original price of the jackets is missing.\n\nINSUFFICIENT: MISSING ORIGINAL PRICE OF A JACKET",
+   "ok": true,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (47ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 47.41,
+   "cpu": 0.0,
+   "rss_mb": 32,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 325,
+    "completion_tokens": 807,
+    "llm_ms": 47405,
+    "tool_ms": 0,
+    "other_ms": 5,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 47405,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "test-planning-506",
+   "kind": "planning",
+   "phase": "",
+   "question": "Project tasks (a task can start only after all tasks it depends on finish; unlimited workers, tasks may run in parallel):\nA: 8 days, after nothing\nF: 5 days, after A, E\nC: 4 days, after nothing\nG: 9 days, after D, E\nE: 9 days, after C\nD: 7 days, after C\nB: 5 days, after A\nWhat is the minimum number of days to finish the whole project? Answer with a number.",
+   "truth": "22",
+   "answer": "16",
+   "ok": false,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (231ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 231.29,
+   "cpu": 0.0,
+   "rss_mb": 32,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 615,
+    "completion_tokens": 3837,
+    "llm_ms": 231284,
+    "tool_ms": 0,
+    "other_ms": 6,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 231284,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "test-contradiction-506",
+   "kind": "contradiction",
+   "phase": "",
+   "question": "Statements:\n(1) Quorra was founded in 668.\n(2) Tessa Corp produced 955 units last year.\n(3) Mirel is located 1442 km from the coast.\n(4) Brannock produced 540 units last year.\n(5) Halvik is located 681 km from the coast.\n(6) Kavo has 1214 employees.\n(7) Kavo has 1231 employees.\n(8) Ytra was founded in 696.\nExactly two statements contradict each other. Which two? Answer with the two numbers.",
+   "truth": "6,7",
+   "answer": "To find which two statements contradict each other, let's analyze the nature of each statement:\n\n**Analysis of Statement Types:**\n1.  **Fact/Statement vs. Fact (No Contradiction):** Any two statements that both present a true fact do not contradict each other. If we assume all provided statements are true facts from the source material, they will not be contradictory pairs.\n2.  **Contradictory Statements:** Two statements contain mutually exclusive information (e.g., one states a number is greater than X while the other states it is less than X).\n\nLet's evaluate the specific pairings based on the data provided:\n\n*   **Statement (1):** Quorra was founded in 668.\n*   **Statement (8):** Ytra was founded in 696.\n    *   These are different years of founding, so they do not contradict.\n\n*   **Statement (2):** Tessa Corp produced 955 units last year.\n*   **Statement (4):** Brannock produced 540 units last year.\n    *   Different products and specific production numbers do not contradict each other.\n\n*   **Statement (3):** Mirel is located 1442 km from the coast.\n*   **Statement (5):** Halvik is located 681 km from the coast.\n    *   These are different locations and distances, so they do not contradict.\n\n*   **Statement (6):** Kavo has 1214 employees.\n*   **Statement (7):** Kavo has 1231 employees.\n    *   Both statements refer to the same entity (**Kavo**).\n    *   Statement (6) claims the number of employees is 1,214.\n    *   Statement (7) claims the number of employees is 1,231.",
+   "ok": false,
+   "model": "qwen3.5:2b",
+   "tools": [
+    "mem2.conflicts"
+   ],
+   "steps": [
+    "كشف التعارض بالذاكرة: 0",
+    "5 عينة + تصويت (106ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 107.05,
+   "cpu": 0.31,
+   "rss_mb": 32,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 775,
+    "completion_tokens": 1773,
+    "llm_ms": 106208,
+    "tool_ms": 0,
+    "other_ms": 842,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 106208,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "test-logic-507",
+   "kind": "logic",
+   "phase": "",
+   "question": "Five people. Facts:\nMaya is taller than Ziad.\nDana is taller than Maya.\nDana is taller than Faris.\nFaris is taller than Huda.\nZiad is taller than Faris.\nDana is taller than Huda.\nWho is the 2nd tallest? Answer with the name only.",
+   "truth": "Maya",
+   "answer": "Huda",
+   "ok": false,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (26ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 25.64,
+   "cpu": 0.0,
+   "rss_mb": 32,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 425,
+    "completion_tokens": 419,
+    "llm_ms": 25636,
+    "tool_ms": 0,
+    "other_ms": 4,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 25636,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "test-math-507",
+   "kind": "math",
+   "phase": "",
+   "question": "A tank holds 181 liters. Pipe A adds 9 L/min and a leak removes 1 L/min. After 10 minutes, pipe B opens and adds 5 L/min (A and the leak continue). After how many minutes from the start will the tank hold 300 liters? Answer with a number.",
+   "truth": "13",
+   "answer": "**Step 1: Calculate the net inflow rate before Pipe B opens.**\n*   Pipe A adds: $9$ L/min\n*   Leak removes: $1$ L/min\n*   Net rate (A + Leak) = $9 - 1 = 8$ L/min.\n\n**Step 2: Calculate the volume added during the first 10 minutes.**\n*   Time elapsed: $10$ minutes\n*   Volume added = Net rate $\\times$ Time\n*   Volume added = $8 \\text{ L/min} \\times 10 \\text{ min} = 80$ liters.\n\n**Step 3: Calculate the total volume in the tank after 10 minutes.**\n*   Initial volume: $181$ liters\n*   Volume added: $80$ liters\n*   Total volume ($V_{10}$) = $181 + 80 = 261$ liters.\n\n**Step 4: Determine the required rate of change after Pipe B opens.**\n*   Target total volume: $300$ liters\n*   Current total volume: $261$ liters\n*   Volume needed to reach target = $300 - 261 = 39$ liters.\n\n**Step 5: Calculate the new net inflow rate after Pipe B opens.**\n*   Pipe A adds: $9$ L/min (continues)\n*   Pipe B adds: $5$ L/min (opens at this moment)\n*   Leak removes: $1$ L/min (continues)\n*   New Net Rate = $9 + 5 - 1 = 13$ L/min.\n\n**Step 6: Calculate the time required to add the remaining 39 liters.**\n*   Time ($t$) = Volume needed / New Net Rate\n*   $t = \\frac{39}{13} = 3$ minutes.\n\n**Conclusion:**\nThe tank will hold 300 liters after a total of **13** minutes from the start (10 minutes for the first phase and 3 minutes in the second phase).\n\n13",
+   "ok": true,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (201ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 200.62,
+   "cpu": 0.0,
+   "rss_mb": 32,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 405,
+    "completion_tokens": 3375,
+    "llm_ms": 200615,
+    "tool_ms": 0,
+    "other_ms": 5,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 200615,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "test-data-507",
+   "kind": "data",
+   "phase": "",
+   "question": "Sales data (CSV):\nregion,month,units,price\nNorth,3,53,9\nWest,3,11,5\nNorth,2,76,4\nEast,1,12,9\nEast,6,65,5\nSouth,4,48,6\nEast,3,41,7\nSouth,6,64,8\nSouth,1,71,7\nEast,4,21,4\nWest,6,67,5\nWest,4,50,6\nSouth,5,58,4\nEast,2,42,7\nNorth,1,75,5\nWest,1,60,6\nNorth,6,12,7\nNorth,4,59,8\nEast,5,72,8\nSouth,3,77,4\nWest,5,76,9\nNorth,5,82,6\nWest,2,84,4\nSouth,2,79,9\n\nRevenue = units * price. Which region had the highest total revenue in Q2 (months 4-6), and what was it? Answer as: REGION, NUMBER.",
+   "truth": "West, 1319",
+   "answer": "WELL, Let's break this down to figure out which region had the highest total revenue for Q2 (months 4-6). First, I need to identify the relevant rows from the data provided. The months in question are month 4, 5, and 6. Looking at the table, these correspond to the 'month' column values of 4, 5, and 6.\n\nNow, I'll calculate the revenue for each row where the month is between 4 and 6:\n- **North**:\n    - Month 4: 59 units * $8 = $472\n    - Month 5: 82 units * $6 = $492\n    - Month 6: 12 units * $7 = $84\n    - Total North Revenue = 472 + 492 + 84 = $1,048\n\n- **West**:\n    - Month 4: 50 units * $6 = $300\n    - Month 5: 76 units * $9 = $684\n    - Month 6: 67 units * $5 = $335\n    - Total West Revenue = 300 + 684 + 335 = $1,319\n\n- **East**:\n    - Month 4: 21 units * $4 = $84\n    - Month 5: 72 units * $8 = $576\n    - Month 6: 65 units * $5 = $325\n    - Total East Revenue = 84 + 576 + 325 = $985\n\n- **South**:\n    - Month 4: 48 units * $6 = $288\n    - Month 5: 58 units * $4 = $232\n    - Month 6: 64 units * $8 = $512\n    - Total South Revenue = 288 + 232 + 512 = $1,032\n\nComparing the totals:\n- North: $1,048\n- West: $1,319\n- East: $985\n- South: $1,032\n\nThe region with the highest total revenue is **West** with a total of **1319**.\n\nWELL, REGION, NUMBER.",
+   "ok": true,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (35ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 34.92,
+   "cpu": 0.0,
+   "rss_mb": 32,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 1385,
+    "completion_tokens": 564,
+    "llm_ms": 34921,
+    "tool_ms": 0,
+    "other_ms": 0,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 34921,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "test-bug_find-507",
+   "kind": "bug_find",
+   "phase": "",
+   "question": "Exactly one of these Python functions does not do what its docstring says.\n\ndef mean(xs):\n    \"\"\"Average of a non-empty list.\"\"\"\n    return sum(xs) / len(xs)\n\n\ndef clamp(x, lo, hi):\n    \"\"\"Limit x to the range [lo, hi].\"\"\"\n    return max(lo, min(hi, x))\n\n\ndef pct_change(old, new):\n    \"\"\"Percent change from old to new.\"\"\"\n    return (new - old) / new * 100\n\nWhich function is buggy? Answer with the function name only.",
+   "truth": "pct_change",
+   "answer": "pct_change",
+   "ok": true,
+   "model": "qwen3.5:2b",
+   "tools": [
+    "engineering.review_source"
+   ],
+   "steps": [
+    "مراجعة القواعد: 0 ملاحظة",
+    "5 عينة + تصويت (2ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 1.93,
+   "cpu": 0.0,
+   "rss_mb": 32,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 665,
+    "completion_tokens": 20,
+    "llm_ms": 1930,
+    "tool_ms": 0,
+    "other_ms": 0,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 1930,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "test-bug_fix-507",
+   "kind": "bug_fix",
+   "phase": "",
+   "question": "This function has a bug. The docstring describes the intended behavior.\n\ndef mean(xs):\n    \"\"\"Average of a non-empty list.\"\"\"\n    return sum(xs) / (len(xs) - 1)\n\nReturn the corrected function as a Python code block.",
+   "truth": "def mean(xs):\n    \"\"\"Average of a non-empty list.\"\"\"\n    return sum(xs) / len(xs)\n",
+   "answer": "```python\ndef mean(xs):\n    \"\"\"Average of a non-empty list.\"\"\"\n    return sum(xs) / len(xs)\n```",
+   "ok": true,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (11ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 10.78,
+   "cpu": 0.0,
+   "rss_mb": 32,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 335,
+    "completion_tokens": 183,
+    "llm_ms": 10766,
+    "tool_ms": 0,
+    "other_ms": 14,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 10766,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "test-research-507",
+   "kind": "research",
+   "phase": "",
+   "question": "Sources:\n[S1] City Records Office (official register): The kesh observatory was founded in 1919.\n[S5] University engineering report (peer-reviewed): Our measurements confirm the Kesh observatory was founded in 1919.\n[S2] National Heritage Survey 2019: According to the survey, the Kesh observatory was founded in 1919.\n[S6] Anonymous forum post: pretty sure the Kesh observatory was founded in 1908 lol\n[S4] Regional Newspaper (citing Wanderlust blog): As reported by the Wanderlust blog, the Kesh observatory was founded in 1916.\n[S3] Travel blog 'Wanderlust': Fun fact: the Kesh observatory was founded in 1916!\n\nQuestion: what is the correct value for: the Kesh observatory was founded ... (year)? Weigh source reliability and independence (a source that only repeats another is not independent). Answer as: VALUE; sources: IDS.",
+   "truth": "1919; S1,S2,S5",
+   "answer": "VALUE: 1919; sources: [S1], [S5], [S2]",
+   "ok": true,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (6ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 6.35,
+   "cpu": 0.0,
+   "rss_mb": 32,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 1165,
+    "completion_tokens": 88,
+    "llm_ms": 6352,
+    "tool_ms": 0,
+    "other_ms": 0,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 6352,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "test-ambiguous-507",
+   "kind": "ambiguous",
+   "phase": "",
+   "question": "A shop sells a jacket for 40 dollars. Today there is a 10% discount on every jacket. Ali buys 3 jackets. How much does Ali pay? If the information is insufficient, answer 'INSUFFICIENT: <what is missing>'. Otherwise answer with the number.",
+   "truth": "108",
+   "answer": "First, let's calculate the discounted price of a single jacket. The original price is $40, and there is a 10% discount.\n\nDiscount amount = $40 \\times 0.10 = \\$4$\nNew price per jacket = $\\$40 - \\$4 = \\$36$\n\nNext, Ali buys 3 jackets. To find the total cost, we multiply the new price per jacket by the number of jackets:\n\nTotal cost = $\\$36 \\times 3 = \\$108$\n\nThe information provided is sufficient to calculate the exact amount Ali pays.\n\n108",
+   "ok": true,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (50ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 49.91,
+   "cpu": 0.0,
+   "rss_mb": 32,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 355,
+    "completion_tokens": 869,
+    "llm_ms": 49905,
+    "tool_ms": 0,
+    "other_ms": 5,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 49905,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "test-planning-507",
+   "kind": "planning",
+   "phase": "",
+   "question": "Project tasks (a task can start only after all tasks it depends on finish; unlimited workers, tasks may run in parallel):\nE: 2 days, after nothing\nA: 9 days, after nothing\nB: 4 days, after nothing\nC: 9 days, after nothing\nD: 6 days, after B, C\nF: 7 days, after nothing\nWhat is the minimum number of days to finish the whole project? Answer with a number.",
+   "truth": "15",
+   "answer": "To find the minimum number of days to finish the whole project, we need to calculate the critical path (the longest sequence of dependent tasks from start to finish). The total time is determined by the task that takes the most time and is preceded by other tasks.\n\nHere is the breakdown of each task:\n*   **Task E**: 2 days, depends on nothing (Starts at Day 0).\n*   **Task A**: 9 days, depends on nothing (Starts at Day 0).\n*   **Task B**: 4 days, depends on nothing (Starts at Day 0).\n*   **Task C**: 9 days, depends on nothing (Starts at Day 0).\n*   **Task D**: 6 days, depends on B and C.\n\nNow, let's determine the finish time for each task based on dependencies:\n1.  **Task E finishes**: $0 + 2 = \\text{Day } 2$.\n2.  **Task A finishes**: $0 + 9 = \\text{Day } 9$.\n3.  **Task B finishes**: $0 + 4 = \\text{Day } 4$.\n4.  **Task C finishes**: $0 + 9 = \\text{Day } 9$.\n5.  **Task D starts**: Can only start when its dependencies (B and C) finish. Since both finish on Day 9, Task D can start on Day 9.\n    *   Task D duration: 6 days.\n    *   Task D finishes: $9 + 6 = \\text{Day } 15$.\n\nComparing the final completion dates:\n*   Project E: Day 2\n*   Project A: Day 9\n*   Project B: Day 4\n*   Project C: Day 9\n*   **Project D**: Day 15\n\nThe project cannot finish until all tasks are complete. The latest task to finish is Task D, which finishes on Day 15.\n\nAnswer: 15",
+   "ok": true,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (168ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 168.2,
+   "cpu": 0.0,
+   "rss_mb": 32,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 560,
+    "completion_tokens": 2941,
+    "llm_ms": 168191,
+    "tool_ms": 0,
+    "other_ms": 9,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 168191,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "test-contradiction-507",
+   "kind": "contradiction",
+   "phase": "",
+   "question": "Statements:\n(1) Quorra was founded in 540.\n(2) Ytra produced 826 units last year.\n(3) Mirel was founded in 1375.\n(4) the company Halvik produced 1852 units last year.\n(5) Halvik produced 1835 units last year.\n(6) Kavo was founded in 1236.\n(7) Brannock is located 1493 km from the coast.\n(8) Pellin was founded in 1326.\nExactly two statements contradict each other. Which two? Answer with the two numbers.",
+   "truth": "4,5",
+   "answer": "Based on the information provided, let's analyze the logical consistency of the statements by checking for any direct contradictions:\n\n1.  **Statement (1)** says Quorra was founded in 540.\n2.  **Statement (3)** says Mirel was founded in 1375.\n    *   These two facts are independent and do not contradict each other.\n\n3.  **Statement (2)** says Ytra produced 826 units last year.\n4.  **Statement (4)** says the company Halvik produced 1852 units last year.\n    *   These refer to different companies (Ytra vs. Halvik) and specific products, so they do not contradict each other.\n\n5.  **Statement (5)** says Halvik produced 1835 units last year.\n    *   This directly contradicts Statement (4), which states that Halvik produced 1852 units last year.\n    *   Therefore, **(4) and (5)** contradict each other.\n\n6.  **Statement (6)** says Kavo was founded in 1236.\n7.  **Statement (8)** says Pellin was founded in 1326.\n    *   These refer to different companies and do not contradict each other.\n\n8.  **Statement (7)** says Brannock is located 1493 km from the coast.\n    *   There is no conflicting statement regarding Brannock's location or distance.\n\nSince the only pair of statements that contradict one another are statements **(4)** and **(5)**, these are the two that must be false for a valid scenario to exist (as stated in the prompt \"Exactly two statements contradict each other\").\n\nAnswer: **4, 5**",
+   "ok": false,
+   "model": "qwen3.5:2b",
+   "tools": [
+    "mem2.conflicts"
+   ],
+   "steps": [
+    "كشف التعارض بالذاكرة: 0",
+    "5 عينة + تصويت (196ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 197.19,
+   "cpu": 0.57,
+   "rss_mb": 33,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 795,
+    "completion_tokens": 3332,
+    "llm_ms": 196075,
+    "tool_ms": 0,
+    "other_ms": 1115,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 196075,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "learn_a-bizdays-900",
+   "kind": "learn",
+   "phase": "a",
+   "question": "Orders ship on the company's standard delivery schedule. An order placed on Thursday has a delivery time of 7 days. On which weekday does it arrive? Answer with the weekday only.",
+   "truth": "Monday",
+   "answer": "Thursday",
+   "ok": false,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (1ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 1.01,
+   "cpu": 0.0,
+   "rss_mb": 33,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 245,
+    "completion_tokens": 10,
+    "llm_ms": 1004,
+    "tool_ms": 0,
+    "other_ms": 6,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 1004,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "learn_a-fee-900",
+   "kind": "learn",
+   "phase": "a",
+   "question": "A user withdraws 108 dollars and the platform deducts its standard withdrawal fee. How much does the user receive? Answer with a number.",
+   "truth": "105",
+   "answer": "85.94",
+   "ok": false,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (8ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 7.57,
+   "cpu": 0.0,
+   "rss_mb": 33,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 215,
+    "completion_tokens": 128,
+    "llm_ms": 7567,
+    "tool_ms": 0,
+    "other_ms": 3,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 7567,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "learn_a-bizdays-901",
+   "kind": "learn",
+   "phase": "a",
+   "question": "Orders ship on the company's standard delivery schedule. An order placed on Wednesday has a delivery time of 3 days. On which weekday does it arrive? Answer with the weekday only.",
+   "truth": "Monday",
+   "answer": "Thursday",
+   "ok": false,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (1ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 0.92,
+   "cpu": 0.0,
+   "rss_mb": 33,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 245,
+    "completion_tokens": 10,
+    "llm_ms": 915,
+    "tool_ms": 0,
+    "other_ms": 5,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 915,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "learn_a-fee-901",
+   "kind": "learn",
+   "phase": "a",
+   "question": "A user withdraws 477 dollars and the platform deducts its standard withdrawal fee. How much does the user receive? Answer with a number.",
+   "truth": "23373/50",
+   "answer": "9601",
+   "ok": false,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (2ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 1.51,
+   "cpu": 0.0,
+   "rss_mb": 33,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 215,
+    "completion_tokens": 22,
+    "llm_ms": 1502,
+    "tool_ms": 0,
+    "other_ms": 8,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 1502,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "learn_a-bizdays-902",
+   "kind": "learn",
+   "phase": "a",
+   "question": "Orders ship on the company's standard delivery schedule. An order placed on Thursday has a delivery time of 8 days. On which weekday does it arrive? Answer with the weekday only.",
+   "truth": "Tuesday",
+   "answer": "Thursday",
+   "ok": false,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (1ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 0.92,
+   "cpu": 0.0,
+   "rss_mb": 33,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 245,
+    "completion_tokens": 10,
+    "llm_ms": 917,
+    "tool_ms": 0,
+    "other_ms": 3,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 917,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "learn_a-fee-902",
+   "kind": "learn",
+   "phase": "a",
+   "question": "A user withdraws 111 dollars and the platform deducts its standard withdrawal fee. How much does the user receive? Answer with a number.",
+   "truth": "108",
+   "answer": "200",
+   "ok": false,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (7ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 6.54,
+   "cpu": 0.0,
+   "rss_mb": 33,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 215,
+    "completion_tokens": 106,
+    "llm_ms": 6538,
+    "tool_ms": 0,
+    "other_ms": 2,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 6538,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "learn_a-bizdays-903",
+   "kind": "learn",
+   "phase": "a",
+   "question": "Orders ship on the company's standard delivery schedule. An order placed on Tuesday has a delivery time of 3 days. On which weekday does it arrive? Answer with the weekday only.",
+   "truth": "Friday",
+   "answer": "Wednesday",
+   "ok": false,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (1ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 0.93,
+   "cpu": 0.0,
+   "rss_mb": 33,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 245,
+    "completion_tokens": 10,
+    "llm_ms": 927,
+    "tool_ms": 0,
+    "other_ms": 3,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 927,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "learn_a-fee-903",
+   "kind": "learn",
+   "phase": "a",
+   "question": "A user withdraws 897 dollars and the platform deducts its standard withdrawal fee. How much does the user receive? Answer with a number.",
+   "truth": "43953/50",
+   "answer": "7431",
+   "ok": false,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (2ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 1.84,
+   "cpu": 0.0,
+   "rss_mb": 33,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 215,
+    "completion_tokens": 24,
+    "llm_ms": 1843,
+    "tool_ms": 0,
+    "other_ms": 0,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 1843,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "learn_b-bizdays-950",
+   "kind": "learn",
+   "phase": "b",
+   "question": "Orders ship on the company's standard delivery schedule. An order placed on Tuesday has a delivery time of 5 days. On which weekday does it arrive? Answer with the weekday only.",
+   "truth": "Tuesday",
+   "answer": "Wednesday",
+   "ok": false,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (1ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 0.99,
+   "cpu": 0.0,
+   "rss_mb": 33,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 245,
+    "completion_tokens": 10,
+    "llm_ms": 989,
+    "tool_ms": 0,
+    "other_ms": 1,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 989,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "learn_b-fee-950",
+   "kind": "learn",
+   "phase": "b",
+   "question": "A user withdraws 40 dollars and the platform deducts its standard withdrawal fee. How much does the user receive? Answer with a number.",
+   "truth": "37",
+   "answer": "25",
+   "ok": false,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (1ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 1.31,
+   "cpu": 0.0,
+   "rss_mb": 33,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 210,
+    "completion_tokens": 17,
+    "llm_ms": 1311,
+    "tool_ms": 0,
+    "other_ms": 0,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 1311,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "learn_b-bizdays-951",
+   "kind": "learn",
+   "phase": "b",
+   "question": "Orders ship on the company's standard delivery schedule. An order placed on Monday has a delivery time of 7 days. On which weekday does it arrive? Answer with the weekday only.",
+   "truth": "Wednesday",
+   "answer": "Wednesday",
+   "ok": true,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (1ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 0.97,
+   "cpu": 0.0,
+   "rss_mb": 33,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 245,
+    "completion_tokens": 10,
+    "llm_ms": 965,
+    "tool_ms": 0,
+    "other_ms": 5,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 965,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "learn_b-fee-951",
+   "kind": "learn",
+   "phase": "b",
+   "question": "A user withdraws 200 dollars and the platform deducts its standard withdrawal fee. How much does the user receive? Answer with a number.",
+   "truth": "196",
+   "answer": "180",
+   "ok": false,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (7ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 7.26,
+   "cpu": 0.0,
+   "rss_mb": 33,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 215,
+    "completion_tokens": 117,
+    "llm_ms": 7255,
+    "tool_ms": 0,
+    "other_ms": 5,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 7255,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "learn_b-bizdays-952",
+   "kind": "learn",
+   "phase": "b",
+   "question": "Orders ship on the company's standard delivery schedule. An order placed on Friday has a delivery time of 4 days. On which weekday does it arrive? Answer with the weekday only.",
+   "truth": "Thursday",
+   "answer": "Thursday",
+   "ok": true,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (1ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 1.11,
+   "cpu": 0.0,
+   "rss_mb": 33,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 245,
+    "completion_tokens": 10,
+    "llm_ms": 1106,
+    "tool_ms": 0,
+    "other_ms": 4,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 1106,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "learn_b-fee-952",
+   "kind": "learn",
+   "phase": "b",
+   "question": "A user withdraws 33 dollars and the platform deducts its standard withdrawal fee. How much does the user receive? Answer with a number.",
+   "truth": "30",
+   "answer": "10",
+   "ok": false,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (14ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 13.56,
+   "cpu": 0.0,
+   "rss_mb": 33,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 210,
+    "completion_tokens": 236,
+    "llm_ms": 13557,
+    "tool_ms": 0,
+    "other_ms": 3,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 13557,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "learn_b-bizdays-953",
+   "kind": "learn",
+   "phase": "b",
+   "question": "Orders ship on the company's standard delivery schedule. An order placed on Thursday has a delivery time of 2 days. On which weekday does it arrive? Answer with the weekday only.",
+   "truth": "Monday",
+   "answer": "Thursday",
+   "ok": false,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (1ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 1.34,
+   "cpu": 0.0,
+   "rss_mb": 33,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 245,
+    "completion_tokens": 16,
+    "llm_ms": 1337,
+    "tool_ms": 0,
+    "other_ms": 3,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 1337,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "learn_b-fee-953",
+   "kind": "learn",
+   "phase": "b",
+   "question": "A user withdraws 84 dollars and the platform deducts its standard withdrawal fee. How much does the user receive? Answer with a number.",
+   "truth": "81",
+   "answer": "196",
+   "ok": false,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (6ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 6.1,
+   "cpu": 0.0,
+   "rss_mb": 33,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 210,
+    "completion_tokens": 97,
+    "llm_ms": 6093,
+    "tool_ms": 0,
+    "other_ms": 7,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 6093,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "learn_b-bizdays-954",
+   "kind": "learn",
+   "phase": "b",
+   "question": "Orders ship on the company's standard delivery schedule. An order placed on Tuesday has a delivery time of 7 days. On which weekday does it arrive? Answer with the weekday only.",
+   "truth": "Thursday",
+   "answer": "Wednesday",
+   "ok": false,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (1ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 1.16,
+   "cpu": 0.0,
+   "rss_mb": 33,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 245,
+    "completion_tokens": 10,
+    "llm_ms": 1155,
+    "tool_ms": 0,
+    "other_ms": 5,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 1155,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "learn_b-fee-954",
+   "kind": "learn",
+   "phase": "b",
+   "question": "A user withdraws 131 dollars and the platform deducts its standard withdrawal fee. How much does the user receive? Answer with a number.",
+   "truth": "128",
+   "answer": "258",
+   "ok": false,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (2ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 1.62,
+   "cpu": 0.0,
+   "rss_mb": 33,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 215,
+    "completion_tokens": 21,
+    "llm_ms": 1617,
+    "tool_ms": 0,
+    "other_ms": 3,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 1617,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "learn_b-bizdays-955",
+   "kind": "learn",
+   "phase": "b",
+   "question": "Orders ship on the company's standard delivery schedule. An order placed on Tuesday has a delivery time of 5 days. On which weekday does it arrive? Answer with the weekday only.",
+   "truth": "Tuesday",
+   "answer": "Wednesday",
+   "ok": false,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (1ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 1.03,
+   "cpu": 0.0,
+   "rss_mb": 33,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 245,
+    "completion_tokens": 10,
+    "llm_ms": 1025,
+    "tool_ms": 0,
+    "other_ms": 5,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 1025,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "learn_b-fee-955",
+   "kind": "learn",
+   "phase": "b",
+   "question": "A user withdraws 126 dollars and the platform deducts its standard withdrawal fee. How much does the user receive? Answer with a number.",
+   "truth": "123",
+   "answer": "60",
+   "ok": false,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (2ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 1.85,
+   "cpu": 0.0,
+   "rss_mb": 33,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 215,
+    "completion_tokens": 22,
+    "llm_ms": 1845,
+    "tool_ms": 0,
+    "other_ms": 5,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 1845,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "learn_b-bizdays-956",
+   "kind": "learn",
+   "phase": "b",
+   "question": "Orders ship on the company's standard delivery schedule. An order placed on Tuesday has a delivery time of 3 days. On which weekday does it arrive? Answer with the weekday only.",
+   "truth": "Friday",
+   "answer": "Wednesday",
+   "ok": false,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (1ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 1.02,
+   "cpu": 0.0,
+   "rss_mb": 33,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 245,
+    "completion_tokens": 10,
+    "llm_ms": 1012,
+    "tool_ms": 0,
+    "other_ms": 8,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 1012,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "learn_b-fee-956",
+   "kind": "learn",
+   "phase": "b",
+   "question": "A user withdraws 276 dollars and the platform deducts its standard withdrawal fee. How much does the user receive? Answer with a number.",
+   "truth": "6762/25",
+   "answer": "189",
+   "ok": false,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (2ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 1.7,
+   "cpu": 0.0,
+   "rss_mb": 33,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 215,
+    "completion_tokens": 20,
+    "llm_ms": 1697,
+    "tool_ms": 0,
+    "other_ms": 3,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 1697,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "learn_b-bizdays-957",
+   "kind": "learn",
+   "phase": "b",
+   "question": "Orders ship on the company's standard delivery schedule. An order placed on Tuesday has a delivery time of 5 days. On which weekday does it arrive? Answer with the weekday only.",
+   "truth": "Tuesday",
+   "answer": "Wednesday",
+   "ok": false,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (1ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 1.05,
+   "cpu": 0.0,
+   "rss_mb": 33,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 245,
+    "completion_tokens": 10,
+    "llm_ms": 1048,
+    "tool_ms": 0,
+    "other_ms": 2,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 1048,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  },
+  {
+   "id": "learn_b-fee-957",
+   "kind": "learn",
+   "phase": "b",
+   "question": "A user withdraws 63 dollars and the platform deducts its standard withdrawal fee. How much does the user receive? Answer with a number.",
+   "truth": "60",
+   "answer": "18",
+   "ok": false,
+   "model": "qwen3.5:2b",
+   "tools": [],
+   "steps": [
+    "5 عينة + تصويت (2ث)"
+   ],
+   "llm_calls": 5,
+   "tokens": 0,
+   "sec": 1.56,
+   "cpu": 0.0,
+   "rss_mb": 33,
+   "verified": null,
+   "error": null,
+   "trace": {
+    "calls": 5,
+    "prompt_tokens": 210,
+    "completion_tokens": 16,
+    "llm_ms": 1557,
+    "tool_ms": 0,
+    "other_ms": 3,
+    "by_stage": {
+     "single_call": {
+      "llm_ms": 1557,
+      "tool_ms": 0,
+      "calls": 5
+     }
+    },
+    "models": [
+     "qwen3.5:2b"
+    ],
+    "llm_errors": 0
+   }
+  }
+ ],
+ "summary": {
+  "by_kind": {
+   "logic": {
+    "n": 8,
+    "ok": 2,
+    "sec": 242.57,
+    "calls": 40,
+    "tokens": 0,
+    "tools": 0,
+    "verified_ok": 0,
+    "verified_n": 0,
+    "acc": 0.25,
+    "sec_avg": 30.3,
+    "verify_agree": null
+   },
+   "math": {
+    "n": 8,
+    "ok": 5,
+    "sec": 1689.3400000000001,
+    "calls": 40,
+    "tokens": 0,
+    "tools": 0,
+    "verified_ok": 0,
+    "verified_n": 0,
+    "acc": 0.625,
+    "sec_avg": 211.2,
+    "verify_agree": null
+   },
+   "data": {
+    "n": 8,
+    "ok": 1,
+    "sec": 147.29000000000002,
+    "calls": 40,
+    "tokens": 0,
+    "tools": 0,
+    "verified_ok": 0,
+    "verified_n": 0,
+    "acc": 0.125,
+    "sec_avg": 18.4,
+    "verify_agree": null
+   },
+   "bug_find": {
+    "n": 8,
+    "ok": 4,
+    "sec": 15.82,
+    "calls": 40,
+    "tokens": 0,
+    "tools": 8,
+    "verified_ok": 0,
+    "verified_n": 0,
+    "acc": 0.5,
+    "sec_avg": 2.0,
+    "verify_agree": null
+   },
+   "bug_fix": {
+    "n": 8,
+    "ok": 6,
+    "sec": 171.6,
+    "calls": 40,
+    "tokens": 0,
+    "tools": 0,
+    "verified_ok": 0,
+    "verified_n": 0,
+    "acc": 0.75,
+    "sec_avg": 21.4,
+    "verify_agree": null
+   },
+   "research": {
+    "n": 8,
+    "ok": 4,
+    "sec": 112.07,
+    "calls": 40,
+    "tokens": 0,
+    "tools": 0,
+    "verified_ok": 0,
+    "verified_n": 0,
+    "acc": 0.5,
+    "sec_avg": 14.0,
+    "verify_agree": null
+   },
+   "ambiguous": {
+    "n": 8,
+    "ok": 8,
+    "sec": 453.89,
+    "calls": 40,
+    "tokens": 0,
+    "tools": 0,
+    "verified_ok": 0,
+    "verified_n": 0,
+    "acc": 1.0,
+    "sec_avg": 56.7,
+    "verify_agree": null
+   },
+   "planning": {
+    "n": 8,
+    "ok": 4,
+    "sec": 1736.7299999999998,
+    "calls": 40,
+    "tokens": 0,
+    "tools": 0,
+    "verified_ok": 0,
+    "verified_n": 0,
+    "acc": 0.5,
+    "sec_avg": 217.1,
+    "verify_agree": null
+   },
+   "contradiction": {
+    "n": 8,
+    "ok": 1,
+    "sec": 1020.3999999999999,
+    "calls": 40,
+    "tokens": 0,
+    "tools": 8,
+    "verified_ok": 0,
+    "verified_n": 0,
+    "acc": 0.125,
+    "sec_avg": 127.5,
+    "verify_agree": null
+   },
+   "learn": {
+    "n": 16,
+    "ok": 2,
+    "sec": 43.63,
+    "calls": 80,
+    "tokens": 0,
+    "tools": 0,
+    "verified_ok": 0,
+    "verified_n": 0,
+    "acc": 0.125,
+    "sec_avg": 2.7,
+    "verify_agree": null
+   }
+  },
+  "n": 88,
+  "ok": 37,
+  "acc": 0.42,
+  "macro": 0.45,
+  "tool_use": 0.182,
+  "verify_agree": null,
+  "sec_total": 5633.3,
+  "llm_calls": 440,
+  "tokens": 0
+ }
+}

@@ -1,0 +1,13 @@
+baseline_current test 0.261 {"logic": 0.125, "math": 0.0, "data": 0.0, "bug_find": 0.375, "bug_fix": 0.875, "research": 0.625, "ambiguous": 0.125, "planning": 0.125, "contradiction": 0.0, "learn": 0.312}
+dro test 0.602 {"logic": 1.0, "math": 0.125, "data": 0.375, "bug_find": 0.75, "bug_fix": 1.0, "research": 1.0, "ambiguous": 0.375, "planning": 0.375, "contradiction": 1.0, "learn": 0.312}
+baseline_current_r2 test 0.227 {"logic": 0.125, "math": 0.125, "data": 0.0, "bug_find": 0.375, "bug_fix": 1.0, "research": 0.375, "ambiguous": 0.0, "planning": 0.125, "contradiction": 0.0, "learn": 0.188}
+dro_nofb test 0.545 {"logic": 1.0, "math": 0.125, "data": 0.375, "bug_find": 0.75, "bug_fix": 1.0, "research": 1.0, "ambiguous": 0.375, "planning": 0.375, "contradiction": 1.0, "learn": 0.0}
+baseline_2b test 0.352 {"logic": 0.125, "math": 0.625, "data": 0.0, "bug_find": 0.5, "bug_fix": 0.75, "research": 0.0, "ambiguous": 1.0, "planning": 0.75, "contradiction": 0.0, "learn": 0.062}
+RESUME after container restart Sun Dec  6 08:23:42 UTC 2026
+baseline_4b test 0.511 {"logic": 0.375, "math": 0.125, "data": 0.75, "bug_find": 0.875, "bug_fix": 1.0, "research": 0.875, "ambiguous": 0.5, "planning": 0.875, "contradiction": 0.0, "learn": 0.125}
+RESUME2 after container restart Sun Dec  6 12:33:03 UTC 2026 — dro_2b من الصفر (الجزئي 71 محفوظ INTERRUPTED_container_restart2)
+dro_2b test 0.466 {"logic": 0.75, "math": 0.0, "data": 0.125, "bug_find": 0.375, "bug_fix": 1.0, "research": 1.0, "ambiguous": 0.25, "planning": 0.25, "contradiction": 1.0, "learn": 0.188}
+ALL_DONE
+vote K=5
+vote_2b test 0.42 {"logic": 0.25, "math": 0.625, "data": 0.125, "bug_find": 0.5, "bug_fix": 0.75, "research": 0.5, "ambiguous": 1.0, "planning": 0.5, "contradiction": 0.125, "learn": 0.125}
+VOTE_DONE
