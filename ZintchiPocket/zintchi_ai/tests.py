@@ -148,9 +148,11 @@ def _run(check, tmp):
 
     # ---------- 1) التشغيل + الوكلاء ----------
     c = Core(host=None, path="ai.db", online=True, llm=False, inbox="inbox", backup_dir="bk", workers=1, fetch=fake_fetch, code_evo=False)
-    check(sum(1 for a in c.agents.values() if a.is_core) == 16 and sum(1 for a in c.agents.values() if a.kind == "role") == 10
-          and len(c.agents) == 26 and all(a.status == "active" for a in c.agents.values()),
-          "16 وكيل أساسي + 10 أدوار للفرق (5.8) — نشطين بهويات وأهداف وصلاحيات")
+    from .agentnet import SPECS as _AN_SPECS
+    check(sum(1 for a in c.agents.values() if a.is_core and a.kind != "svc") == 16 and sum(1 for a in c.agents.values() if a.kind == "role") == 10
+          and sum(1 for a in c.agents.values() if a.kind == "svc") == len(_AN_SPECS) == 19
+          and len(c.agents) == 26 + 19 and all(a.status == "active" for a in c.agents.values()),
+          "16 وكيل أساسي + 10 أدوار للفرق (5.8) + 19 وكيل وظيفي للأدوار المطلوبة (6.x) — نشطين بهويات وأهداف وصلاحيات")
     check(all(a.goal and a.instructions and a.perms and a.skills for a in c.agents.values()), "كل وكيل له هدف وتعليمات وصلاحيات ومهارات")
     check(c.skills.stats()["approved"] >= 30, "مكتبة المهارات: المؤشرات والأدوات معتمدة بعد اختباراتها")
 
