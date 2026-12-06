@@ -70,6 +70,11 @@ def snap(c):
     for (t,) in c.st.rows("SELECT name FROM sqlite_master WHERE type='table'"):
         if t not in GENERIC:
             out["t:" + t] = c.st.val("SELECT COUNT(*)||':'||COALESCE(MAX(rowid),0) FROM %s" % t, (), "")
+    for tbl, col in (("findings", "source"), ("experiments", "stage"), ("skill_audit", "state"), ("dev_audit", "event"), ("knowledge", "layer"),
+                     ("knowledge", "kind"), ("hypotheses", "agent"), ("strategies", "status")):
+        if c.st.one("SELECT name FROM sqlite_master WHERE name=?", (tbl,)):
+            for v, n in c.st.rows("SELECT %s, COUNT(*) FROM %s GROUP BY 1" % (col, tbl)):
+                out["%s.%s=%s" % (tbl, col, v)] = n
     for k, v in c.st.rows("SELECT k, v FROM kv") if c.st.one("SELECT name FROM sqlite_master WHERE name='kv'") else []:
         out["kv:" + k] = hash(v)
     return out
@@ -122,12 +127,12 @@ def ds(key, bars, src="csv"):
 
 def recompute_trade(bars, te, h, direction, max_gap=10):
     """Independent outcome of one trade straight from the raw bars (own lookup, not lab.Dataset)."""
-    close = {b[0]: b[4] for b in bars}
+    close = {b[0] + 5: b[4] for b in bars}               # a 5-second bar closes 5 s after it opens
     pe = close.get(te)
     px = None
-    for dt in range(0, max_gap + 1):
-        if te + h + dt in close:
-            px = close[te + h + dt]
+    for dt in range(0, max_gap + 1):                      # last close at or before the exit time, within the allowed gap
+        if te + h - dt in close:
+            px = close[te + h - dt]
             break
     if pe is None or px is None:
         return None
@@ -266,7 +271,7 @@ def case_backtest(ctx):
     ev_noise = lab.evaluate(spec, [ds("NOISE", fixtures()["noise"])], c.skills, "search")
     r.check("the same rule on noise data shows no edge (EV ≤ its random-entry control + 0.05)",
             ev_noise["ev"] <= ev_noise["control"]["ev"] + 0.05, {"ev": ev_noise["ev"], "control": ev_noise["control"]["ev"]})
-    r.d["effects"] = ["t:experiments"]
+    r.d["effects"] = ["experiments.stage=search (measured result)", "experiments.stage=holdout (measured result)"]
     return r
 
 
@@ -299,6 +304,7 @@ def case_risk(ctx):
     r.check("approved both risk reviews of the validated strategy", ev.get("risk_search") == "approve" and ev.get("risk_holdout") == "approve", ev)
     risk = c.agent("risk")
     st = {"demo": True, "connected": True, "real": False, "real_ok": False, "ai_hour": 0, "open": 0, "pnl": 0, "stop_loss": 50}
+    c.strat_set(sid, status="live")                     # gates are checked for a strategy approved for execution
     try:
         security.set_limit("ai_max_trades_hour", 6)
         security.set_limit("ai_max_open", 1)
@@ -394,8 +400,12 @@ def case_creator(ctx):
     in_range = [all((feats[cd["f"]]["meta"].get("thr") or (-1e9, 1e9))[0] <= cd["th"] <= (feats[cd["f"]]["meta"].get("thr") or (-1e9, 1e9))[1]
                     for cd in sp["conds"]) for sp in specs]
     r.check("thresholds inside each feature's calibrated range", all(in_range), in_range)
-    t, res, _ = run_q(c, "evolve_strats", key="evo:q", agent="creator")
-    muts = (res or {}).get("mutations", [])
+    muts, runs = [], 0
+    while len(muts) < 5 and runs < 10:                  # run 1 produced no mutation to judge → collect a sample (same criterion)
+        t, res, _ = run_q(c, "evolve_strats", key="evo:q%d" % runs, agent="creator")
+        muts += (res or {}).get("mutations", [])
+        runs += 1
+    r.d["evolve_runs"] = {"runs": runs, "mutations": len(muts)}
     one = []
     for m in muts:
         st = c.strat(m)
@@ -459,6 +469,8 @@ def case_market(ctx):
     t, res, eff = run_q(c, "market_scan")
     routed(r, t, "market")
     reg = dict((res or {}).get("regimes", []))
+    from . import lab
+    r.d["efficiency"] = {d.sym: lab.market_scan(d)["efficiency"] for d in c.datasets()}
     r.check("up-trend → صاعد", reg.get("UP") == "صاعد", reg)
     r.check("down-trend → نازل", reg.get("DOWN") == "نازل", reg)
     r.check("flat random walk → not labelled as a trend in the up direction", reg.get("FLAT") != "صاعد", reg)
@@ -477,8 +489,9 @@ def case_research(ctx):
     t, res, eff = run_q(c, "research")
     routed(r, t, "research")
     rows = c.st.rows("SELECT source, url, confidence, kind, ts FROM knowledge WHERE source='arXiv'")
-    r.check("every web claim stored with source URL, date, confidence < 0.5 and status unverified",
-            rows and all(x[1] and "arxiv.org" in x[1] and x[2] < 0.5 and x[3] == "unverified" and x[4] for x in rows), rows[:2])
+    r.check("every web item stored with source URL, date, confidence < 0.5, as 'unverified' (claims) or 'opinion' (method lessons, by design)",
+            rows and all(x[1] and "arxiv.org" in x[1] and x[2] < 0.5 and x[3] in ("unverified", "opinion") and x[4] for x in rows), rows[:2])
+    r.check("at least one claim is a plain unverified fact (not everything filed as opinion)", any(x[3] == "unverified" for x in rows))
     feats = {f["id"] for f in c.feats()}
     hyps = [json.loads(x) for (x,) in c.st.rows("SELECT spec FROM hypotheses WHERE agent='research'")]
     r.check("hypotheses are testable specs over approved features", hyps and all(all(cd["f"] in feats for cd in h["conds"]) for h in hyps), len(hyps))
@@ -564,7 +577,11 @@ def case_memory(ctx):
     ok = False
     if bk and os.path.exists(bk):
         import sqlite3
-        con = sqlite3.connect(bk)
+        import zipfile
+        with zipfile.ZipFile(bk) as z:
+            name = next(n for n in z.namelist() if n.endswith(".db"))
+            z.extract(name, "bk_unzip")
+        con = sqlite3.connect(os.path.join("bk_unzip", name))
         ok = con.execute("SELECT COUNT(*) FROM knowledge").fetchone()[0] >= nk
         con.close()
     r.check("backup file is a readable database with all knowledge rows", ok, bk)
@@ -945,8 +962,15 @@ def case_skill_team(ctx):
             c.st.one("SELECT 1 FROM skill_audit WHERE pid=1 AND state='improving'") is not None)
     r.d["agent"] = "testing:skill"
     out.append(r)
+    per = {}
+    for ag, res in c.st.rows("SELECT agent, result FROM tasks WHERE status='done' AND (substr(key,1,6)='skill:' OR kind='skill_factory')"):
+        try:
+            j = json.loads(res or "{}")
+        except ValueError:
+            j = {}
+        per.setdefault(ag, set()).add("skill stage %s" % (j.get("from") or ("start attempt" if j.get("new_attempt") else "dispatch")))
     for x in out:
-        x.d["effects"] = x.d["effects"] or eff
+        x.d["effects"] = sorted(per.get(x.d["agent"].split(":")[0], set())) or eff
     return out
 
 
@@ -1078,7 +1102,7 @@ def case_resources(ctx):
     t, res, eff = run_q(c, "resource_check")
     routed(r, t, "resources")
     r.check("the repeatedly failing kind is broken (its queued task cancelled with the reason)",
-            c.st.val("SELECT status FROM tasks WHERE key='bq'") == "cancelled" and "flaky" in (res or {}).get("breakers", []), res)
+            c.st.val("SELECT status FROM tasks WHERE key='bq'") == "cancelled" and "breaker:flaky" in (res or {}).get("breakers", []), res)
     r.check("other work is untouched", c.st.val("SELECT status FROM tasks WHERE key='bq2'") == "queued")
     r.check("snapshot reports CPU count; no GPU → nothing unloaded", (res or {}).get("cpu") and (res or {}).get("unloaded") == [], res)
     r.weak("RAM is reported as null in its snapshot on this machine (field name mismatch: snapshot has ram_total/ram_free)") \
@@ -1165,7 +1189,7 @@ def x_collaboration(ctx, results):
     c = P["c"]
     who = {a for (a,) in c.st.rows("SELECT DISTINCT agent FROM tasks WHERE payload LIKE ?", ('%"sid": ' + str(P["edge"]) + '%',))}
     out.append({"name": "trading: one planted-edge idea and its wrong-direction twin through critic → designer → backtest → stats → risk → master → learning",
-                "agents": sorted(who), "ok": c.strat(P["edge"])["status"] in ("forward", "live", "suspended") and c.strat(P["anti"])["status"] == "rejected"
+                "agents": sorted(x for x in who if x), "ok": c.strat(P["edge"])["status"] in ("forward", "live", "suspended") and c.strat(P["anti"])["status"] == "rejected"
                 and len(who) >= 6, "evidence": {"edge": c.evidence(P["edge"]), "anti": c.evidence(P["anti"])}})
     dev = [x for x in results if x["agent"] in ("backend_dev", "debugging", "testing", "code_review", "senior_dev")]
     out.append({"name": "development: one real bug → backend_dev + debugging + testing + code_review + senior_dev → hidden tests pass",
@@ -1201,14 +1225,15 @@ def x_distinct(ctx, results, agents):
     same = [v for k, v in eff.items() if len(set(v)) > 1 and k]
     # semantic probe: two agents that maintain the SAME knowledge table — who catches which contradiction?
     c = new_core("overlap")
-    v1, _ = c.mem.add("verified", "Breakouts on GBPUSD after London open are profitable", "exp", source="a", confidence=0.8)
-    v2, _ = c.mem.add("refuted", "Breakouts on GBPUSD after London open are profitable", "exp", source="b", confidence=0.8)
+    v1, _ = c.mem.add("verified", "Breakouts on GBPUSD after London open are profitable", "experiment 11", source="a", confidence=0.8)
+    v2, _ = c.mem.add("refuted", "Breakouts on GBPUSD after London open are profitable", "experiment 12", source="b", confidence=0.8)
     c.mem2.put("semantic", "Volume spikes increase volatility on gold", "x", source="q")
     c.mem2.put("semantic", "Volume spikes do not increase volatility on gold", "y", source="q")
     _, rm, _ = run_q(c, "memory_maint", key="ov1")
     _, rk, _ = run_q(c, "mem2_maint", key="ov2")
     probe = {"memory_agent_conflicts": (rm or {}).get("conflicts"), "knowledge_agent_conflicts": ((rk or {}).get("result") or {}).get("conflicts"),
-             "memory_lowered_confidence": c.st.one("SELECT 1 FROM knowledge WHERE parent=? AND confidence<=0.2", (v1,)) is not None}
+             "memory_lowered_confidence": c.st.one("SELECT 1 FROM knowledge WHERE parent=? AND confidence<=0.2", (v1,)) is not None,
+             "knowledge_resolved_anything": c.st.one("SELECT 1 FROM knowledge WHERE title LIKE 'Volume spikes%' AND status!='active'") is not None}
     return {"kinds_with_several_agents": shared, "identical_effects": same, "knowledge_overlap_probe": probe}
 
 
@@ -1255,7 +1280,20 @@ def x_inactive_redistribution(ctx):
     from . import agentnet as AN
     stage = set(AN.DEV_STAGE_KINDS + AN.SKILL_STAGE_KINDS)
     never = {aid: sorted(ks) for aid, ks in handled.items() if not (ks & sub) and not (ks & stage)}
-    out["never_scheduled_in_8_days"] = never
+    import re
+    src = ""
+    for f in ("agents.py", "core.py", "universe.py", "agentnet.py", "projects.py"):
+        src += open(os.path.join(ROOT, "zintchi_ai", f), encoding="utf-8").read()
+    why = {}
+    for aid, ks in never.items():
+        sites = []
+        for k in ks:
+            if re.search(r'(submit|ask)\(\s*"%s"' % k, src):
+                sites.append("%s: handed off by another agent / the core loop" % k)
+            else:
+                sites.append("%s: NO submit site found" % k)
+        why[aid] = sites
+    out["never_scheduled_in_8_days"] = why
     out["scheduled_kinds"] = sorted(sub)
     from .agentmgr import AgentManager
     M = AgentManager(c2)
