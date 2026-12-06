@@ -1,0 +1,2 @@
+2026-12-06T06:55:22Z worker restart observed (machine booted ~06:52). Last record 11 written 06:16:32; rb.db-wal and rb.db-shm last modified 06:16:32 too, so problem 12 (interrupted) wrote nothing to the DB. Problem 12 is re-solved from scratch. Runner upgraded now: DB snapshot after every finished step, restored on resume.
+2026-12-06T06:55:42Z resume after 11 finished records, 0 feedback steps; no DB snapshot existed (state used as found)
