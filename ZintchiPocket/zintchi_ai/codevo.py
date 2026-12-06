@@ -22,7 +22,7 @@ import tempfile
 import time
 
 GUARDIAN = {"zintchi_ai/codevo.py", "guardian.py", "zintchi_ai/tests.py", "zintchi_ai/tests_intel.py", "zintchi_ai/tests_web.py", "zintchi_ai/bench.py", "zintchi_ai/tests_lab.py", "zintchi_ai/matrix.py",
-            "zintchi_ai/tests_v56.py", "zintchi_ai/bench2.py", "zintchi_ai/tests_v58.py", "zintchi_ai/rbench.py", "zintchi_ai/zrb2.py", "zintchi_ai/rbench_report.py", "zintchi_ai/tests_reason.py", "settings.json",
+            "zintchi_ai/tests_v56.py", "zintchi_ai/bench2.py", "zintchi_ai/tests_v58.py", "zintchi_ai/rbench.py", "zintchi_ai/zrb2.py", "zintchi_ai/rbench_report.py", "zintchi_ai/tests_reason.py", "zintchi_ai/tests_v59.py", "settings.json",
             "zintchi_ai/models.py", "zintchi_ai/aimon.py", "zintchi_ai/tests_local.py", "zintchi_launcher.py"}   # 5.8: حارس «محلي فقط» ما يعدّله التطوير الذاتي
 # تعديل يضيف حذف لسجلات التطور (عشان يخفي فشل) = مرفوض. ومحرك حماية السجلات بـ store.py ما ينشال.
 HISTORY_RE = re.compile(r"(?i)\bdrop\s+(table|trigger)\b|\bdelete\s+from\s+(code_versions|config_versions|limit_changes|improvements|dev_cycles|"
@@ -85,7 +85,7 @@ class CodeEvolution:
             return None, "صيغة غلط"
         rel = str(patch.get("file", "")).replace("\\", "/").lstrip("./")
         old, new = patch.get("old"), patch.get("new")
-        if rel in GUARDIAN or rel.split("/")[-1] in ("codevo.py", "guardian.py", "settings.json", "tests.py", "tests_intel.py", "tests_web.py", "bench.py", "tests_lab.py", "matrix.py", "tests_v56.py", "bench2.py", "tests_v58.py", "rbench.py", "zrb2.py", "rbench_report.py", "tests_reason.py", "tests_local.py", "aimon.py", "zintchi_launcher.py"):
+        if rel in GUARDIAN or rel.split("/")[-1] in ("codevo.py", "guardian.py", "settings.json", "tests.py", "tests_intel.py", "tests_web.py", "bench.py", "tests_lab.py", "matrix.py", "tests_v56.py", "bench2.py", "tests_v58.py", "rbench.py", "zrb2.py", "rbench_report.py", "tests_reason.py", "tests_v59.py", "tests_local.py", "aimon.py", "zintchi_launcher.py"):
             return None, "🔒 «%s» من الحارس — ما يتعدّل (عشان الرجوع يبقى ممكن دايمًا)" % rel
         if patch.get("create"):                      # ملف جديد (وحدة/أداة جديدة) داخل zintchi_ai بس
             if not NEW_FILE_RE.match(rel):

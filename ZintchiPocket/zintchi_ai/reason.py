@@ -141,6 +141,71 @@ def _canon(x):
     return re.sub(r"[^a-z0-9 ]", "", re.sub(r"^the ", "", x)).strip()
 
 
+WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+STOP = set("a an the of to in on at for and or is are was were be by with from as it its this that what which who how many much does do "
+           "will would can could if then than after before each every answer number only with otherwise".split())
+
+
+def words(x):
+    """كلمات المحتوى (جذر تقريبي: بدون s/es/ing/ed) — للمقارنة بالصلة بين درس ومسألة."""
+    out = set()
+    for w in re.findall(r"[a-z]{3,}", str(x).lower()):
+        if w in STOP:
+            continue
+        out.add(re.sub(r"(ing|ed|es|s)$", "", w) if len(w) > 5 else w)
+    return out
+
+
+def relevance(a, b):
+    """عدد كلمات المحتوى المشتركة (مو نوع المهمة): درس «أيام العمل» ما ينطبق على مسألة «رسوم السحب»."""
+    return len(words(a) & words(b))
+
+
+def applies(lesson, q):
+    """الدرس ينطبق لو ≥2 كلمة مشتركة **و** ≥25% من كلمات الدرس نفسه موجودة بالمسألة (كلمات عامة مثل standard/dollars ما تكفي)."""
+    w = words(lesson)
+    n = len(w & words(q))
+    return n >= 2 and n >= 0.25 * max(1, len(w))
+
+
+def jaccard(a, b):
+    A, B = words(a), words(b)
+    return len(A & B) / float(max(1, len(A | B)))
+
+
+def expected_kind(q, fmt):
+    """نوع الجواب المطلوب من نص السؤال نفسه (حتمي): weekday / name / number / template / any."""
+    f = (fmt or "") + " " + q[-300:]
+    if re.search(r"weekday", f, re.I):
+        return "weekday"
+    if re.search(r"name only|function name", fmt or "", re.I):
+        return "name"
+    if re.search(r"[A-Z]{3,}, ?NUMBER", fmt or ""):
+        return "template"
+    if re.search(r"\bnumber\b", fmt or "", re.I):
+        return "number"
+    return "any"
+
+
+QTY = re.compile(r"\bhow (many|much|old|long|far)\b|\blength\b|\bprice\b|\bcost\b|\bminutes\b|\bhours\b|\bdays\b|\bpay\b|\breceive\b", re.I)
+COUNT = re.compile(r"\bhow many (?!hours|minutes|days|seconds|weeks|years|months|km|kilometers|meters|litres|liters|dollars|kg)\w+", re.I)
+
+
+def plausibility(q, val):
+    """فحوص عامة على قيمة رقمية: كمية/زمن/سعر/عمر ما يكون سالب؛ عدّ أشياء لازم عدد صحيح. يرجع قائمة أسباب الرفض."""
+    out = []
+    try:
+        from fractions import Fraction
+        v = Fraction(str(val))
+    except (ValueError, ZeroDivisionError):
+        return out
+    if v < 0 and QTY.search(q) and not re.search(r"\b(change|difference|profit|loss|balance|temperature|net)\b", q, re.I):
+        out.append("قيمة سالبة لكمية ما تكون سالبة")
+    if COUNT.search(q) and v.denominator != 1:
+        out.append("عدّ أشياء لازم يكون عدد صحيح")
+    return out
+
+
 def parse_task(q):
     """تحليل حتمي للنص (عام): كود، جداول CSV، مصادر [S1]، عبارات مرقمة، تعليمات صيغة الجواب."""
     fmt = re.findall(r"(Answer (?:with|as)[^.\n]*\.?|Return [^.\n]*\.?|answer '[^']*')", q)
@@ -167,10 +232,34 @@ class Critic:
         if P["missing_confirmed"]:
             reasons.append("تنبيه: فحص الفهم يقول المعلومات ناقصة")
             support -= 0.6
-        # 1) الدليل من أداة (مو كلام النموذج)
+        v2 = s.o.cfg.get("verify2")
+        if v2:                                                     # نوع الجواب لازم يطابق المطلوب (يوم أسبوع ≠ رقم)
+            ek = P.get("expect", "any")
+            a = str(cand.get("answer")).strip().lower()
+            bad = (ek == "weekday" and not any(d in a for d in WEEKDAYS)) or \
+                  (ek in ("number", "template") and not re.search(r"\d", a)) or \
+                  (ek == "name" and (re.fullmatch(r"[-\d./ ]+", a) is not None))
+            if bad:
+                return {"ok": False, "support": -1.0, "reasons": ["نوع الجواب ما يطابق المطلوب (%s)" % ek]}
+        # 1) الدليل من أداة (مو كلام النموذج). برنامج كتبه النموذج = دليل إنه **انحسب**، مو إنه **صحيح** (5.9)
         if cand.get("tool_ok"):
-            support += 0.35
-            reasons.append("ناتج أداة نُفّذت فعلًا")
+            weak = v2 and cand.get("method") in ("program", "program_alt")
+            support += 0.2 if weak else 0.35
+            reasons.append("ناتج برنامج نُفّذ (يحتاج تأكيد مستقل)" if weak else "ناتج أداة نُفّذت فعلًا")
+        if v2 and cand.get("key") is not None:
+            chk = s.o.checker_verdict(task, P, cand)
+            if chk == "pass":
+                support += 0.5
+                reasons.append("فاحص مستقل (كُتب من السؤال بس) قبله ورفض القيم القريبة")
+            elif chk == "weak":
+                support += 0.05
+                reasons.append("الفاحص قبله لكنه ما يميّز (قبل قيم ثانية)")
+            elif chk == "fail":
+                support -= 0.5
+                reasons.append("فاحص مستقل رفضه")
+            for why in plausibility(task["question"], cand.get("key")):
+                support -= 0.8
+                reasons.append(why)
         if cand.get("tests_passed"):
             support += 0.6
             reasons.append("نجح بـ %d اختبار كتبها مسار مستقل" % cand["tests_passed"])
@@ -219,11 +308,90 @@ class Critic:
 
 # ============================== المنسّق ==============================
 class Orchestrator:
-    def __init__(s, core, budget_s=420, max_calls=14):
+    # 5.9: كل تحسين له مفتاح، عشان نقيسه A/B ونطفيه لو ما ساعد (القيم الافتراضية = اللي ثبتت فايدته بالتقييم)
+    CFG = {"verify2": True, "repair2": True, "ask2": True, "learn2": True}
+
+    def __init__(s, core, budget_s=420, max_calls=14, cfg=None):
         s.core = core
         s.r = core.router
         s.budget_s, s.max_calls = budget_s, max_calls
+        s.cfg = dict(s.CFG, **(cfg or {}))
         s.critic = Critic(s)
+
+    # ---------- 9) فاحص مستقل (5.9) ----------
+    def checker_verdict(s, task, P, cand):
+        """فاحص يكتبه النموذج من **السؤال بس** (ما يشوف أي جواب ولا كود): check(answer) → True/False.
+        يُقبل الدليل بس لو الفاحص يقبل المرشح **ويرفض** قيم قريبة منه (فاحص يقبل كل شي ما يثبت شي).
+        يرجع pass / weak / fail / None (ما قدر يبني فاحص)."""
+        if P["type"] not in ("compute", "table", "schedule", "other") or P.get("expect") not in ("number", "template", "weekday", "any"):
+            return None
+        S = P.get("_S")
+        if "_checker" not in P:
+            P["_checker"] = s.build_checker(S, task["question"], P) if S is not None else None
+        code = P["_checker"]
+        if not code:
+            return None
+        cache = P.setdefault("_verdicts", {})
+        k = str(cand.get("key"))
+        if k in cache:
+            return cache[k]
+        a = str(cand.get("answer"))
+        alts = s._perturb(a, P)
+        r = pyexec(code + "\nimport json as _j\nprint('CHECK:' + _j.dumps([bool(check(x)) for x in %r]))\n" % ([a] + alts), task["question"])
+        m = re.findall(r"CHECK:(\[.*\])", r["out"])
+        if not r["ok"] or not m:
+            cache[k] = None
+            return None
+        res = json.loads(m[-1])
+        v = "fail" if not res[0] else ("pass" if alts and not any(res[1:]) else "weak")
+        cache[k] = v
+        S["tools"].append("checker")
+        return v
+
+    @staticmethod
+    def _perturb(a, P):
+        n = re.findall(r"-?\d+(?:\.\d+)?(?:/\d+)?", a)
+        if P.get("expect") == "weekday":
+            low = a.lower()
+            return [d.capitalize() for d in WEEKDAYS if d not in low][:3]
+        if not n:
+            return []
+        from fractions import Fraction
+        try:
+            v = Fraction(n[-1])
+        except (ValueError, ZeroDivisionError):
+            return []
+        out = []
+        for w in (v + 1, v - 1, v * Fraction(11, 10) + 1, -v - 2):
+            s_ = str(int(w)) if w.denominator == 1 else str(float(w))
+            out.append(a[: a.rfind(n[-1])] + s_ + a[a.rfind(n[-1]) + len(n[-1]):])
+        return out
+
+    def build_checker(s, S, q, P):
+        lessons = P.get("_lessons") or []
+        prompt = ("%sWrite a Python function check(answer) for the task below. `answer` is a string, the proposed final answer in the required "
+                  "format. check must return True only if the answer is correct, otherwise False.\n"
+                  "- Do not trust the answer: independently recompute the required quantity from the task (or simulate the described process "
+                  "step by step) and compare. Use fractions.Fraction for exact arithmetic and allow tiny rounding differences.\n"
+                  "- The full task text is in a string variable TASK if you need to parse a table; otherwise write the given numbers directly.\n"
+                  "- Standard library only. Define only check (and helpers); do not call it.\n\nTASK:\n%s\n\nReturn only the code in a ```python block.") % (
+            s._lesson_txt(lessons), q)
+        model = s.pick("verify", 2)
+        out = s.llm(S, "verify", prompt, max_tokens=700, difficulty=2, model=model)
+        code = _code(out)
+        if not code or "def check" not in code:
+            return None
+        ok, _ = check_code(code)
+        if not ok:
+            return None
+        r = pyexec(code + "\ncheck('0')\n", q)                   # يتحمّل مدخل عادي بدون ما يطيح؟
+        if not r["ok"] and not S["stopped"]:
+            out = s.llm(S, "verify", "%s\n\nCalling check('0') failed: %s\nReturn the corrected code in a ```python block." % (code, r["err"][-400:]),
+                        max_tokens=700, difficulty=2, model=model)
+            code = _code(out) or code
+            if not pyexec(code + "\ncheck('0')\n", q)["ok"]:
+                return None
+        return code
 
     # ---------- النماذج ----------
     def models(s):
@@ -306,8 +474,10 @@ class Orchestrator:
         P = s.understand(S, q)
         s.step(S, 1, "فهم المهمة", "النوع %s · الصيغة «%s» · معطيات ناقصة: %s" % (P["type"], P["fmt"][:60], P["missing"] or "لا"))
         # 2) استرجاع السياق
+        s._S_now = S
         lessons = s.lessons(P["type"], q)
-        s.step(S, 2, "استرجاع السياق", "%d درس مثبت لنفس النوع" % len(lessons))
+        P["_S"], P["_lessons"] = S, lessons
+        s.step(S, 2, "استرجاع السياق", ("%d درس مثبت له صلة بالمسألة" if s.cfg.get("learn2") else "%d درس مثبت لنفس النوع") % len(lessons))
         # 3) التفكيك
         sub = s.decompose(S, q, P) if P["type"] in ("compute", "table", "other") else []
         s.step(S, 3, "التفكيك", " ← ".join(sub)[:300] or "ما يحتاج (الأداة تفكّك بنفسها)")
@@ -336,7 +506,11 @@ class Orchestrator:
         # 10) تصحيح الأخطاء: لو ولا مرشح انقبل ← طرق باقية / نموذج أقوى
         if not any(v["ok"] for v in V) and not S["stopped"]:
             rest = [m for m in ranked if m not in plan][:1] or plan[:1]
+            if s.cfg.get("verify2"):                               # جولتين كحد أقصى، والثانية بس لو الأولى انرفضت وفيه ميزانية
+                rest = ([m for m in ranked if m not in plan] + [m for m in ranked if m in plan])[:2]
             for m in rest:
+                if any(v["ok"] for v in V) or S["stopped"]:
+                    break
                 c = s.run_method(S, m, q, P, lessons, sub, critique="; ".join(r for v in V for r in v["reasons"])[:400], difficulty=2)
                 cands.append(c)
                 V.append(s.critic.check(task, P, c, cands))
@@ -390,7 +564,22 @@ class Orchestrator:
             if not n.get("given") or not grounded:
                 missing.append(str(n.get("item"))[:60])
         confirmed = False
-        if missing and typ in ("compute", "other", "table") and "insufficient" in q.lower():
+        offers = re.search(r"insufficient|not enough information|cannot be determined", q, re.I)
+        if s.cfg.get("ask2") and offers and typ in ("compute", "other", "table", "schedule"):
+            # 5.9: السؤال نفسه يعرض خيار «ناقص» ← نفحص دائمًا (مو بس لو الفهم الأول لاحظ)، والنقص يتأكد بفحصين مستقلين يتفقون
+            c1 = None if missing else s.llm(S, "understand", (
+                'List every quantity needed to compute the answer, and for each say whether its value is explicitly stated in the question. '
+                'Return JSON {"needed": [{"item": "...", "stated": true|false}]}\n\nQUESTION:\n%s') % q, js=True, max_tokens=300, difficulty=2)
+            gaps = list(missing) or [str(n.get("item"))[:60] for n in (c1.get("needed") or [] if isinstance(c1, dict) else [])
+                                     if isinstance(n, dict) and n.get("stated") is False]
+            if gaps:
+                c2 = s.llm(S, "verify", (
+                    'Can the question below be answered exactly using ONLY numbers stated in it (no assumed values)? Return JSON '
+                    '{"answerable": true|false, "missing": "what is missing or empty"}\n\nQUESTION:\n%s') % q, js=True, max_tokens=150, difficulty=2)
+                confirmed = isinstance(c2, dict) and c2.get("answerable") is False and bool(c2.get("missing"))
+                if confirmed:
+                    missing = [str(c2.get("missing"))[:60]]
+        elif missing and typ in ("compute", "other", "table") and "insufficient" in q.lower():
             chk = s.llm(S, "understand", (
                 'Can the question below be answered exactly using ONLY numbers stated in it? Return JSON {"answerable": true|false, '
                 '"missing": "what is missing or empty"}\n\nQUESTION:\n%s') % q, js=True, max_tokens=150, difficulty=2)
@@ -399,7 +588,7 @@ class Orchestrator:
                 missing = [str(chk.get("missing"))[:60]]
         diff = 2 if (out.get("hard") or len(q) > 700 or typ in ("logic_order", "consistency", "code_find_bug")) else 1
         return {"type": typ, "fmt": T["format"], "parse": T, "missing": missing if confirmed else [], "missing_confirmed": confirmed,
-                "difficulty": diff}
+                "difficulty": diff, "expect": expected_kind(q, T["format"])}
 
     # ---------- 2) الدروس ----------
     def lessons(s, typ, q):
@@ -409,7 +598,28 @@ class Orchestrator:
                               "AND tags LIKE '%\"lesson:proven\"%' ORDER BY id DESC LIMIT 20", ('%%"rtype:%s"%%' % typ,))
         hits = {h["id"] for h in s.core.mem2.recall(q, k=8, layer="procedural")}
         out = [{"id": r[0], "text": r[1], "why": r[2]} for r in rows]
+        if s.cfg.get("learn2"):                                    # 5.9: بس الدروس اللي لها صلة فعلية بنص المسألة (مو كل دروس النوع)
+            out = sorted([x for x in out if applies(x["text"], q)], key=lambda x: (-relevance(x["text"], q), x["id"] not in hits))[:3]
+            return [x for x in out if s._lesson_fits(x, q)]
         return sorted(out, key=lambda x: x["id"] not in hits)[:3]
+
+    def _src_question(s, kid):
+        tags = s.core.st.val("SELECT tags FROM knowledge WHERE id=?", (kid,)) or ""
+        src = re.findall(r'"src:([^"]+)"', tags)
+        FB = {f["id"]: f["question"] for f in (s.core.st.kv_get("reason_feedback", []) or [])}
+        return FB.get(src[0]) if src else None
+
+    def _lesson_fits(s, x, q):
+        """5.9: الكلمات المشتركة ترشّح بس. ينطبق لو المسألة تشبه مسألة مصدر الدرس بوضوح، وإلا نسأل النموذج: هل القاعدة تنطبق هنا؟"""
+        src = s._src_question(x["id"])
+        if src and jaccard(src, q) >= 0.5:
+            return True
+        S = getattr(s, "_S_now", None)
+        if S is None:
+            return False
+        out = s.llm(S, "understand", 'Rule: %s\n\nTask: %s\n\nIs this rule about the same thing the task asks about, so it must be used to '
+                                      'solve the task? Return JSON {"applies": true|false}' % (x["text"], q[:1500]), js=True, max_tokens=40)
+        return isinstance(out, dict) and out.get("applies") is True
 
     # ---------- 3) التفكيك ----------
     def decompose(s, S, q, P):
@@ -434,6 +644,8 @@ class Orchestrator:
         return ("Proven lessons from past mistakes on similar tasks:\n- " + "\n- ".join(l["text"] for l in lessons) + "\n\n") if lessons else ""
 
     def m_program(self, S, q, P, lessons, sub, critique="", difficulty=1, temperature=0.2):
+        if self.cfg.get("repair2"):
+            return self._program2(S, q, P, lessons, sub, critique, difficulty, temperature)
         prompt = ("%sWrite a short Python 3 program that solves the task below.\n- The full task text is available in a string variable TASK; "
                   "parse tables or lists from TASK instead of retyping them.\n- Use exact arithmetic (fractions.Fraction) when division is involved.\n"
                   "- Print the final result on the last line exactly as: ANSWER: <result>\n- Standard library only, no input().\n%s%s\nTASK:\n%s\n\n"
@@ -455,6 +667,44 @@ class Orchestrator:
         raw = answer_line(r["out"])
         return {"answer": raw, "raw": raw, "key": _key(raw), "code": code, "tool_ok": r["ok"] and raw is not None,
                 "evidence": "تنفيذ بايثون: %s" % ("نجح" if r["ok"] else r["err"][-120:])}
+
+    def _program2(self, S, q, P, lessons, sub, critique, difficulty, temperature):
+        """5.9: (1) الأرقام القصيرة تنكتب متغيرات مباشرة — تحليل TASK بس للجداول/القوائم الطويلة (كان أكثر سبب لانهيار البرامج).
+        (2) حتى جولتين إصلاح من الخطأ الحقيقي (traceback / ما طبع ANSWER / ما طلع كود)."""
+        data = P["parse"].get("has_csv") or len(q) > 700
+        expect = {"weekday": "a weekday name", "name": "a name", "number": "a number", "template": "the required format"}.get(P.get("expect"), "the answer")
+        prompt = ("%sWrite a short Python 3 program that solves the task below.\n"
+                  "%s"
+                  "- Use fractions.Fraction for exact arithmetic when division is involved.\n"
+                  "- The last line printed must be exactly: ANSWER: <result>, where <result> is %s.\n"
+                  "- Standard library only, no input().\n%s%s\nTASK:\n%s\n\nReturn only the code in a ```python block.") % (
+            self._lesson_txt(lessons),
+            ("- The task text is in a string variable TASK. Parse the table/list rows from TASK line by line (skip the header and blank lines, "
+             "strip spaces) instead of retyping them.\n") if data else
+            "- Write the numbers given in the task directly as Python variables, one per line with a comment saying what each is.\n",
+            expect, ("Plan: " + " -> ".join(sub) + "\n") if sub else "", ("A previous attempt was rejected: %s\n" % critique) if critique else "", q)
+        out = self.llm(S, "program", prompt, max_tokens=800, temperature=temperature, difficulty=difficulty)
+        code = _code(out)
+        r = {"ok": False, "out": "", "err": "no code"}
+        for attempt in range(3):
+            if code:
+                r = pyexec(code, q)
+                S["tools"].append("python")
+                if r["ok"] and answer_line(r["out"]) is not None:
+                    break
+            if attempt == 2 or S["stopped"]:
+                break
+            if not code:
+                out = self.llm(S, "program", prompt + "\nReturn ONLY a ```python code block.", max_tokens=800, temperature=0.5, difficulty=difficulty)
+            else:
+                err = r["err"][-600:] if not r["ok"] else "it printed no line starting with 'ANSWER:'. Output was:\n" + r["out"][-300:]
+                out = self.llm(S, "program", "This program failed: %s\n\nProgram:\n```python\n%s\n```\n\nTASK it must solve:\n%s\n\nReturn the "
+                                             "corrected full program in a ```python block." % (err, code, q if not data else q[:1500]),
+                               max_tokens=800, difficulty=difficulty)
+            code = _code(out) or code
+        raw = answer_line(r["out"])
+        return {"answer": raw, "raw": raw, "key": _key(raw), "code": code, "tool_ok": r["ok"] and raw is not None,
+                "evidence": "تنفيذ بايثون: %s" % ("نجح" if r["ok"] and raw is not None else (r["err"] or "ما طبع ANSWER")[-120:])}
 
     def m_program_alt(self, S, q, P, lessons, sub, critique="", difficulty=1):
         """مسار مستقل: بدون خطة التفكيك، حرارة أعلى، وتلميح يجبر على نهج مختلف."""
@@ -735,6 +985,10 @@ class Orchestrator:
         """A/B على مسائل التغذية الراجعة السابقة من نفس النوع **غير مصدر الدرس**: بدون الدرس ← معه. يعتمد لو تحسّن ≥1 وبدون خسارة."""
         st = self.core.st
         probes = [f for f in (st.kv_get("reason_feedback", []) or []) if f["type"] == typ and f["id"] != src_id][-max_probe:]
+        if self.cfg.get("learn2"):                                 # 5.9: نختبر الدرس على مسائل **ينطبق عليها** (فيها صلة بنص الدرس)، مو أي مسألة من النوع
+            src = next((f["question"] for f in (st.kv_get("reason_feedback", []) or []) if f["id"] == src_id), "")
+            probes = [f for f in (st.kv_get("reason_feedback", []) or [])
+                      if f["id"] != src_id and jaccard(src, f["question"]) >= 0.5][-max_probe:]
         if len(probes) < 2:
             return {"lesson": kid, "state": "candidate", "why": "مسائل تحقق قليلة (%d)" % len(probes)}
 

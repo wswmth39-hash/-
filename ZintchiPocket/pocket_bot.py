@@ -6652,6 +6652,10 @@ def _test_ai(check, tmp):
     import zintchi_ai.tests_reason as rz_tests
     n9 = rz_tests.run(verbose=False)
     check(n9 >= 25, "اختبارات منسّق التفكير: العزل، الأدوات، المنتقد، الموجّه، التصحيح الذاتي، الميزانية، المعلومات الناقصة، التعلّم المثبت (%d فحص)" % n9)
+    import zintchi_ai.tests_v59 as v59_tests
+    n10 = v59_tests.run(verbose=False)
+    check(n10 >= 25, "اختبارات 5.9: تحقق مستقل حقيقي (فاحص مميِّز)، نوع الجواب، المعقولية، الإصلاح من الخطأ، فحص النقص، التعلّم حسب الصلة، "
+                     "المقياس المحجوز Z-RB2 (%d فحص)" % n10)
     import zintchi_ai.tests_local as lo_tests
     lo = lo_tests.run(verbose=False)
     bad = [nm for okk, nm in lo if not okk]
