@@ -309,7 +309,7 @@ class Critic:
 # ============================== المنسّق ==============================
 class Orchestrator:
     # 5.9: كل تحسين له مفتاح، عشان نقيسه A/B ونطفيه لو ما ساعد (القيم الافتراضية = اللي ثبتت فايدته بالتقييم)
-    CFG = {"verify2": True, "repair2": True, "ask2": True, "learn2": True}
+    CFG = {"verify2": True, "repair2": True, "ask2": True, "learn2": True, "adapt2": True}
 
     def __init__(s, core, budget_s=420, max_calls=14, cfg=None):
         s.core = core
@@ -434,12 +434,20 @@ class Orchestrator:
             S["stopped"] = "الميزانية خلصت (حد استدعاءات/وقت) ← نوقف بدل ما نكمل بدون أدلة"
             return None
         model = model or s.pick(role, difficulty)
+        if s.cfg.get("adapt2") and role in s.LONG_ROLES:            # 5.9: حد الإخراج للكود كان 700 ← 12% من البرامج انقطعت بنصها
+            max_tokens = max(max_tokens, 1600)
         out, meta = s.r.call(model, prompt, system, js, max_tokens, temperature, think, seed=S["calls"] + 1)
         S["calls"] += 1
         S["tokens"] += meta["tokens"]
         S["models"][model] = S["models"].get(model, 0) + 1
         S.setdefault("roles", {}).setdefault(role, {"model": model, "sec": 0.0})["sec"] += meta.get("ms", 0) / 1000.0
+        if meta.get("truncated"):
+            S["truncated"] = S.get("truncated", 0) + 1
+            if s.cfg.get("adapt2") and max_tokens < 3000 and S["calls"] < s.max_calls and time.time() - S["t0"] < s.budget_s:
+                return s.llm(S, role, prompt, system, js, min(3000, max_tokens * 2), temperature, think, difficulty, model)   # تمديد مرة وحدة
         return out
+
+    LONG_ROLES = ("program", "verify", "direct", "review")
 
     def rank(s, typ):
         """ترتيب الطرق: لو فيه ≥3 نتائج متحقق منها لطريقة ← متوسط نجاحها (تعلّم يغيّر السلوك)؛ وإلا الترتيب الافتراضي."""
@@ -545,6 +553,7 @@ class Orchestrator:
                    "cands": [{"method": c.get("method"), "key": str(c.get("key"))[:40], "evidence": str(c.get("evidence", ""))[:140],
                               "ok": v["ok"], "support": v["support"], "why": "؛ ".join(v["reasons"])[:220]} for c, v in zip(cands, V)],
                    "calls": S["calls"], "tokens": S["tokens"], "sec": round(time.time() - S["t0"], 1), "stopped": S["stopped"],
+                   "truncated": S.get("truncated", 0),
                    "models": dict(S["models"]), "tools": sorted(set(S["tools"]))}
             R = s.core.st.kv_get("reason_recent", []) or []
             R.append(rec)

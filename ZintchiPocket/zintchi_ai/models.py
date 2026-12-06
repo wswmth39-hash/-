@@ -347,6 +347,8 @@ class ModelRouter:
             r = s._http("/api/generate", body, timeout)
             out = strip_think(r.get("response", ""))
             meta["tokens"] = int(r.get("eval_count") or 0) + int(r.get("prompt_eval_count") or 0)
+            meta["out_tokens"] = int(r.get("eval_count") or 0)
+            meta["truncated"] = meta["out_tokens"] >= max_tokens - 2          # انقطع عند حد الإخراج (المستدعي يقرر يمدّد)
             if want_json:
                 out = json.loads(out)
             return out, meta

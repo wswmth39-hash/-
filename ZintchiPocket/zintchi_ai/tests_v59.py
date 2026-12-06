@@ -87,6 +87,24 @@ def _run(check):
     wd = {"method": "program", "answer": "4", "key": "4", "tool_ok": True}
     check(not o.critic.check(T, P(expect="weekday"), wd, [wd])["ok"], "سؤال يطلب يوم أسبوع وجواب رقم ← مرفوض مباشرة")
 
+    # ---------- تمديد الإخراج المقطوع (adapt2) ----------
+    class TruncRouter(FakeRouter):
+        def call(s2, model, prompt, system="", want_json=False, max_tokens=700, temperature=0.2, think=False, timeout=600, seed=0):
+            s2.calls.append((model, max_tokens))
+            return ("partial" if max_tokens < 3000 else "full"), {"model": model, "tokens": 5, "ms": 1, "err": None,
+                                                                   "truncated": max_tokens < 3000}
+    c.router = TruncRouter([])
+    o = RZ.Orchestrator(c)
+    S2 = {"t0": __import__("time").time(), "calls": 0, "tokens": 0, "models": {}, "steps": [], "tools": [], "stopped": None}
+    out = o.llm(S2, "program", "x", max_tokens=700)
+    check([m for _, m in c.router.calls] == [1600, 3000] and out == "full" and S2["truncated"] == 1,
+          "حد الإخراج للكود 1600 (كان 700)، والمقطوع يتمدد مرة وحدة لـ 3000 بدل ما ينقبل نص برنامج")
+    c.router = TruncRouter([])
+    o = RZ.Orchestrator(c, cfg={"adapt2": False})
+    S2.update(calls=0, truncated=0)
+    o.llm(S2, "program", "x", max_tokens=700)
+    check([m for _, m in c.router.calls] == [700], "مع إطفاء adapt2: سلوك 5.8 (بدون تمديد)")
+
     # ---------- الإصلاح من الخطأ (repair2) ----------
     seen = []
 
