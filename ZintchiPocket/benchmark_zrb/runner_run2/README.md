@@ -15,3 +15,12 @@ Differences (deviations, recorded):
 2. A run is accepted only if it has 96 records and no record with zero model tokens (guards against Ollama being down).
 3. `baseline_current` (run 1) is still the H1 reference; `baseline_current_r2` (run 2) measures run-to-run variance, now also across containers.
 4. Run 1's partial `dro` (90/96) and the stopped untraced `dro` are kept in `../run1_partial/` and are not used in any comparison.
+
+## Keeping it running (cloud container)
+- `start.sh` is idempotent: it starts local Ollama (models in `/opt/ollama/models`), the queue, and the checkpoint loop.
+  Run it after any worker restart. Processes die on restart; files in `/opt` survive.
+- Finished runs are committed to `../run2/` the moment they pass the check (96 records, no zero-token record).
+- `checkpoint.sh` pushes each unfinished run to `../run2_wip/<label>/` every 20 minutes (records + a consistent copy of its database).
+  On a brand-new container: install Ollama 0.40.21 and the three models, rebuild `/opt/zrb` from this folder and the 820060b snapshot,
+  copy `run2_wip/<label>/*` into `/opt/zrb/work/<label>/`, then `start.sh`. The run resumes at the next unfinished problem
+  (the resume point is logged). Files in `run2_wip` are partial and are never used in the analysis.
