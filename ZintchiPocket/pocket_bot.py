@@ -6680,7 +6680,7 @@ def _test_ai(check, tmp):
     os.chdir(tmp)
     try:
         c = ai_start(start_threads=False)
-        check(c is not None and len(c.agents) == 26 and hasattr(c, "u"), "الذكاء يشتغل داخل البوت (16 وكيل + 10 أدوار + كون 5.8)")
+        check(c is not None and len(c.agents) == 26 + 19 and hasattr(c, "u"), "الذكاء يشتغل داخل البوت (16 وكيل + 10 أدوار + 19 وكيل وظيفي + كون 5.8)")
         # البيانات من أرشيف البوت (الحقيقي منفصل عن المحاكاة)
         t0 = int(time.time()) - 3 * 3600
         archive_bars("AIX_otc", [[t0 + 5 * i, 1.0, 1.001, 0.999, 1.0 + 0.0001 * ((i * 7) % 13)] for i in range(2500)], "live")
@@ -6784,7 +6784,7 @@ def _test_ai(check, tmp):
         okr_, msr_ = AIHost().restart()
         check(not okr_ and "الحارس" in msr_ and not RESTART_REQ[0], "إعادة التشغيل تحتاج الحارس")
         js = api_state(acc, full=True)
-        check(js["ai"] and js["ai"]["agents"] == 26 and json.dumps(js, default=str), "الصفحة/التطبيق فيها ملخص الذكاء")
+        check(js["ai"] and js["ai"]["agents"] == 26 + 19 and json.dumps(js, default=str), "الصفحة/التطبيق فيها ملخص الذكاء")
         check('id="aiCard"' in PAGE, "بطاقة الذكاء بالصفحة")
     finally:
         os.chdir(cwd)
