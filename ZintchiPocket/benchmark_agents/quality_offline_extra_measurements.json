@@ -1,0 +1,8 @@
+{"skill_creator_x10": {"how": "case_skill_creator repeated 10 times offline (netns, no model), same criterion",
+  "result": {"pass": 7, "partial": 3},
+  "all_failures": ["gen_rank_close_10", "gen_rank_close_20", "gen_rank_body_5"],
+  "failure_reason": "static check rejects the 'rank' template: forbidden access .append (the template itself uses .append)"},
+ "creator_fresh_fixture": {"how": "case_creator on its own fresh trading fixture (runs 1-3 shared a fixture where the risk case had already paused every promising strategy, so evolve had nothing to mutate)",
+  "result": "pass: 5 mutations in 6 evolve runs, each changes exactly one thing vs its parent"},
+ "inactivity_detection": {"how": "run 2 read the manager on a planning simulation that deletes the tasks table each step (every agent looked disconnected: harness artifact, invalid). Run 4 uses a planted history",
+  "result": "agent active yesterday not flagged; agent idle 8 days flagged 'no task for 7 days'; 33/33 agents whose kinds were never submitted flagged 'disconnected'"}}

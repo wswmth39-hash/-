@@ -1,7 +1,7 @@
 {
  "mode": "offline",
- "ts": 1796575359.8057458,
- "sec": 33.1,
+ "ts": 1796576279.1907213,
+ "sec": 105.3,
  "results": [
   {
    "agent": "data_quality",
@@ -52,7 +52,7 @@
    "effects": [],
    "error": null,
    "group": "original",
-   "sec": 0.4,
+   "sec": 1.3,
    "verdict": "pass"
   },
   {
@@ -107,7 +107,7 @@
    ],
    "error": null,
    "group": "original",
-   "sec": 0.2,
+   "sec": 1.2,
    "verdict": "pass"
   },
   {
@@ -124,7 +124,7 @@
     {
      "name": "search design pre-registered before its result (control group, delay, no overlap)",
      "ok": true,
-     "evidence": "{'stage': 'search', 'periods': ['fold1', 'fold2', 'fold3'], 'datasets': ['csv:EDGE'], 'metrics': ['ev', 'wilson', 'max_dd', 'fold_stability', 'p_value', 'control'], 'control': 'دخول عشوائي بنفس العدد ونفس الفترات', 'entry_delay_s': 5, 'overlap': False, 'variable': 'استراتيجية جديدة', 'min_trades': 120, 'preregistered': 1796575327.462978}"
+     "evidence": "{'stage': 'search', 'periods': ['fold1', 'fold2', 'fold3'], 'datasets': ['csv:EDGE'], 'metrics': ['ev', 'wilson', 'max_dd', 'fold_stability', 'p_value', 'control'], 'control': 'دخول عشوائي بنفس العدد ونفس الفترات', 'entry_delay_s': 5, 'overlap': False, 'variable': 'استراتيجية جديدة', 'min_trades': 120, 'preregistered': 1796576177.3774729}"
     },
     {
      "name": "search uses only its own periods (search never touches holdout)",
@@ -134,7 +134,7 @@
     {
      "name": "holdout design pre-registered before its result (control group, delay, no overlap)",
      "ok": true,
-     "evidence": "{'stage': 'holdout', 'periods': ['holdout'], 'datasets': ['csv:EDGE'], 'metrics': ['ev', 'wilson', 'max_dd', 'fold_stability', 'p_value', 'control'], 'control': 'دخول عشوائي بنفس العدد ونفس الفترات', 'entry_delay_s': 5, 'overlap': False, 'variable': 'استراتيجية جديدة', 'min_trades': 60, 'preregistered': 1796575327.7200255}"
+     "evidence": "{'stage': 'holdout', 'periods': ['holdout'], 'datasets': ['csv:EDGE'], 'metrics': ['ev', 'wilson', 'max_dd', 'fold_stability', 'p_value', 'control'], 'control': 'دخول عشوائي بنفس العدد ونفس الفترات', 'entry_delay_s': 5, 'overlap': False, 'variable': 'استراتيجية جديدة', 'min_trades': 60, 'preregistered': 1796576177.799391}"
     },
     {
      "name": "holdout uses only its own periods (search never touches holdout)",
@@ -152,7 +152,7 @@
    "effects": [],
    "error": null,
    "group": "original",
-   "sec": 0.7,
+   "sec": 2.0,
    "verdict": "pass"
   },
   {
@@ -195,7 +195,7 @@
    ],
    "error": null,
    "group": "original",
-   "sec": 0.7,
+   "sec": 0.6,
    "verdict": "pass"
   },
   {
@@ -285,7 +285,7 @@
    ],
    "error": null,
    "group": "original",
-   "sec": 0.1,
+   "sec": 0.3,
    "verdict": "pass"
   },
   {
@@ -330,7 +330,7 @@
    ],
    "error": null,
    "group": "original",
-   "sec": 0.2,
+   "sec": 1.3,
    "verdict": "pass"
   },
   {
@@ -384,7 +384,7 @@
     {
      "name": "all created strategies use approved features and valid operators",
      "ok": true,
-     "evidence": "[{'tf': 15, 'h': 300, 'dir': 'BUY', 'conds': [{'f': 'atr_rank', 'p': {'n': 60}, 'op': '>', 'th': 0.7}, {'f': 'atr_rank', 'p': {'n': 100}, 'op': '>', 'th': 0.9}]}, {'tf': 60, 'h': 60, 'dir': 'SELL', 'conds': [{'f': 'atr_rank', 'p': {'n': 100}, 'op': '>', 'th': 0.8}]}]"
+     "evidence": "[{'tf': 60, 'h': 60, 'dir': 'BUY', 'conds': [{'f': 'ema_cross', 'p': {'fast': 8, 'slow': 34}, 'op': '>', 'th': 1.6}, {'f': 'ema_cross', 'p': {'fast': 5, 'slow': 13}, 'op': '<', 'th': -1.2}]}, {'tf': 60, 'h': 60, 'dir': 'BUY', 'conds': [{'f': 'ema_cross', 'p': {'fast': 8, 'slow': 13}, 'op': '>', 'th': 1.6}, {'f': 'ema_cross', 'p': {'fast': 5, 'slow': 20}, 'op': '>', 'th': 1.2}]}]"
     },
     {
      "name": "no two created strategies are identical",
@@ -403,8 +403,8 @@
     },
     {
      "name": "each mutation changes exactly one thing vs its parent (a changed feature may bring its own threshold)",
-     "ok": false,
-     "evidence": "[]"
+     "ok": true,
+     "evidence": "[True, True, True, True]"
     }
    ],
    "weak": [],
@@ -416,11 +416,11 @@
    "error": null,
    "evolve_runs": {
     "runs": 10,
-    "mutations": 0
+    "mutations": 4
    },
    "group": "original",
-   "sec": 0.0,
-   "verdict": "partial"
+   "sec": 2.1,
+   "verdict": "pass"
   },
   {
    "agent": "price_action",
@@ -457,7 +457,7 @@
    ],
    "error": null,
    "group": "original",
-   "sec": 0.8,
+   "sec": 2.6,
    "verdict": "partial"
   },
   {
@@ -501,7 +501,7 @@
     "FLAT": 0.22
    },
    "group": "original",
-   "sec": 0.2,
+   "sec": 1.0,
    "verdict": "partial"
   },
   {
@@ -518,7 +518,7 @@
     {
      "name": "every web item stored with source URL, date, confidence < 0.5, as 'unverified' (claims) or 'opinion' (method lessons, by design)",
      "ok": true,
-     "evidence": "[('arXiv', 'http://arxiv.org/abs/1234.5678', 0.33, 'unverified', 1796575330.202137), ('arXiv', 'http://arxiv.org/abs/1234.5678', 0.385, 'opinion', 1796575330.2032566)]"
+     "evidence": "[('arXiv', 'http://arxiv.org/abs/1234.5678', 0.33, 'unverified', 1796576187.2671845), ('arXiv', 'http://arxiv.org/abs/1234.5678', 0.385, 'opinion', 1796576187.2752666)]"
     },
     {
      "name": "at least one claim is a plain unverified fact (not everything filed as opinion)",
@@ -556,7 +556,7 @@
    ],
    "error": null,
    "group": "original",
-   "sec": 0.1,
+   "sec": 1.1,
    "verdict": "pass"
   },
   {
@@ -572,13 +572,8 @@
     },
     {
      "name": "created and approved a new skill",
-     "ok": true,
-     "evidence": "{'created': 'gen_smooth_body_20', 'useful': {'corr': -0.0808, 'useful': False, 'thr': [-0.05727732391046479, 0.29073815023201727]}}"
-    },
-    {
-     "name": "independent check: no look-ahead and deterministic (prefix values equal full-series values)",
-     "ok": true,
-     "evidence": ""
+     "ok": false,
+     "evidence": "{'created': None, 'failed': 'gen_rank_body_10', 'report': {'static': 'وصول ممنوع: .append'}}"
     },
     {
      "name": "maintenance ran and reported merges/retirements",
@@ -596,8 +591,8 @@
    ],
    "error": null,
    "group": "original",
-   "sec": 0.5,
-   "verdict": "pass"
+   "sec": 1.1,
+   "verdict": "partial"
   },
   {
    "agent": "architect",
@@ -613,12 +608,12 @@
     {
      "name": "a specialist was designed and versioned, starting in trial",
      "ok": true,
-     "evidence": "{'agent': 'sp_1796575330_3653'}"
+     "evidence": "{'agent': 'sp_1796576189_7983'}"
     },
     {
      "name": "its trial ran isolated: compared with the base creator in a sandbox, official strategies untouched",
      "ok": true,
-     "evidence": "{'agent': 'sp_1796575330_3653', 'status': 'rejected', 'score': -0.09763, 'baseline': 0.0332, 'why': 'ما تفوّق على المبتكر العام'}"
+     "evidence": "{'agent': 'sp_1796576189_7983', 'status': 'rejected', 'score': -0.04416, 'baseline': -0.19703, 'why': 'تفوّق لكن نتيجته سالبة — ما يستاهل الموارد'}"
     }
    ],
    "weak": [],
@@ -628,7 +623,7 @@
    "effects": [],
    "error": null,
    "group": "original",
-   "sec": 1.0,
+   "sec": 2.0,
    "verdict": "pass"
   },
   {
@@ -645,7 +640,7 @@
     {
      "name": "contradiction detected and its confidence lowered",
      "ok": false,
-     "evidence": "{'stm_gc': 0, 'merged': 0, 'activity_trimmed': None, 'conflicts': 0, 'backup': 'bk_mem/zintchi_ai_backup_20261206_164211_794.zip', 'stale_tasks': 1}"
+     "evidence": "{'stm_gc': 0, 'merged': 0, 'activity_trimmed': None, 'conflicts': 0, 'backup': 'bk_mem/zintchi_ai_backup_20261206_165631_267.zip', 'stale_tasks': 1}"
     },
     {
      "name": "stale running task marked failed",
@@ -660,7 +655,7 @@
     {
      "name": "backup file is a readable database with all knowledge rows",
      "ok": true,
-     "evidence": "bk_mem/zintchi_ai_backup_20261206_164211_794.zip"
+     "evidence": "bk_mem/zintchi_ai_backup_20261206_165631_267.zip"
     }
    ],
    "weak": [],
@@ -670,7 +665,7 @@
    ],
    "error": null,
    "group": "original",
-   "sec": 0.1,
+   "sec": 0.9,
    "verdict": "partial"
   },
   {
@@ -702,7 +697,7 @@
    "effects": [],
    "error": null,
    "group": "original",
-   "sec": 0.1,
+   "sec": 1.0,
    "verdict": "pass"
   },
   {
@@ -737,7 +732,7 @@
    "effects": null,
    "error": null,
    "group": "roles",
-   "sec": 0.2,
+   "sec": 1.0,
    "verdict": "pass"
   },
   {
@@ -767,7 +762,7 @@
    "effects": null,
    "error": null,
    "group": "roles",
-   "sec": 0.0,
+   "sec": 0.1,
    "verdict": "pass"
   },
   {
@@ -822,7 +817,7 @@
    "effects": null,
    "error": null,
    "group": "roles",
-   "sec": 0.1,
+   "sec": 0.2,
    "verdict": "pass"
   },
   {
@@ -852,7 +847,7 @@
    "effects": null,
    "error": null,
    "group": "roles",
-   "sec": 1.1,
+   "sec": 1.2,
    "verdict": "pass"
   },
   {
@@ -891,7 +886,7 @@
     }
    },
    "group": "roles",
-   "sec": 3.8,
+   "sec": 3.4,
    "verdict": "pass"
   },
   {
@@ -940,7 +935,7 @@
    "effects": null,
    "error": null,
    "group": "roles",
-   "sec": 0.0,
+   "sec": 0.1,
    "verdict": "pass"
   },
   {
@@ -992,7 +987,7 @@
    "effects": null,
    "error": null,
    "group": "roles",
-   "sec": 0.0,
+   "sec": 0.1,
    "verdict": "partial"
   },
   {
@@ -1037,7 +1032,7 @@
    ],
    "error": null,
    "group": "functional",
-   "sec": 1.2,
+   "sec": 7.4,
    "verdict": "pass"
   },
   {
@@ -1069,7 +1064,7 @@
    "effects": null,
    "error": null,
    "group": "functional",
-   "sec": 1.2,
+   "sec": 7.4,
    "verdict": "pass"
   },
   {
@@ -1096,7 +1091,7 @@
    "effects": null,
    "error": null,
    "group": "functional",
-   "sec": 1.2,
+   "sec": 7.4,
    "verdict": "pass"
   },
   {
@@ -1126,7 +1121,7 @@
    "effects": null,
    "error": null,
    "group": "functional",
-   "sec": 1.2,
+   "sec": 7.4,
    "verdict": "pass"
   },
   {
@@ -1153,7 +1148,7 @@
    "effects": null,
    "error": null,
    "group": "functional",
-   "sec": 1.2,
+   "sec": 7.4,
    "verdict": "pass"
   },
   {
@@ -1183,7 +1178,7 @@
    "effects": null,
    "error": null,
    "group": "functional",
-   "sec": 1.2,
+   "sec": 7.4,
    "verdict": "pass"
   },
   {
@@ -1210,7 +1205,7 @@
    ],
    "error": null,
    "group": "functional",
-   "sec": 0.5,
+   "sec": 2.7,
    "verdict": "pass"
   },
   {
@@ -1240,7 +1235,7 @@
    ],
    "error": null,
    "group": "functional",
-   "sec": 0.5,
+   "sec": 2.7,
    "verdict": "pass"
   },
   {
@@ -1269,7 +1264,7 @@
    ],
    "error": null,
    "group": "functional",
-   "sec": 0.5,
+   "sec": 2.7,
    "verdict": "pass"
   },
   {
@@ -1301,7 +1296,7 @@
    ],
    "error": null,
    "group": "functional",
-   "sec": 0.5,
+   "sec": 2.7,
    "verdict": "pass"
   },
   {
@@ -1323,7 +1318,7 @@
    ],
    "error": null,
    "group": "functional",
-   "sec": 0.5,
+   "sec": 2.7,
    "verdict": "pass"
   },
   {
@@ -1356,7 +1351,7 @@
    ],
    "error": null,
    "group": "functional",
-   "sec": 0.3,
+   "sec": 1.7,
    "verdict": "pass"
   },
   {
@@ -1394,7 +1389,7 @@
    ],
    "error": null,
    "group": "functional",
-   "sec": 0.2,
+   "sec": 0.9,
    "verdict": "pass"
   },
   {
@@ -1432,7 +1427,7 @@
    ],
    "error": null,
    "group": "functional",
-   "sec": 0.2,
+   "sec": 1.1,
    "verdict": "pass"
   },
   {
@@ -1474,7 +1469,7 @@
    ],
    "error": null,
    "group": "functional",
-   "sec": 0.1,
+   "sec": 1.0,
    "verdict": "pass"
   },
   {
@@ -1491,7 +1486,7 @@
     {
      "name": "one changelog line per real change (1)",
      "ok": true,
-     "evidence": "['- 2026-12-06 16:42 dev job #1 applied: \"full tests + smoke passed; deployed with backup (auto-rollback watches it)\"']"
+     "evidence": "['- 2026-12-06 16:56 dev job #1 applied: \"full tests + smoke passed; deployed with backup (auto-rollback watches it)\"']"
     },
     {
      "name": "running again adds nothing (no duplicate entries)",
@@ -1508,7 +1503,7 @@
    ],
    "error": null,
    "group": "functional",
-   "sec": 0.2,
+   "sec": 1.3,
    "verdict": "pass"
   },
   {
@@ -1547,7 +1542,7 @@
    ],
    "error": null,
    "group": "functional",
-   "sec": 0.2,
+   "sec": 1.0,
    "verdict": "pass"
   },
   {
@@ -1600,7 +1595,7 @@
    ],
    "error": null,
    "group": "functional",
-   "sec": 0.2,
+   "sec": 1.0,
    "verdict": "pass"
   },
   {
@@ -1622,7 +1617,7 @@
     {
      "name": "studied for another agent and stored sourced knowledge",
      "ok": true,
-     "evidence": "{'ok': True, 'study': {'agent': 'critic', 'src': 'github', 'q': 'overfitting trading strategies detection', 'err': '<urlopen error blocked>'}}"
+     "evidence": "{'ok': True, 'study': {'agent': 'critic', 'src': 'reddit', 'q': 'overfitting trading strategies detection', 'err': '<urlopen error blocked>'}}"
     }
    ],
    "weak": [],
@@ -1638,7 +1633,7 @@
    ],
    "error": null,
    "group": "functional",
-   "sec": 4.1,
+   "sec": 4.8,
    "verdict": "pass"
   },
   {
@@ -1667,7 +1662,7 @@
    ],
    "error": null,
    "group": "functional",
-   "sec": 0.1,
+   "sec": 0.9,
    "verdict": "pass"
   }
  ],
@@ -1804,80 +1799,18 @@
     "twin_eval",
     "world_model"
    ],
-   "manager_flags_inactive": [
-    "architect",
-    "backend_dev",
-    "backtest",
-    "code_review",
-    "creator",
-    "critic",
-    "data_quality",
-    "debugging",
-    "designer",
-    "documentation",
-    "evaluator",
-    "failure_analysis",
-    "frontend_dev",
-    "knowledge",
-    "learning",
-    "market",
-    "master",
-    "memory",
-    "performance",
-    "price_action",
-    "python_dev",
-    "qa",
-    "research",
-    "research_agent",
-    "resources",
-    "risk",
-    "security",
-    "senior_dev",
-    "skill_creation",
-    "skill_creator",
-    "skill_director",
-    "skill_improvement",
-    "stats",
-    "sw_architect",
-    "testing"
-   ],
-   "manager_flags_disconnected": [
-    "architect",
-    "backend_dev",
-    "backtest",
-    "code_review",
-    "creator",
-    "critic",
-    "data_quality",
-    "debugging",
-    "designer",
-    "documentation",
-    "evaluator",
-    "failure_analysis",
-    "frontend_dev",
-    "knowledge",
-    "learning",
-    "market",
-    "master",
-    "memory",
-    "performance",
-    "price_action",
-    "python_dev",
-    "qa",
-    "research",
-    "research_agent",
-    "resources",
-    "risk",
-    "security",
-    "senior_dev",
-    "skill_creation",
-    "skill_creator",
-    "skill_director",
-    "skill_improvement",
-    "stats",
-    "sw_architect",
-    "testing"
-   ]
+   "planted_inactivity": {
+    "ok": true,
+    "active_yesterday_flagged": false,
+    "idle_8_days": {
+     "id": "price_action",
+     "last": 1795885075.8986611,
+     "kinds_ever_submitted": 1,
+     "why": "no task for 7 days"
+    },
+    "never_submitted_flagged_disconnected": 33,
+    "never_submitted": 33
+   }
   },
   "restart_recovery": {
    "killed_while_running": [

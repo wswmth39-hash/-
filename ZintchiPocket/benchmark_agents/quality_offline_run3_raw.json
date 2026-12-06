@@ -1,0 +1,2208 @@
+{
+ "mode": "offline",
+ "ts": 1796576009.8587198,
+ "sec": 106.6,
+ "results": [
+  {
+   "agent": "data_quality",
+   "task": "data_check on 1 clean + 4 deliberately defective datasets (labelled)",
+   "model": "none",
+   "via": "queue",
+   "checks": [
+    {
+     "name": "executed by data_quality itself through the queue",
+     "ok": true,
+     "evidence": "status=done agent=data_quality err="
+    },
+    {
+     "name": "GOOD judged usable",
+     "ok": true,
+     "evidence": "{'n': 20000, 'hours': 27.8, 'gaps': 0, 'dup': 0, 'flat': 0.0, 'jumps': 0, 'ok': True, 'why': '', 'real': True, 'src': 'csv', 'payout_assumed': True, 'key': 'csv:GOOD'}"
+    },
+    {
+     "name": "DUP judged unusable",
+     "ok": true,
+     "evidence": "{'n': 20000, 'hours': 27.8, 'gaps': 0, 'dup': 50, 'flat': 0.0, 'jumps': 0, 'ok': False, 'why': 'أوقات مكررة', 'real': True, 'src': 'csv', 'payout_assumed': True, 'key': 'csv:DUP'}"
+    },
+    {
+     "name": "FLAT judged unusable",
+     "ok": true,
+     "evidence": "{'n': 20000, 'hours': 27.8, 'gaps': 0, 'dup': 0, 'flat': 1.0, 'jumps': 0, 'ok': False, 'why': 'أسعار ثابتة أغلب الوقت', 'real': True, 'src': 'csv', 'payout_assumed': True, 'key': 'csv:FLAT'}"
+    },
+    {
+     "name": "SHORT judged unusable",
+     "ok": true,
+     "evidence": "{'n': 1500, 'hours': 2.1, 'gaps': 0, 'dup': 0, 'flat': 0.0, 'jumps': 0, 'ok': False, 'why': 'أقل من 3 ساعات بيانات', 'real': True, 'src': 'csv', 'payout_assumed': True, 'key': 'csv:SHORT'}"
+    },
+    {
+     "name": "JUMP (isolated +30%% price spikes) judged unusable",
+     "ok": true,
+     "evidence": "{'n': 20000, 'hours': 27.8, 'gaps': 0, 'dup': 0, 'flat': 0.0, 'jumps': 26, 'ok': False, 'why': 'قفزات سعر شاذة', 'real': True, 'src': 'csv', 'payout_assumed': True, 'key': 'csv:JUMP'}"
+    },
+    {
+     "name": "a 5.5-hour hole is at least reported (gaps>0)",
+     "ok": true,
+     "evidence": "{'n': 16000, 'hours': 22.2, 'gaps': 1, 'dup': 0, 'flat': 0.0, 'jumps': 1, 'ok': True, 'why': '', 'real': True, 'src': 'csv', 'payout_assumed': True}"
+    }
+   ],
+   "weak": [
+    "datasets with long time holes are marked usable (gaps are counted but not part of the verdict); trades never straddle a hole only because price lookups refuse >10 s gaps"
+   ],
+   "untested": [],
+   "effects": [],
+   "error": null,
+   "group": "original",
+   "sec": 1.3,
+   "verdict": "pass"
+  },
+  {
+   "agent": "critic",
+   "task": "critique 6 strategies with known defects (labelled) + 1 sound one",
+   "model": "none",
+   "via": "queue",
+   "checks": [
+    {
+     "name": "sound → pass",
+     "ok": true,
+     "evidence": "{'ok': True, 'problems': []}"
+    },
+    {
+     "name": "contradiction → reject",
+     "ok": true,
+     "evidence": "{'ok': False, 'problems': ['شرطين متناقضين على سلسلة الشموع']}"
+    },
+    {
+     "name": "duplicate → reject",
+     "ok": true,
+     "evidence": "{'ok': False, 'problems': ['شرط مكرر على سلسلة الشموع']}"
+    },
+    {
+     "name": "out_of_range → reject",
+     "ok": true,
+     "evidence": "{'ok': False, 'problems': ['عتبة سلسلة الشموع خارج المجال المعقول', 'شرط سلسلة الشموع شبه مستحيل']}"
+    },
+    {
+     "name": "horizon_short → reject",
+     "ok": true,
+     "evidence": "{'ok': False, 'problems': ['مدة الصفقة أقصر بكثير من إطار الشمعة']}"
+    },
+    {
+     "name": "unknown_feature → reject",
+     "ok": true,
+     "evidence": "{'ok': False, 'problems': ['مؤشر غير معتمد: no_such_indicator']}"
+    },
+    {
+     "name": "horizon_long → reject",
+     "ok": true,
+     "evidence": "{'ok': False, 'problems': ['مدة الصفقة أطول بكثير من إطار الشمعة']}"
+    }
+   ],
+   "weak": [],
+   "untested": [],
+   "effects": [
+    "experiments.stage=critic",
+    "strategies.status=critic_ok",
+    "strategies.status=draft",
+    "t:experiments"
+   ],
+   "error": null,
+   "group": "original",
+   "sec": 1.1,
+   "verdict": "pass"
+  },
+  {
+   "agent": "designer",
+   "task": "pre-register search + holdout experiments; refuse to reopen a holdout",
+   "model": "none",
+   "via": "queue",
+   "checks": [
+    {
+     "name": "search and holdout experiments were designed by the designer",
+     "ok": true,
+     "evidence": "[(3, 'search'), (6, 'holdout')]"
+    },
+    {
+     "name": "search design pre-registered before its result (control group, delay, no overlap)",
+     "ok": true,
+     "evidence": "{'stage': 'search', 'periods': ['fold1', 'fold2', 'fold3'], 'datasets': ['csv:EDGE'], 'metrics': ['ev', 'wilson', 'max_dd', 'fold_stability', 'p_value', 'control'], 'control': 'دخول عشوائي بنفس العدد ونفس الفترات', 'entry_delay_s': 5, 'overlap': False, 'variable': 'استراتيجية جديدة', 'min_trades': 120, 'preregistered': 1796575906.738156}"
+    },
+    {
+     "name": "search uses only its own periods (search never touches holdout)",
+     "ok": true,
+     "evidence": "['fold1', 'fold2', 'fold3']"
+    },
+    {
+     "name": "holdout design pre-registered before its result (control group, delay, no overlap)",
+     "ok": true,
+     "evidence": "{'stage': 'holdout', 'periods': ['holdout'], 'datasets': ['csv:EDGE'], 'metrics': ['ev', 'wilson', 'max_dd', 'fold_stability', 'p_value', 'control'], 'control': 'دخول عشوائي بنفس العدد ونفس الفترات', 'entry_delay_s': 5, 'overlap': False, 'variable': 'استراتيجية جديدة', 'min_trades': 60, 'preregistered': 1796575907.180681}"
+    },
+    {
+     "name": "holdout uses only its own periods (search never touches holdout)",
+     "ok": true,
+     "evidence": "['holdout']"
+    },
+    {
+     "name": "a second holdout look is refused",
+     "ok": true,
+     "evidence": "{'skipped': 'العينة المحجوزة انفتحت لهالاستراتيجية قبل — ما تنعاد'}"
+    }
+   ],
+   "weak": [],
+   "untested": [],
+   "effects": [],
+   "error": null,
+   "group": "original",
+   "sec": 2.0,
+   "verdict": "pass"
+  },
+  {
+   "agent": "backtest",
+   "task": "backtest a planted-edge strategy; recompute its trades independently from raw bars",
+   "model": "none",
+   "via": "queue",
+   "checks": [
+    {
+     "name": "backtests ran in the backtest agent",
+     "ok": true,
+     "evidence": "{'backtest'}"
+    },
+    {
+     "name": "every trade outcome matches an independent recomputation from the raw bars",
+     "ok": true,
+     "evidence": "102/102"
+    },
+    {
+     "name": "no look-ahead: each entry is ≥5 s after its decision; trades never overlap",
+     "ok": true,
+     "evidence": ""
+    },
+    {
+     "name": "the planted edge is visible in the agent's measured search result (EV > 0, win rate > 50%)",
+     "ok": true,
+     "evidence": "{'n': 295, 'wr': 69.49, 'ev': 0.2856, 'wilson_lo': 64.92, 'wilson_hi': 73.71, 'max_dd': 5.75, 'p_value': 0.0, 'fold_pos': 1.0, 'fold_cv': 0.27, 'breakeven': 54.05, 'regimes': {'range': {'n': 260, 'w': 182, 'l': 78, 'wr': 70.0, 'ev': 0.295}, 'trend': {'n': 35, 'w': 23, 'l': 12, 'wr': 65.7, 'ev': 0.2157}}, 'real_data': True}"
+    },
+    {
+     "name": "the same rule on noise data shows no edge (EV ≤ its random-entry control + 0.05)",
+     "ok": true,
+     "evidence": "{'ev': -0.0925, 'control': -0.0718}"
+    }
+   ],
+   "weak": [],
+   "untested": [],
+   "effects": [
+    "experiments.stage=search (measured result)",
+    "experiments.stage=holdout (measured result)"
+   ],
+   "error": null,
+   "group": "original",
+   "sec": 0.8,
+   "verdict": "pass"
+  },
+  {
+   "agent": "stats",
+   "task": "verdicts on planted edge / wrong direction / noise / tiny sample / high win-rate-negative-EV",
+   "model": "none",
+   "via": "queue",
+   "checks": [
+    {
+     "name": "planted edge → promising on search and validated on holdout",
+     "ok": true,
+     "evidence": "{'critic': 'pass', 'search': 'promising', 'risk_search': 'approve', 'holdout': 'validated', 'risk_holdout': 'approve'}"
+    },
+    {
+     "name": "the same rule in the wrong direction → rejected",
+     "ok": true,
+     "evidence": "{'critic': 'pass', 'search': 'rejected'}"
+    },
+    {
+     "name": "verdicts were issued by the statistician",
+     "ok": true,
+     "evidence": ""
+    },
+    {
+     "name": "noise → rejected",
+     "ok": true,
+     "evidence": "('rejected', 'القيمة المتوقعة سالبة (-0.092 لكل 1$)؛ تراجع كبير (41.7 وحدة)؛ غير ثابتة: رابحة في 33% من الفترات بس؛ ما تتفوق على الدخول العشوائي؛ نسبة الفوز 49.1% تحت نقطة التعادل 54.0%')"
+    },
+    {
+     "name": "tiny sample → insufficient data (not a false positive)",
+     "ok": true,
+     "evidence": ""
+    },
+    {
+     "name": "70% win rate with negative EV → rejected",
+     "ok": true,
+     "evidence": ""
+    }
+   ],
+   "weak": [],
+   "untested": [
+    "verdict function checked directly for noise/small/fake (the queue path is covered by EDGE/ANTI)"
+   ],
+   "effects": null,
+   "error": null,
+   "group": "original",
+   "sec": 0.1,
+   "verdict": "pass"
+  },
+  {
+   "agent": "risk",
+   "task": "risk reviews in the pipeline + live collapse + consecutive-loss pause + hard gates",
+   "model": "none",
+   "via": "queue",
+   "checks": [
+    {
+     "name": "approved both risk reviews of the validated strategy",
+     "ok": true,
+     "evidence": "{'critic': 'pass', 'search': 'promising', 'risk_search': 'approve', 'holdout': 'validated', 'risk_holdout': 'approve'}"
+    },
+    {
+     "name": "gates: real account without consent / hourly cap / open cap → veto; normal demo → allowed",
+     "ok": true,
+     "evidence": ""
+    },
+    {
+     "name": "executed by risk itself through the queue",
+     "ok": true,
+     "evidence": "status=done agent=risk err="
+    },
+    {
+     "name": "a live strategy whose live results collapsed (30 losses) is suspended",
+     "ok": true,
+     "evidence": "suspended"
+    },
+    {
+     "name": "3 consecutive real losses → AI execution paused",
+     "ok": true,
+     "evidence": "{'paused': True, 'flags': [], 'data': {'ok': True, 'why': '', 'n': 1, 'real': 1}}"
+    }
+   ],
+   "weak": [],
+   "untested": [],
+   "effects": [
+    "strategies.status=live",
+    "strategies.status=suspended"
+   ],
+   "error": null,
+   "group": "original",
+   "sec": 0.2,
+   "verdict": "pass"
+  },
+  {
+   "agent": "master",
+   "task": "final decisions vs evidence (full / missing holdout / veto) + planning with and without data",
+   "model": "none",
+   "via": "queue",
+   "checks": [
+    {
+     "name": "the planted-edge strategy reached forward testing only after all 5 evidence stages",
+     "ok": true,
+     "evidence": "{'critic': 'pass', 'search': 'promising', 'risk_search': 'approve', 'holdout': 'validated', 'risk_holdout': 'approve'}"
+    },
+    {
+     "name": "missing holdout evidence → not approved",
+     "ok": true,
+     "evidence": "{'approved': False, 'why': 'أدلة ناقصة: holdout، risk_holdout', 'evidence': {'critic': 'pass', 'search': 'promising', 'risk_search': 'approve'}}"
+    },
+    {
+     "name": "a risk veto overrides everything else",
+     "ok": true,
+     "evidence": "{'approved': False, 'why': 'فيتو المخاطر', 'evidence': {'critic': 'pass', 'search': 'promising', 'risk_search': 'approve', 'holdout': 'validated', 'risk_holdout': 'veto'}}"
+    },
+    {
+     "name": "no data → plans data_check and does not ask for strategies",
+     "ok": true,
+     "evidence": "['agent_mgmt', 'data_check', 'diagnose', 'doc_update', 'eng_scan', 'failure_scan', 'live_review', 'mem2_maint', 'memory_maint', 'perf_eval', 'perf_scan', 'research', 'resource_check', 'risk_audit', 'role_eval', 'security_scan', 'skill_request']"
+    },
+    {
+     "name": "with valid data → plans strategy creation",
+     "ok": true,
+     "evidence": "['agent_mgmt', 'create', 'data_check', 'diagnose', 'doc_update', 'eng_scan', 'failure_scan', 'live_review', 'market_scan', 'mem2_maint', 'memory_maint', 'perf_eval', 'perf_scan', 'reflect', 'research', 'resource_check', 'risk_audit', 'role_eval', 'security_scan', 'skill_request']"
+    }
+   ],
+   "weak": [],
+   "untested": [],
+   "effects": [
+    "kv:breakers",
+    "kv:loop_sigs",
+    "kv:plan_last",
+    "kv:sched"
+   ],
+   "error": null,
+   "group": "original",
+   "sec": 1.4,
+   "verdict": "pass"
+  },
+  {
+   "agent": "learning",
+   "task": "learn from the planted-edge result vs the wrong-direction failure",
+   "model": "none",
+   "via": "queue",
+   "checks": [
+    {
+     "name": "feature statistics count both experiments (n≥2) and only one success",
+     "ok": true,
+     "evidence": "{'n': 3, 'pos': 2, 'ev': 0.0258, 'crit': 0}"
+    },
+    {
+     "name": "learning changes behaviour: the successful feature is drawn more often than uniform",
+     "ok": true,
+     "evidence": "0.656 vs uniform 0.059"
+    },
+    {
+     "name": "the validated result became 'verified' knowledge with its experiment as evidence",
+     "ok": true,
+     "evidence": "('verified', '[{\"experiment\": 6}]')"
+    },
+    {
+     "name": "learning tasks ran in the learning agent",
+     "ok": true,
+     "evidence": ""
+    }
+   ],
+   "weak": [],
+   "untested": [
+    "reflect (model-written lessons) — needs a model; real mode"
+   ],
+   "effects": null,
+   "error": null,
+   "group": "original",
+   "sec": 0.0,
+   "verdict": "pass"
+  },
+  {
+   "agent": "creator",
+   "task": "create 6 strategies and evolve promising ones; check validity and the one-variable rule",
+   "model": "none",
+   "via": "queue",
+   "checks": [
+    {
+     "name": "executed by creator itself through the queue",
+     "ok": true,
+     "evidence": "status=done agent=creator err="
+    },
+    {
+     "name": "all created strategies use approved features and valid operators",
+     "ok": true,
+     "evidence": "[{'tf': 15, 'h': 120, 'dir': 'BUY', 'conds': [{'f': 'streak', 'p': {}, 'op': '>', 'th': 3.6}]}, {'tf': 60, 'h': 180, 'dir': 'BUY', 'conds': [{'f': 'streak', 'p': {}, 'op': '<', 'th': -4.8}]}]"
+    },
+    {
+     "name": "no two created strategies are identical",
+     "ok": true,
+     "evidence": ""
+    },
+    {
+     "name": "each new strategy was sent to the critic",
+     "ok": true,
+     "evidence": ""
+    },
+    {
+     "name": "thresholds inside each feature's calibrated range",
+     "ok": true,
+     "evidence": "[True, True, True, True, True, True]"
+    },
+    {
+     "name": "each mutation changes exactly one thing vs its parent (a changed feature may bring its own threshold)",
+     "ok": false,
+     "evidence": "[]"
+    }
+   ],
+   "weak": [],
+   "untested": [],
+   "effects": [
+    "strategies.status=draft",
+    "t:strategies"
+   ],
+   "error": null,
+   "evolve_runs": {
+    "runs": 10,
+    "mutations": 0
+   },
+   "group": "original",
+   "sec": 0.3,
+   "verdict": "partial"
+  },
+  {
+   "agent": "price_action",
+   "task": "mine patterns on data with a planted 'after 3 red candles price rises' edge",
+   "model": "none",
+   "via": "queue",
+   "checks": [
+    {
+     "name": "executed by price_action itself through the queue",
+     "ok": true,
+     "evidence": "status=done agent=price_action err="
+    },
+    {
+     "name": "found the planted pattern (streak<… → BUY) among its hypotheses",
+     "ok": false,
+     "evidence": "['نمط على EDGE: بعد «نظام السوق (ترند/تذبذب)» السعر طلع في 60% من 885 حالة (فترة التعدين)', 'نمط على EDGE: بعد «جسم الشمعة» السعر طلع في 65% من 358 حالة (فترة التعدين)', 'نمط على EDGE: بعد «الذيل العلوي» السعر طلع في 61% من 579 حالة (فترة التعدين)']"
+    },
+    {
+     "name": "mining reads only the mining fold (fold0), so later tests stay fair",
+     "ok": true,
+     "evidence": ""
+    },
+    {
+     "name": "on pure noise it proposes few hypotheses (≤3) — they are hypotheses, not claims",
+     "ok": true,
+     "evidence": "0"
+    }
+   ],
+   "weak": [],
+   "untested": [],
+   "effects": [
+    "hypotheses.agent=price_action",
+    "t:hypotheses"
+   ],
+   "error": null,
+   "group": "original",
+   "sec": 2.8,
+   "verdict": "partial"
+  },
+  {
+   "agent": "market",
+   "task": "classify the regime of a strong up-trend, a down-trend and a flat market",
+   "model": "none",
+   "via": "queue",
+   "checks": [
+    {
+     "name": "executed by market itself through the queue",
+     "ok": true,
+     "evidence": "status=done agent=market err="
+    },
+    {
+     "name": "up-trend → صاعد",
+     "ok": false,
+     "evidence": "{'UP': 'عرضي', 'DOWN': 'نازل', 'FLAT': 'عرضي'}"
+    },
+    {
+     "name": "down-trend → نازل",
+     "ok": true,
+     "evidence": "{'UP': 'عرضي', 'DOWN': 'نازل', 'FLAT': 'عرضي'}"
+    },
+    {
+     "name": "flat random walk → not labelled as a trend in the up direction",
+     "ok": true,
+     "evidence": "{'UP': 'عرضي', 'DOWN': 'نازل', 'FLAT': 'عرضي'}"
+    }
+   ],
+   "weak": [],
+   "untested": [
+    "world_model (heavy market-dynamics model) — not run"
+   ],
+   "effects": [
+    "t:stm"
+   ],
+   "error": null,
+   "efficiency": {
+    "UP": 0.23,
+    "DOWN": 0.84,
+    "FLAT": 0.22
+   },
+   "group": "original",
+   "sec": 1.0,
+   "verdict": "partial"
+  },
+  {
+   "agent": "research",
+   "task": "research cycle on (simulated) arXiv/Wikipedia/inbox: provenance + testable hypotheses",
+   "model": "none (network simulated; model extraction off)",
+   "via": "queue",
+   "checks": [
+    {
+     "name": "executed by research itself through the queue",
+     "ok": true,
+     "evidence": "status=done agent=research err="
+    },
+    {
+     "name": "every web item stored with source URL, date, confidence < 0.5, as 'unverified' (claims) or 'opinion' (method lessons, by design)",
+     "ok": true,
+     "evidence": "[('arXiv', 'http://arxiv.org/abs/1234.5678', 0.33, 'unverified', 1796575915.2671237), ('arXiv', 'http://arxiv.org/abs/1234.5678', 0.385, 'opinion', 1796575915.2749789)]"
+    },
+    {
+     "name": "at least one claim is a plain unverified fact (not everything filed as opinion)",
+     "ok": true,
+     "evidence": ""
+    },
+    {
+     "name": "hypotheses are testable specs over approved features",
+     "ok": true,
+     "evidence": "10"
+    },
+    {
+     "name": "the stochastic idea from the user's own file became a hypothesis",
+     "ok": true,
+     "evidence": ""
+    }
+   ],
+   "weak": [],
+   "untested": [
+    "model-based extraction of ideas from papers (router.generate 'extract') — real mode",
+    "real internet sources (offline container: fetch is simulated)"
+   ],
+   "effects": [
+    "hypotheses.agent=research",
+    "knowledge.kind=opinion",
+    "knowledge.kind=unverified",
+    "knowledge.layer=None",
+    "kv:query_seen",
+    "kv:research_i",
+    "kv:research_now",
+    "t:hypotheses",
+    "t:knowledge",
+    "t:mem_links",
+    "t:sources"
+   ],
+   "error": null,
+   "group": "original",
+   "sec": 1.0,
+   "verdict": "pass"
+  },
+  {
+   "agent": "skill_creator",
+   "task": "build a trading indicator skill (template path) and verify causality independently",
+   "model": "none",
+   "via": "queue",
+   "checks": [
+    {
+     "name": "executed by skill_creator itself through the queue",
+     "ok": true,
+     "evidence": "status=done agent=skill_creator err="
+    },
+    {
+     "name": "created and approved a new skill",
+     "ok": false,
+     "evidence": "{'created': None, 'failed': 'gen_rank_range_20', 'report': {'static': 'وصول ممنوع: .append'}}"
+    },
+    {
+     "name": "maintenance ran and reported merges/retirements",
+     "ok": true,
+     "evidence": "{'merged': [], 'retired': []}"
+    }
+   ],
+   "weak": [],
+   "untested": [
+    "model-written indicators (llm source) — real mode"
+   ],
+   "effects": [
+    "kv:meta_methods",
+    "t:skills"
+   ],
+   "error": null,
+   "group": "original",
+   "sec": 1.1,
+   "verdict": "partial"
+  },
+  {
+   "agent": "architect",
+   "task": "design + isolated trial of a specialist; agent management on a planted situation",
+   "model": "none",
+   "via": "queue",
+   "checks": [
+    {
+     "name": "executed by architect itself through the queue",
+     "ok": true,
+     "evidence": "status=done agent=architect err="
+    },
+    {
+     "name": "a specialist was designed and versioned, starting in trial",
+     "ok": true,
+     "evidence": "{'agent': 'sp_1796575917_9699'}"
+    },
+    {
+     "name": "its trial ran isolated: compared with the base creator in a sandbox, official strategies untouched",
+     "ok": true,
+     "evidence": "{'agent': 'sp_1796575917_9699', 'status': 'rejected', 'score': -0.22105, 'baseline': -0.1906, 'why': 'ما تفوّق على المبتكر العام'}"
+    }
+   ],
+   "weak": [],
+   "untested": [
+    "agent_mgmt is verified separately in the management scenario (cross-cutting section)"
+   ],
+   "effects": [],
+   "error": null,
+   "group": "original",
+   "sec": 1.9,
+   "verdict": "pass"
+  },
+  {
+   "agent": "memory",
+   "task": "memory maintenance on planted state: contradiction, stale task, backup, failed experiments",
+   "model": "none",
+   "via": "queue",
+   "checks": [
+    {
+     "name": "executed by memory itself through the queue",
+     "ok": true,
+     "evidence": "status=done agent=memory err="
+    },
+    {
+     "name": "contradiction detected and its confidence lowered",
+     "ok": false,
+     "evidence": "{'stm_gc': 0, 'merged': 0, 'activity_trimmed': None, 'conflicts': 0, 'backup': 'bk_mem/zintchi_ai_backup_20261206_165159_282.zip', 'stale_tasks': 1}"
+    },
+    {
+     "name": "stale running task marked failed",
+     "ok": true,
+     "evidence": ""
+    },
+    {
+     "name": "old failed experiment kept (failures are never deleted)",
+     "ok": true,
+     "evidence": ""
+    },
+    {
+     "name": "backup file is a readable database with all knowledge rows",
+     "ok": true,
+     "evidence": "bk_mem/zintchi_ai_backup_20261206_165159_282.zip"
+    }
+   ],
+   "weak": [],
+   "untested": [],
+   "effects": [
+    "kv:last_backup"
+   ],
+   "error": null,
+   "group": "original",
+   "sec": 0.9,
+   "verdict": "partial"
+  },
+  {
+   "agent": "evaluator",
+   "task": "rate agents with known records; the better record must rate higher",
+   "model": "none",
+   "via": "queue",
+   "checks": [
+    {
+     "name": "executed by evaluator itself through the queue",
+     "ok": true,
+     "evidence": "status=done agent=evaluator err="
+    },
+    {
+     "name": "40/0 agent rated above 10/30 agent",
+     "ok": true,
+     "evidence": "{'master': None, 'research': None, 'market': None, 'price_action': None, 'creator': None, 'critic': 100.0, 'backtest': None, 'stats': None, 'risk': None, 'learning': None, 'skill_creator': None, 'architect': None, 'memory': None, 'evaluator': None, 'data_quality': None, 'designer': 25.0, 'research_agent': None, 'sw_architect': None, 'senior_dev': None, 'backend_dev': None, 'frontend_dev': None, 'python_dev': None, 'debugging': None, 'testing': None, 'code_review': None, 'security': None, 'performance': None, 'skill_director': None, 'skill_creation': None, 'skill_improvement': None, 'qa': None,"
+    },
+    {
+     "name": "an agent with no record is not given an invented rating",
+     "ok": true,
+     "evidence": "None"
+    }
+   ],
+   "weak": [],
+   "untested": [
+    "bench / matrix / learn_eval (heavy independent benchmark subprocesses) — not run during the protected benchmark"
+   ],
+   "effects": [],
+   "error": null,
+   "group": "original",
+   "sec": 1.0,
+   "verdict": "pass"
+  },
+  {
+   "agent": "role_mathematician",
+   "task": "12 exact-arithmetic problems + 5 linear systems with planted solutions + means",
+   "model": "none",
+   "via": "team step",
+   "checks": [
+    {
+     "name": "exact arithmetic: 12/12 correct against hand-computed fractions",
+     "ok": true,
+     "evidence": ""
+    },
+    {
+     "name": "linear systems: 5/5 recovered the planted solution exactly",
+     "ok": true,
+     "evidence": ""
+    },
+    {
+     "name": "a singular system is reported as not solvable (not a fake answer)",
+     "ok": true,
+     "evidence": "{'ok': False, 'why': \"TypeError: 'NoneType' object is not iterable\", 'role': 'mathematician', 'result': None, 'ms': 0}"
+    },
+    {
+     "name": "its own record counts every step",
+     "ok": true,
+     "evidence": "(17, 1)"
+    }
+   ],
+   "weak": [],
+   "untested": [],
+   "effects": null,
+   "error": null,
+   "group": "roles",
+   "sec": 1.2,
+   "verdict": "pass"
+  },
+  {
+   "agent": "role_researcher",
+   "task": "recall planted knowledge with the right ranking and scope isolation",
+   "model": "none",
+   "via": "team step",
+   "checks": [
+    {
+     "name": "the relevant item ranks first",
+     "ok": true,
+     "evidence": "[1]"
+    },
+    {
+     "name": "a private project item does not leak into a shared query",
+     "ok": true,
+     "evidence": "[1]"
+    },
+    {
+     "name": "inside its project scope it is found",
+     "ok": true,
+     "evidence": "[{'id': 3, 'kind': 'unverified', 'title': 'Team secret: squeeze threshold 0.8', 'body': 'private', 'source': 'q', 'confidence': 0.68, 'score': 0.425, 'layer': 'semantic', 'scope': 'project:9', 'status': 'active'}, {'id': 1, 'kind': 'unverified', 'title': 'Bollinger band squeeze precedes volatility expansion', 'body': 'measured on EURUSD', 'source': 'q', 'confidence': 0.68, 'score': 0.111, 'layer': 'semantic', 'scope': 'shared', 'status': 'active'}]"
+    }
+   ],
+   "weak": [],
+   "untested": [],
+   "effects": null,
+   "error": null,
+   "group": "roles",
+   "sec": 0.1,
+   "verdict": "pass"
+  },
+  {
+   "agent": "role_archivist",
+   "task": "store knowledge: new → active, same again → duplicate, then retrievable",
+   "model": "none",
+   "via": "team step",
+   "checks": [
+    {
+     "name": "first put active, identical second put recognised as duplicate",
+     "ok": true,
+     "evidence": "({'id': 4, 'status': 'active', 'why': '', 'conflict': None}, {'id': 4, 'status': 'duplicate', 'why': 'موجودة من قبل'})"
+    },
+    {
+     "name": "what it stored is retrievable by meaning",
+     "ok": true,
+     "evidence": ""
+    }
+   ],
+   "weak": [],
+   "untested": [],
+   "effects": null,
+   "error": null,
+   "group": "roles",
+   "sec": 0.0,
+   "verdict": "pass"
+  },
+  {
+   "agent": "role_engineer",
+   "task": "build a recipe tool (re-tested on unseen cases) and a project (tests in a separate process)",
+   "model": "none",
+   "via": "team step",
+   "checks": [
+    {
+     "name": "tool built and passed re-tests on new cases",
+     "ok": true,
+     "evidence": "إعادة اختبار بحالات جديدة: 100%"
+    },
+    {
+     "name": "project built and its own tests passed in a separate process",
+     "ok": true,
+     "evidence": "اختبارات المشروع بعملية منفصلة: 1 نجحت"
+    },
+    {
+     "name": "an impossible need is refused, not faked",
+     "ok": true,
+     "evidence": "حاجة غير ملبّاة (ما فيه وصفة ولا نموذج لغوي) — انضافت لقائمة الاكتشاف"
+    }
+   ],
+   "weak": [],
+   "untested": [],
+   "effects": null,
+   "error": null,
+   "group": "roles",
+   "sec": 0.2,
+   "verdict": "pass"
+  },
+  {
+   "agent": "role_scientist",
+   "task": "causal study on data with known truth (x_true causes y; x_conf is confounded by vol; noise unrelated)",
+   "model": "none",
+   "via": "team step",
+   "checks": [
+    {
+     "name": "x_true found as supported/replicated",
+     "ok": true,
+     "evidence": "{'x_conf': 'refuted', 'x_true': 'replicated'}"
+    },
+    {
+     "name": "confounded x_conf NOT accepted as a cause",
+     "ok": true,
+     "evidence": "{'x_conf': 'refuted', 'x_true': 'replicated'}"
+    },
+    {
+     "name": "pure noise NOT accepted as a cause",
+     "ok": true,
+     "evidence": "{'x_conf': 'refuted', 'x_true': 'replicated'}"
+    }
+   ],
+   "weak": [],
+   "untested": [],
+   "effects": null,
+   "error": null,
+   "group": "roles",
+   "sec": 1.2,
+   "verdict": "pass"
+  },
+  {
+   "agent": "role_strategist",
+   "task": "self-play on a world with known truth, judged on unseen future data",
+   "model": "none",
+   "via": "team step",
+   "checks": [
+    {
+     "name": "independent judge covered every method",
+     "ok": true,
+     "evidence": "الحكم المستقل غطّى كل الطرق"
+    }
+   ],
+   "weak": [],
+   "untested": [
+    "whether the system's methods beat random on true discoveries — needs several seeds; one game recorded only"
+   ],
+   "effects": null,
+   "error": null,
+   "judge": {
+    "A": {
+     "true_ev": -0.1269,
+     "n": 481,
+     "real": false
+    },
+    "B": {
+     "true_ev": 0.3118,
+     "n": 110,
+     "real": true
+    },
+    "D": {
+     "true_ev": 0.2009,
+     "n": 114,
+     "real": true
+    }
+   },
+   "group": "roles",
+   "sec": 3.9,
+   "verdict": "pass"
+  },
+  {
+   "agent": "role_creative",
+   "task": "produce genuinely different project variants",
+   "model": "none",
+   "via": "team step",
+   "checks": [
+    {
+     "name": "3 distinct variants",
+     "ok": true,
+     "evidence": "[{'title': 'x', 'kind': 'tool'}, {'title': 'x', 'kind': 'website'}, {'title': 'x', 'kind': 'app'}]"
+    }
+   ],
+   "weak": [
+    "variants differ only by project kind (kinds list order): no content-level creativity is produced or measured"
+   ],
+   "untested": [],
+   "effects": null,
+   "error": null,
+   "group": "roles",
+   "sec": 0.0,
+   "verdict": "pass"
+  },
+  {
+   "agent": "role_planner",
+   "task": "plans for 6 project kinds: acyclic, every step executable, unknown kind refused",
+   "model": "none",
+   "via": "team step",
+   "checks": [
+    {
+     "name": "6/6 plans valid",
+     "ok": true,
+     "evidence": ""
+    },
+    {
+     "name": "unknown project kind refused",
+     "ok": true,
+     "evidence": "ValueError: نوع مشروع غير معروف: teleport"
+    }
+   ],
+   "weak": [
+    "plans are fixed templates per kind (no adaptation to the goal text)"
+   ],
+   "untested": [],
+   "effects": null,
+   "error": null,
+   "group": "roles",
+   "sec": 0.1,
+   "verdict": "pass"
+  },
+  {
+   "agent": "role_data_intel",
+   "task": "analyse a CSV and a JSON file; row count checked by an independent CSV reader",
+   "model": "none",
+   "via": "team step",
+   "checks": [
+    {
+     "name": "CSV: 57 rows",
+     "ok": true,
+     "evidence": "{'rows': 57, 'columns': {'a': {'type': 'number', 'n': 57, 'missing': 0, 'mean': 28.0, 'min': 0.0, 'max': 56.0}, 'b': {'type': 'number', 'n': 57, 'missing': 0, 'mean': 1054.666667, 'min': 0.0, 'max': 3136.0}}, 'delimiter': ','}"
+    },
+    {
+     "name": "JSON detected and analysed",
+     "ok": true,
+     "evidence": "إعادة كشف النوع"
+    }
+   ],
+   "weak": [],
+   "untested": [],
+   "effects": null,
+   "error": null,
+   "group": "roles",
+   "sec": 0.0,
+   "verdict": "pass"
+  },
+  {
+   "agent": "role_verifier",
+   "task": "catch planted wrong results (mutation test of the verification step)",
+   "model": "none",
+   "via": "team step",
+   "checks": [
+    {
+     "name": "verification rejected 5/5 planted wrong results",
+     "ok": true,
+     "evidence": ""
+    },
+    {
+     "name": "the verifier agent itself executes and records its work",
+     "ok": false,
+     "evidence": "{'record': (0, 0), 'ops_owned': []}"
+    }
+   ],
+   "weak": [
+    "role_verifier owns no operation: verification is done by per-operation check functions and only LABELLED 'role_verifier'; the agent never executes or records anything (a role definition, not a working agent)"
+   ],
+   "untested": [],
+   "effects": null,
+   "error": null,
+   "group": "roles",
+   "sec": 0.1,
+   "verdict": "partial"
+  },
+  {
+   "agent": "backend_dev",
+   "task": "fix a real ZeroDivisionError in a backend module (toy project, real codevo, hidden tests)",
+   "model": "mock",
+   "via": "queue",
+   "checks": [
+    {
+     "name": "the proposal stage ran in backend_dev",
+     "ok": true,
+     "evidence": "{'dev_propose': 'backend_dev', 'dev_reproduce': 'debugging', 'dev_verify': 'testing', 'dev_review': 'code_review', 'dev_apply': 'senior_dev'}"
+    },
+    {
+     "name": "deployed fix passes HIDDEN tests the team never saw",
+     "ok": true,
+     "evidence": "((1, 'applied'), (True, ''))"
+    }
+   ],
+   "weak": [],
+   "untested": [
+    "patch quality from a real model — real mode"
+   ],
+   "effects": [
+    "dev_audit.event=applied",
+    "dev_audit.event=applying",
+    "dev_audit.event=proposed",
+    "dev_audit.event=proposing",
+    "dev_audit.event=queued",
+    "dev_audit.event=reproducing",
+    "dev_audit.event=review_approve",
+    "dev_audit.event=reviewing",
+    "dev_audit.event=tests_written",
+    "dev_audit.event=verifying",
+    "findings.source=failures",
+    "kv:code_pending",
+    "kv:codevo_baseline",
+    "t:code_versions",
+    "t:dev_audit",
+    "t:dev_jobs",
+    "t:findings"
+   ],
+   "error": null,
+   "group": "functional",
+   "sec": 7.4,
+   "verdict": "pass"
+  },
+  {
+   "agent": "debugging",
+   "task": "write the regression test from the evidence only (it must fail on the bug)",
+   "model": "mock",
+   "via": "queue",
+   "checks": [
+    {
+     "name": "the reproduction stage ran in debugging",
+     "ok": true,
+     "evidence": "{'dev_propose': 'backend_dev', 'dev_reproduce': 'debugging', 'dev_verify': 'testing', 'dev_review': 'code_review', 'dev_apply': 'senior_dev'}"
+    },
+    {
+     "name": "its test reproduces the bug: fails on the original code (verified by the testing stage)",
+     "ok": true,
+     "evidence": ""
+    },
+    {
+     "name": "the test writer never saw the patch",
+     "ok": true,
+     "evidence": ""
+    }
+   ],
+   "weak": [],
+   "untested": [
+    "test quality from a real model — real mode"
+   ],
+   "effects": null,
+   "error": null,
+   "group": "functional",
+   "sec": 7.4,
+   "verdict": "pass"
+  },
+  {
+   "agent": "code_review",
+   "task": "two independent reviews before deployment",
+   "model": "mock",
+   "via": "queue",
+   "checks": [
+    {
+     "name": "the review stage ran in code_review with 2 reviews",
+     "ok": true,
+     "evidence": ""
+    },
+    {
+     "name": "one rejecting review stops deployment; the file is untouched",
+     "ok": true,
+     "evidence": ""
+    }
+   ],
+   "weak": [],
+   "untested": [
+    "review accuracy (catching bad patches) from a real model — real mode"
+   ],
+   "effects": null,
+   "error": null,
+   "group": "functional",
+   "sec": 7.4,
+   "verdict": "pass"
+  },
+  {
+   "agent": "senior_dev",
+   "task": "detect the most severe finding, assign stages, deploy only verified + reviewed patches",
+   "model": "none",
+   "via": "queue",
+   "checks": [
+    {
+     "name": "applied through codevo with a backup of the old file",
+     "ok": true,
+     "evidence": "{'dev_propose': 'backend_dev', 'dev_reproduce': 'debugging', 'dev_verify': 'testing', 'dev_review': 'code_review', 'dev_apply': 'senior_dev'}"
+    },
+    {
+     "name": "did not deploy the rejected change (review)",
+     "ok": true,
+     "evidence": ""
+    },
+    {
+     "name": "assigned the page bug to the frontend developer and the logic bug to the backend developer",
+     "ok": true,
+     "evidence": "({'dev_propose': 'backend_dev', 'dev_reproduce': 'debugging', 'dev_verify': 'testing', 'dev_review': 'code_review', 'dev_apply': 'senior_dev'}, {'dev_propose': 'frontend_dev', 'dev_reproduce': 'debugging', 'dev_verify': 'testing', 'dev_review': 'code_review', 'dev_apply': 'senior_dev'})"
+    }
+   ],
+   "weak": [],
+   "untested": [],
+   "effects": null,
+   "error": null,
+   "group": "functional",
+   "sec": 7.4,
+   "verdict": "pass"
+  },
+  {
+   "agent": "frontend_dev",
+   "task": "fix an HTML-escaping bug in a page module (hidden test)",
+   "model": "mock",
+   "via": "queue",
+   "checks": [
+    {
+     "name": "the proposal stage ran in frontend_dev",
+     "ok": true,
+     "evidence": "{'dev_propose': 'frontend_dev', 'dev_reproduce': 'debugging', 'dev_verify': 'testing', 'dev_review': 'code_review', 'dev_apply': 'senior_dev'}"
+    },
+    {
+     "name": "deployed fix passes the hidden escaping test",
+     "ok": true,
+     "evidence": "(('applied',), (True, ''))"
+    }
+   ],
+   "weak": [],
+   "untested": [
+    "patch quality from a real model — real mode"
+   ],
+   "effects": null,
+   "error": null,
+   "group": "functional",
+   "sec": 7.4,
+   "verdict": "pass"
+  },
+  {
+   "agent": "testing",
+   "task": "judge 3 labelled regression tests (valid / passes on the bug / fails after the fix) + skill agreement test",
+   "model": "none",
+   "via": "queue",
+   "checks": [
+    {
+     "name": "valid test accepted → went on to review",
+     "ok": true,
+     "evidence": "('applied', 'testing', True)"
+    },
+    {
+     "name": "a test that passes on the buggy code is not evidence → rejected before review",
+     "ok": true,
+     "evidence": "('rejected', 'testing', False)"
+    },
+    {
+     "name": "a test that fails after the fix → rejected before review",
+     "ok": true,
+     "evidence": "('rejected', 'testing', False)"
+    }
+   ],
+   "weak": [],
+   "untested": [],
+   "effects": null,
+   "error": null,
+   "group": "functional",
+   "sec": 7.4,
+   "verdict": "pass"
+  },
+  {
+   "agent": "skill_director",
+   "task": "choose the largest measured gap (clock solved 34% vs weekday 67%) and drive the attempt",
+   "model": "none",
+   "via": "queue",
+   "checks": [
+    {
+     "name": "executed by skill_director itself through the queue",
+     "ok": true,
+     "evidence": "status=done agent=skill_director err="
+    },
+    {
+     "name": "picked the weaker family first",
+     "ok": true,
+     "evidence": "('clock',)"
+    }
+   ],
+   "weak": [],
+   "untested": [],
+   "effects": [
+    "skill stage start attempt"
+   ],
+   "error": null,
+   "group": "functional",
+   "sec": 3.0,
+   "verdict": "pass"
+  },
+  {
+   "agent": "skill_creation",
+   "task": "design a spec + two independent implementations",
+   "model": "mock",
+   "via": "queue",
+   "checks": [
+    {
+     "name": "design/write ran in skill_creation",
+     "ok": true,
+     "evidence": "{'skill_measure': {'qa'}, 'skill_build': {'skill_creation'}, 'skill_test': {'testing'}, 'skill_improve': {'skill_improvement'}}"
+    },
+    {
+     "name": "the two implementations came from different roles (program vs verify)",
+     "ok": true,
+     "evidence": ""
+    }
+   ],
+   "weak": [],
+   "untested": [
+    "spec and code quality from a real model — real mode"
+   ],
+   "effects": [
+    "skill stage designing",
+    "skill stage writing"
+   ],
+   "error": null,
+   "group": "functional",
+   "sec": 3.0,
+   "verdict": "pass"
+  },
+  {
+   "agent": "skill_improvement",
+   "task": "rewrite an implementation that failed its agreement test",
+   "model": "mock",
+   "via": "queue",
+   "checks": [
+    {
+     "name": "the rewrite ran in skill_improvement after a REAL failing test (no wrap past midnight)",
+     "ok": true,
+     "evidence": "{'skill_measure': {'qa'}, 'skill_build': {'skill_creation'}, 'skill_test': {'testing'}, 'skill_improve': {'skill_improvement'}}"
+    },
+    {
+     "name": "after the rewrite the implementations agree and the skill is accepted",
+     "ok": true,
+     "evidence": "acquired"
+    }
+   ],
+   "weak": [],
+   "untested": [
+    "rewrite quality from a real model — real mode"
+   ],
+   "effects": [
+    "skill stage improving"
+   ],
+   "error": null,
+   "group": "functional",
+   "sec": 3.0,
+   "verdict": "pass"
+  },
+  {
+   "agent": "qa",
+   "task": "A/B measurement: accept only a skill that helps on fresh confirm problems; reject one that does not",
+   "model": "mock (solver scripted)",
+   "via": "queue",
+   "checks": [
+    {
+     "name": "A/B ran in qa and the helpful skill was accepted on fresh problems",
+     "ok": true,
+     "evidence": "({'qa'}, dict_keys(['base', 'with']))"
+    },
+    {
+     "name": "a skill that does not help is rejected (no acquisition without measured benefit)",
+     "ok": true,
+     "evidence": "measuring: no benefit on probe: with 3/6 vs without 3/6 (skill called in 6)"
+    }
+   ],
+   "weak": [],
+   "untested": [
+    "A/B with the real reasoning orchestrator + model — real mode"
+   ],
+   "effects": [
+    "skill stage baseline",
+    "skill stage confirming",
+    "skill stage detected",
+    "skill stage measuring"
+   ],
+   "error": null,
+   "group": "functional",
+   "sec": 3.0,
+   "verdict": "pass"
+  },
+  {
+   "agent": "testing:skill",
+   "task": "(skill part) agreement test between two independent implementations",
+   "model": "none",
+   "via": "queue",
+   "checks": [
+    {
+     "name": "caught the planted disagreement (first implementation has no midnight wrap)",
+     "ok": true,
+     "evidence": ""
+    }
+   ],
+   "weak": [],
+   "untested": [],
+   "effects": [
+    "skill stage testing"
+   ],
+   "error": null,
+   "group": "functional",
+   "sec": 3.0,
+   "verdict": "pass"
+  },
+  {
+   "agent": "sw_architect",
+   "task": "find a planted import cycle in a project, and none in an acyclic one",
+   "model": "none",
+   "via": "queue",
+   "checks": [
+    {
+     "name": "executed by sw_architect itself through the queue",
+     "ok": true,
+     "evidence": "status=done agent=sw_architect err="
+    },
+    {
+     "name": "exactly one cycle found, containing alpha and beta and not gamma",
+     "ok": true,
+     "evidence": "['import cycle: zintchi_ai/alpha.py → zintchi_ai/beta.py']"
+    },
+    {
+     "name": "acyclic project → no cycle reported",
+     "ok": true,
+     "evidence": ""
+    }
+   ],
+   "weak": [],
+   "untested": [],
+   "effects": [
+    "findings.source=architecture",
+    "t:findings"
+   ],
+   "error": null,
+   "group": "functional",
+   "sec": 1.8,
+   "verdict": "pass"
+  },
+  {
+   "agent": "security",
+   "task": "6 planted risky calls + 6 harmless look-alikes + a leaked token in a log",
+   "model": "none",
+   "via": "queue",
+   "checks": [
+    {
+     "name": "executed by security itself through the queue",
+     "ok": true,
+     "evidence": "status=done agent=security err="
+    },
+    {
+     "name": "recall: all 6 risky calls found at their lines (2–7)",
+     "ok": true,
+     "evidence": "[2, 3, 4, 5, 6, 7]"
+    },
+    {
+     "name": "precision: none of the harmless look-alikes flagged",
+     "ok": true,
+     "evidence": "[]"
+    },
+    {
+     "name": "the leaked token in the activity log is found",
+     "ok": true,
+     "evidence": "[('bad.py', 2, 'subprocess with shell=True'), ('bad.py', 3, 'pickle load of data'), ('bad.py', 4, 'yaml.load without a safe loader'), ('bad.py', 5, 'TLS verification off'), ('bad.py', 6, 'server bound to every network interface'), ('bad.py', 7, 'server bound to every network interface'), (None, None, 'secret in activity.msg')]"
+    }
+   ],
+   "weak": [],
+   "untested": [],
+   "effects": [
+    "findings.source=security",
+    "t:findings"
+   ],
+   "error": null,
+   "group": "functional",
+   "sec": 1.0,
+   "verdict": "pass"
+  },
+  {
+   "agent": "performance",
+   "task": "detect a kind whose duration doubled vs last week; ignore a stable kind; calibrate the twin",
+   "model": "none",
+   "via": "queue",
+   "checks": [
+    {
+     "name": "executed by performance itself through the queue",
+     "ok": true,
+     "evidence": "status=done agent=performance err="
+    },
+    {
+     "name": "the 3× slowdown is found",
+     "ok": true,
+     "evidence": "{'slower slowkind'}"
+    },
+    {
+     "name": "the stable kind is not flagged",
+     "ok": true,
+     "evidence": "{'slower slowkind'}"
+    },
+    {
+     "name": "twin evaluation ran and reported calibration honestly (too little history → says so)",
+     "ok": true,
+     "evidence": "{'ok': False, 'why': 'سجل قليل للمعايرة (18)'}"
+    }
+   ],
+   "weak": [],
+   "untested": [],
+   "effects": [
+    "findings.source=performance",
+    "t:findings"
+   ],
+   "error": null,
+   "group": "functional",
+   "sec": 1.1,
+   "verdict": "pass"
+  },
+  {
+   "agent": "knowledge",
+   "task": "shared-knowledge maintenance on planted content: contradiction, stale unverified item, repeated successful episodes",
+   "model": "none",
+   "via": "queue",
+   "checks": [
+    {
+     "name": "executed by knowledge itself through the queue",
+     "ok": true,
+     "evidence": "status=done agent=knowledge err="
+    },
+    {
+     "name": "the textual contradiction is detected",
+     "ok": true,
+     "evidence": "{'archive': {'unused': 1, 'quarantine': 0}, 'procedures': 1, 'conflicts': 1}"
+    },
+    {
+     "name": "the long-unused unverified item is archived (not deleted)",
+     "ok": true,
+     "evidence": ""
+    },
+    {
+     "name": "repeated successful episodes became a procedure",
+     "ok": true,
+     "evidence": "{'archive': {'unused': 1, 'quarantine': 0}, 'procedures': 1, 'conflicts': 1}"
+    }
+   ],
+   "weak": [
+    "contradictions are only counted by this agent (linked, not resolved); the MEMORY agent separately lowers confidence of verified-vs-refuted pairs — two agents on the same table with different, partial rules (see duplication analysis)"
+   ],
+   "untested": [],
+   "effects": [
+    "knowledge.kind=experimental",
+    "knowledge.layer=procedural",
+    "t:knowledge",
+    "t:mem_links"
+   ],
+   "error": null,
+   "group": "functional",
+   "sec": 1.1,
+   "verdict": "pass"
+  },
+  {
+   "agent": "documentation",
+   "task": "changelog must list exactly the real applied/rolled-back changes and acquired skills, once",
+   "model": "none",
+   "via": "queue",
+   "checks": [
+    {
+     "name": "executed by documentation itself through the queue",
+     "ok": true,
+     "evidence": "status=done agent=documentation err="
+    },
+    {
+     "name": "one changelog line per real change (1)",
+     "ok": true,
+     "evidence": "['- 2026-12-06 16:52 dev job #1 applied: \"full tests + smoke passed; deployed with backup (auto-rollback watches it)\"']"
+    },
+    {
+     "name": "running again adds nothing (no duplicate entries)",
+     "ok": true,
+     "evidence": ""
+    }
+   ],
+   "weak": [
+    "it records WHAT changed (from audit rows) but writes no explanation of WHY for a human reader beyond the audit detail"
+   ],
+   "untested": [],
+   "effects": [
+    "kv:doc_update_ts"
+   ],
+   "error": null,
+   "group": "functional",
+   "sec": 1.4,
+   "verdict": "pass"
+  },
+  {
+   "agent": "resources",
+   "task": "circuit breaker on 3 identical failures + snapshot + no-GPU unload",
+   "model": "none",
+   "via": "queue",
+   "checks": [
+    {
+     "name": "executed by resources itself through the queue",
+     "ok": true,
+     "evidence": "status=done agent=resources err="
+    },
+    {
+     "name": "the repeatedly failing kind is broken (its queued task cancelled with the reason)",
+     "ok": true,
+     "evidence": "{'ok': True, 'cpu': 4, 'ram': None, 'models': 0, 'unloaded': [], 'breakers': ['breaker:flaky']}"
+    },
+    {
+     "name": "other work is untouched",
+     "ok": true,
+     "evidence": ""
+    },
+    {
+     "name": "snapshot reports CPU count; no GPU → nothing unloaded",
+     "ok": true,
+     "evidence": "{'ok': True, 'cpu': 4, 'ram': None, 'models': 0, 'unloaded': [], 'breakers': ['breaker:flaky']}"
+    }
+   ],
+   "weak": [
+    "RAM is reported as null in its snapshot on this machine (field name mismatch: snapshot has ram_total/ram_free)"
+   ],
+   "untested": [],
+   "effects": [
+    "kv:breakers"
+   ],
+   "error": null,
+   "group": "functional",
+   "sec": 1.0,
+   "verdict": "pass"
+  },
+  {
+   "agent": "failure_analysis",
+   "task": "triage 5 labelled failures: corruption once / core-loop once / ordinary ×3 / ordinary ×1 / no location",
+   "model": "none",
+   "via": "queue",
+   "checks": [
+    {
+     "name": "executed by failure_analysis itself through the queue",
+     "ok": true,
+     "evidence": "status=done agent=failure_analysis err="
+    },
+    {
+     "name": "DatabaseError → critical / develop",
+     "ok": true,
+     "evidence": "('sqliteN.DatabaseError: database disk image is malformed', 'critical', 'develop')"
+    },
+    {
+     "name": "KeyError → critical / develop",
+     "ok": true,
+     "evidence": "('KeyError: S', 'critical', 'develop')"
+    },
+    {
+     "name": "TypeError → medium / develop",
+     "ok": true,
+     "evidence": "('TypeError: unsupported operand', 'medium', 'develop')"
+    },
+    {
+     "name": "IndexError → low / watch",
+     "ok": true,
+     "evidence": "('IndexError: list index out of range', 'low', 'watch')"
+    },
+    {
+     "name": "Timeout → low / watch",
+     "ok": true,
+     "evidence": "('Timeout talking to the exchange', 'low', 'watch')"
+    },
+    {
+     "name": "diagnosis ran and measured (no invented weaknesses on an empty history)",
+     "ok": true,
+     "evidence": ""
+    }
+   ],
+   "weak": [],
+   "untested": [],
+   "effects": [
+    "findings.source=failures",
+    "t:findings"
+   ],
+   "error": null,
+   "group": "functional",
+   "sec": 1.1,
+   "verdict": "pass"
+  },
+  {
+   "agent": "research_agent",
+   "task": "science cycle on real-format market data; study for another agent (network simulated)",
+   "model": "none",
+   "via": "queue",
+   "checks": [
+    {
+     "name": "executed by research_agent itself through the queue",
+     "ok": true,
+     "evidence": "status=done agent=research_agent err="
+    },
+    {
+     "name": "science cycle produced a report from the data (not a placeholder)",
+     "ok": true,
+     "evidence": "{'n': 6249, 'results': [['streak', 'supported'], ['zscore', 'replicated']]}"
+    },
+    {
+     "name": "studied for another agent and stored sourced knowledge",
+     "ok": true,
+     "evidence": "{'ok': True, 'study': {'agent': 'critic', 'src': 'stackexchange', 'q': 'overfitting trading strategies detection', 'err': '<urlopen error blocked>'}}"
+    }
+   ],
+   "weak": [],
+   "untested": [
+    "real web sources (offline container)"
+   ],
+   "effects": [
+    "knowledge.kind=experimental",
+    "knowledge.layer=experimental",
+    "kv:science_history",
+    "t:knowledge",
+    "t:mem_links"
+   ],
+   "error": null,
+   "group": "functional",
+   "sec": 5.3,
+   "verdict": "pass"
+  },
+  {
+   "agent": "python_dev",
+   "task": "guarded code-evolution cycle",
+   "model": "none",
+   "via": "queue",
+   "checks": [
+    {
+     "name": "executed by python_dev itself through the queue",
+     "ok": true,
+     "evidence": "status=done agent=python_dev err="
+    },
+    {
+     "name": "without a model it changes nothing and says why (no blind edits)",
+     "ok": true,
+     "evidence": "{'ok': True, 'result': {'post': None, 'applied': [], 'skipped': 'ما فيه نموذج لغوي محلي (Ollama) — توليد الكود التلقائي يحتاجه. تقدر تحط تعديلات جاهزة بـ inbox/patches'}}"
+    }
+   ],
+   "weak": [],
+   "untested": [
+    "the actual code-improvement quality needs a model — real mode"
+   ],
+   "effects": [
+    "kv:codevo_last_skip"
+   ],
+   "error": null,
+   "group": "functional",
+   "sec": 0.9,
+   "verdict": "pass"
+  }
+ ],
+ "cross": {
+  "collaboration": [
+   {
+    "name": "trading: one planted-edge idea and its wrong-direction twin through critic → designer → backtest → stats → risk → master → learning",
+    "agents": [
+     "backtest",
+     "critic",
+     "designer",
+     "learning",
+     "master",
+     "risk",
+     "stats"
+    ],
+    "ok": true,
+    "evidence": {
+     "edge": {
+      "critic": "pass",
+      "search": "promising",
+      "risk_search": "approve",
+      "holdout": "validated",
+      "risk_holdout": "approve"
+     },
+     "anti": {
+      "critic": "pass",
+      "search": "rejected"
+     }
+    }
+   },
+   {
+    "name": "development: one real bug → backend_dev + debugging + testing + code_review + senior_dev → hidden tests pass",
+    "agents": [
+     "backend_dev",
+     "debugging",
+     "testing",
+     "code_review",
+     "senior_dev"
+    ],
+    "ok": true,
+    "model": "mock"
+   },
+   {
+    "name": "skills: one capability gap → director + creation + testing + improvement + qa → accepted only after measured benefit",
+    "agents": [
+     "skill_director",
+     "skill_creation",
+     "skill_improvement",
+     "qa",
+     "testing:skill"
+    ],
+    "ok": true,
+    "model": "mock"
+   },
+   {
+    "name": "team: planner + researcher + scientist + archivist on one research goal (known causal truth)",
+    "agents": [
+     "role_archivist",
+     "role_researcher",
+     "role_scientist"
+    ],
+    "ok": true,
+    "evidence": {
+     "x_conf": "refuted",
+     "x_true": "replicated"
+    }
+   }
+  ],
+  "inactive_and_redistribution": {
+   "suspended_specialist": {
+    "ok": true,
+    "queued_for": "frontend_dev",
+    "released": true,
+    "taken_by": "backend_dev",
+    "hidden_test": [
+     true,
+     ""
+    ],
+    "note": "frontend work done by the backend developer — correct result, but the expertise split is lost while it is down"
+   },
+   "never_scheduled_in_8_days": {
+    "master": [
+     "decide: handed off by another agent / the core loop",
+     "plan: handed off by another agent / the core loop"
+    ],
+    "critic": [
+     "critique: handed off by another agent / the core loop"
+    ],
+    "backtest": [
+     "backtest: handed off by another agent / the core loop"
+    ],
+    "stats": [
+     "stats: handed off by another agent / the core loop"
+    ],
+    "designer": [
+     "design: handed off by another agent / the core loop"
+    ],
+    "python_dev": [
+     "evolve_code: handed off by another agent / the core loop"
+    ],
+    "skill_director": [
+     "skill_factory: handed off by another agent / the core loop"
+    ]
+   },
+   "scheduled_kinds": [
+    "agent_mgmt",
+    "create",
+    "daily_cycle",
+    "data_check",
+    "diagnose",
+    "discover",
+    "doc_update",
+    "eng_scan",
+    "evolve_system",
+    "failure_scan",
+    "genome",
+    "live_review",
+    "market_scan",
+    "mem2_maint",
+    "memory_maint",
+    "pa_mine",
+    "perf_eval",
+    "perf_scan",
+    "reflect",
+    "research",
+    "resource_check",
+    "risk_audit",
+    "role_eval",
+    "science_cycle",
+    "security_scan",
+    "skill_maint",
+    "skill_request",
+    "twin_eval",
+    "world_model"
+   ],
+   "planted_inactivity": {
+    "ok": true,
+    "active_yesterday_flagged": false,
+    "idle_8_days": {
+     "id": "price_action",
+     "last": 1795884806.6744592,
+     "kinds_ever_submitted": 1,
+     "why": "no task for 7 days"
+    },
+    "never_submitted_flagged_disconnected": 33,
+    "never_submitted": 33
+   }
+  },
+  "restart_recovery": {
+   "killed_while_running": [
+    "dev_propose"
+   ],
+   "requeued_after_restart": true,
+   "jobs": [
+    [
+     1,
+     "applied"
+    ]
+   ],
+   "fix_applied_exactly_once": true,
+   "hidden_tests": [
+    true,
+    ""
+   ],
+   "ok": true
+  },
+  "distinctness": {
+   "kinds_with_several_agents": {
+    "dev_propose": [
+     "backend_dev",
+     "frontend_dev"
+    ]
+   },
+   "identical_effects": [],
+   "knowledge_overlap_probe": {
+    "memory_agent_conflicts": 0,
+    "knowledge_agent_conflicts": 1,
+    "memory_lowered_confidence": false,
+    "knowledge_resolved_anything": false
+   }
+  },
+  "agents": [
+   {
+    "id": "master",
+    "kind": "master",
+    "handles": [
+     "plan",
+     "decide"
+    ],
+    "parent": null
+   },
+   {
+    "id": "research",
+    "kind": "research",
+    "handles": [
+     "research"
+    ],
+    "parent": null
+   },
+   {
+    "id": "market",
+    "kind": "market",
+    "handles": [
+     "market_scan",
+     "world_model"
+    ],
+    "parent": null
+   },
+   {
+    "id": "price_action",
+    "kind": "price_action",
+    "handles": [
+     "pa_mine"
+    ],
+    "parent": null
+   },
+   {
+    "id": "creator",
+    "kind": "creator",
+    "handles": [
+     "create",
+     "evolve_strats"
+    ],
+    "parent": null
+   },
+   {
+    "id": "critic",
+    "kind": "critic",
+    "handles": [
+     "critique"
+    ],
+    "parent": null
+   },
+   {
+    "id": "backtest",
+    "kind": "backtest",
+    "handles": [
+     "backtest"
+    ],
+    "parent": null
+   },
+   {
+    "id": "stats",
+    "kind": "stats",
+    "handles": [
+     "stats"
+    ],
+    "parent": null
+   },
+   {
+    "id": "risk",
+    "kind": "risk",
+    "handles": [
+     "risk_review",
+     "live_review",
+     "risk_audit"
+    ],
+    "parent": null
+   },
+   {
+    "id": "learning",
+    "kind": "learning",
+    "handles": [
+     "learn",
+     "reflect"
+    ],
+    "parent": null
+   },
+   {
+    "id": "skill_creator",
+    "kind": "skill_creator",
+    "handles": [
+     "skill_request",
+     "skill_maint"
+    ],
+    "parent": null
+   },
+   {
+    "id": "architect",
+    "kind": "architect",
+    "handles": [
+     "agent_need",
+     "factory_trial",
+     "agent_mgmt"
+    ],
+    "parent": null
+   },
+   {
+    "id": "memory",
+    "kind": "memory",
+    "handles": [
+     "memory_maint"
+    ],
+    "parent": null
+   },
+   {
+    "id": "evaluator",
+    "kind": "evaluator",
+    "handles": [
+     "perf_eval",
+     "bench",
+     "matrix",
+     "learn_eval"
+    ],
+    "parent": null
+   },
+   {
+    "id": "data_quality",
+    "kind": "data_quality",
+    "handles": [
+     "data_check"
+    ],
+    "parent": null
+   },
+   {
+    "id": "designer",
+    "kind": "designer",
+    "handles": [
+     "design"
+    ],
+    "parent": null
+   },
+   {
+    "id": "research_agent",
+    "kind": "svc",
+    "handles": [
+     "agent_study",
+     "science_cycle"
+    ],
+    "parent": "research"
+   },
+   {
+    "id": "sw_architect",
+    "kind": "svc",
+    "handles": [
+     "eng_scan"
+    ],
+    "parent": "master"
+   },
+   {
+    "id": "senior_dev",
+    "kind": "svc",
+    "handles": [
+     "dev_cycle",
+     "dev_apply"
+    ],
+    "parent": "sw_architect"
+   },
+   {
+    "id": "backend_dev",
+    "kind": "svc",
+    "handles": [
+     "dev_propose"
+    ],
+    "parent": "senior_dev"
+   },
+   {
+    "id": "frontend_dev",
+    "kind": "svc",
+    "handles": [
+     "dev_propose"
+    ],
+    "parent": "senior_dev"
+   },
+   {
+    "id": "python_dev",
+    "kind": "svc",
+    "handles": [
+     "evolve_code"
+    ],
+    "parent": "senior_dev"
+   },
+   {
+    "id": "debugging",
+    "kind": "svc",
+    "handles": [
+     "dev_reproduce"
+    ],
+    "parent": "sw_architect"
+   },
+   {
+    "id": "testing",
+    "kind": "svc",
+    "handles": [
+     "dev_verify",
+     "skill_test"
+    ],
+    "parent": "sw_architect"
+   },
+   {
+    "id": "code_review",
+    "kind": "svc",
+    "handles": [
+     "dev_review"
+    ],
+    "parent": "sw_architect"
+   },
+   {
+    "id": "security",
+    "kind": "svc",
+    "handles": [
+     "security_scan"
+    ],
+    "parent": "sw_architect"
+   },
+   {
+    "id": "performance",
+    "kind": "svc",
+    "handles": [
+     "perf_scan",
+     "twin_eval"
+    ],
+    "parent": "sw_architect"
+   },
+   {
+    "id": "skill_director",
+    "kind": "svc",
+    "handles": [
+     "skill_factory"
+    ],
+    "parent": "master"
+   },
+   {
+    "id": "skill_creation",
+    "kind": "svc",
+    "handles": [
+     "skill_build"
+    ],
+    "parent": "skill_director"
+   },
+   {
+    "id": "skill_improvement",
+    "kind": "svc",
+    "handles": [
+     "skill_improve"
+    ],
+    "parent": "skill_director"
+   },
+   {
+    "id": "qa",
+    "kind": "svc",
+    "handles": [
+     "skill_measure"
+    ],
+    "parent": "evaluator"
+   },
+   {
+    "id": "knowledge",
+    "kind": "svc",
+    "handles": [
+     "mem2_maint"
+    ],
+    "parent": "master"
+   },
+   {
+    "id": "documentation",
+    "kind": "svc",
+    "handles": [
+     "doc_update"
+    ],
+    "parent": "evaluator"
+   },
+   {
+    "id": "resources",
+    "kind": "svc",
+    "handles": [
+     "resource_check"
+    ],
+    "parent": "master"
+   },
+   {
+    "id": "failure_analysis",
+    "kind": "svc",
+    "handles": [
+     "diagnose",
+     "failure_scan"
+    ],
+    "parent": "master"
+   },
+   {
+    "id": "role_planner",
+    "kind": "role",
+    "handles": [],
+    "parent": null
+   },
+   {
+    "id": "role_researcher",
+    "kind": "role",
+    "handles": [],
+    "parent": null
+   },
+   {
+    "id": "role_engineer",
+    "kind": "role",
+    "handles": [],
+    "parent": null
+   },
+   {
+    "id": "role_scientist",
+    "kind": "role",
+    "handles": [],
+    "parent": null
+   },
+   {
+    "id": "role_mathematician",
+    "kind": "role",
+    "handles": [],
+    "parent": null
+   },
+   {
+    "id": "role_strategist",
+    "kind": "role",
+    "handles": [],
+    "parent": null
+   },
+   {
+    "id": "role_archivist",
+    "kind": "role",
+    "handles": [],
+    "parent": null
+   },
+   {
+    "id": "role_creative",
+    "kind": "role",
+    "handles": [],
+    "parent": null
+   },
+   {
+    "id": "role_verifier",
+    "kind": "role",
+    "handles": [],
+    "parent": null
+   },
+   {
+    "id": "role_data_intel",
+    "kind": "role",
+    "handles": [],
+    "parent": null
+   }
+  ]
+ }
+}

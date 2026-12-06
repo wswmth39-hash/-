@@ -177,12 +177,12 @@ def case_data_quality(ctx):
     return r
 
 
-def _pipeline_core(ctx):
+def _pipeline_core(ctx, name="pipe"):
     """One trading core shared by the pipeline agents: EDGE (planted real edge) and ANTI (the same rule, wrong direction)."""
     if "pipe" in ctx:
         return ctx["pipe"]
     F = fixtures()
-    c = new_core("pipe")
+    c = new_core(name)
     E = ds("EDGE", F["edge"])
     c.extra = [E]
     c.reload_datasets()
@@ -383,7 +383,8 @@ def case_learning(ctx):
 
 def case_creator(ctx):
     r = R("creator", "create 6 strategies and evolve promising ones; check validity and the one-variable rule")
-    P = _pipeline_core(ctx)
+    P = _pipeline_core({}, "pipe_creator")   # own fresh fixture: in the shared one the risk case has already paused every promising strategy
+                                  # (runs 1-3 had nothing to evolve → an empty sample, an artifact of case order, not of the agent)
     c = P["c"]
     feats = {f["id"]: f for f in c.feats()}
     t, res, eff = run_q(c, "create", {"n": 6}, key="create:q", agent="creator")
@@ -1295,11 +1296,26 @@ def x_inactive_redistribution(ctx):
         why[aid] = sites
     out["never_scheduled_in_8_days"] = why
     out["scheduled_kinds"] = sorted(sub)
+    # inactivity detection on a PLANTED task history (run 2 read the manager on the planning simulation above, which deletes the
+    # tasks table every step, so every agent looked disconnected — a harness artifact, not a measurement; replaced by this)
     from .agentmgr import AgentManager
-    M = AgentManager(c2)
-    ina = M.inactive(t0 + 9 * 86400)
-    out["manager_flags_inactive"] = sorted(x["id"] for x in ina)
-    out["manager_flags_disconnected"] = sorted(x["id"] for x in ina if x["kinds_ever_submitted"] == 0)
+    c3 = new_core("inact")
+    now = time.time()
+    plant = {"market": now - 1 * 86400, "price_action": now - 8 * 86400}       # worked yesterday / last worked 8 days ago
+    for aid, ts in plant.items():
+        k = c3.agents[aid].handles[0]
+        c3.st.exec("INSERT INTO tasks (key, kind, agent, payload, priority, status, created, started, finished) VALUES (?,?,?,?,?,?,?,?,?)",
+                   ("pl:%s" % aid, k, aid, "{}", 1, "done", ts, ts, ts + 1))
+    for a in c3.agents.values():
+        a.created = now - 30 * 86400
+    ina = {x["id"]: x for x in AgentManager(c3).inactive(now)}
+    never = [aid for aid, a in c3.agents.items() if a.status == "active" and a.handles and aid not in plant and
+             not c3.st.val("SELECT COUNT(*) FROM tasks WHERE kind IN (%s)" % ",".join("?" * len(a.handles)), tuple(a.handles), 0)]
+    out["planted_inactivity"] = {
+        "ok": "market" not in ina and ina.get("price_action", {}).get("why") == "no task for 7 days" and
+        all(ina.get(aid, {}).get("why") == "its kinds are never submitted (disconnected)" for aid in never),
+        "active_yesterday_flagged": "market" in ina, "idle_8_days": ina.get("price_action"),
+        "never_submitted_flagged_disconnected": sum(1 for aid in never if ina.get(aid, {}).get("kinds_ever_submitted") == 0), "never_submitted": len(never)}
     return out
 
 
