@@ -10,3 +10,15 @@
 dro test 0.511 {"logic": 0.75, "math": 0.25, "data": 0.25, "bug_find": 0.625, "bug_fix": 1.0, "research": 1.0, "ambiguous": 0.25, "planning": 0.125, "contradiction": 1.0, "learn": 0.188}
 2026-12-06T09:12:31Z end dro rc=0
 records 96 zero-token 0
+2026-12-06T09:12:33Z start/resume baseline_current_r2
+2026-12-06T09:22:01Z NOTE: generation speed on this container differs from run 1 (e.g. 0.8b ~10 tok/s here on long replies vs ~50 in run 1; no CPU contention: single runner at 400%). Time/cost comparisons are valid within run 2 only.
+2026-12-06T09:41:56Z INFRA: baseline_current_r2 test-contradiction-501: model call hit the 600 s client timeout (HTTP 500 at 09:34:41, 0.8b kept generating; this container generates ~5x slower than run 1). Run 1 answered this problem wrong too. RULE (fixed now, before seeing remaining runs): records with a model-call timeout/HTTP error are flagged infra-affected; primary analysis keeps all records as recorded (pre-registered, no exclusions, no reruns); a sensitivity analysis drops infra-affected problems pairwise; both are reported.
+baseline_current_r2 test 0.216 {"logic": 0.25, "math": 0.0, "data": 0.0, "bug_find": 0.375, "bug_fix": 0.75, "research": 0.0, "ambiguous": 0.5, "planning": 0.125, "contradiction": 0.0, "learn": 0.188}
+2026-12-06T10:34:15Z end baseline_current_r2 rc=0
+records 96 zero-token 4
+2026-12-06T10:34:15Z baseline_current_r2 FAILED CHECK — queue stopped
+2026-12-06T10:34:37Z check_run.py refined: zero-token records accepted only when the trace shows a model-call timeout (infra-affected, listed); queue restarted (r2 not re-solved)
+2026-12-06T10:34:37Z start/resume baseline_current_r2
+baseline_current_r2 test 0.216 {"logic": 0.25, "math": 0.0, "data": 0.0, "bug_find": 0.375, "bug_fix": 0.75, "research": 0.0, "ambiguous": 0.5, "planning": 0.125, "contradiction": 0.0, "learn": 0.188}
+2026-12-06T10:34:37Z end baseline_current_r2 rc=0
+records 96 zero-token 4 of which timeout (infra-affected) ['test-contradiction-501', 'test-contradiction-502', 'test-contradiction-505', 'test-contradiction-506'] unexplained []
