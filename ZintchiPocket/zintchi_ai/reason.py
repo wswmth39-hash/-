@@ -309,7 +309,7 @@ class Critic:
 # ============================== المنسّق ==============================
 class Orchestrator:
     # 5.9: كل تحسين له مفتاح، عشان نقيسه A/B ونطفيه لو ما ساعد (القيم الافتراضية = اللي ثبتت فايدته بالتقييم)
-    CFG = {"verify2": True, "repair2": True, "ask2": True, "learn2": True, "adapt2": True}
+    CFG = {"verify2": True, "repair2": True, "ask2": True, "learn2": True, "adapt2": True, "skills": True}
 
     def __init__(s, core, budget_s=420, max_calls=14, cfg=None):
         s.core = core
@@ -317,6 +317,31 @@ class Orchestrator:
         s.budget_s, s.max_calls = budget_s, max_calls
         s.cfg = dict(s.CFG, **(cfg or {}))
         s.critic = Critic(s)
+        # مهارات مكتسبة من مصنع المهارات: skill_source(q) → [{name, code, doc}] · skill_hook(names, verified) لمراقبة أدائها
+        s.skill_source = s.skill_hook = None
+
+    def _skills(s, S, q):
+        """المهارات المكتسبة ذات الصلة بالسؤال (مرة وحدة لكل حل). ترجع (نص للتعليمات، كود يسبق البرنامج)."""
+        if not s.cfg.get("skills") or s.skill_source is None:
+            return "", ""
+        if "_skills" not in S:
+            try:
+                S["_skills"] = [k for k in (s.skill_source(q) or []) if k.get("name") and k.get("code")][:4]
+            except Exception:                                       # noqa: BLE001 — مكتبة المهارات ما توقف الحل
+                S["_skills"] = []
+        ks = S["_skills"]
+        if not ks:
+            return "", ""
+        doc = "".join("- %s: %s\n" % (k.get("sig") or k["name"], (k.get("doc") or "")[:200]) for k in ks)
+        return ("Helper functions are ALREADY defined in the program (call them, do not redefine or import them):\n%s" % doc,
+                "\n\n".join(k["code"] for k in ks) + "\n\n")
+
+    def _note_skill_use(s, S, code):
+        for k in S.get("_skills") or []:
+            if code and re.search(r"\b%s\s*\(" % re.escape(k["name"]), code):
+                S.setdefault("skills_used", [])
+                if k["name"] not in S["skills_used"]:
+                    S["skills_used"].append(k["name"])
 
     # ---------- 9) فاحص مستقل (5.9) ----------
     def checker_verdict(s, task, P, cand):
@@ -540,8 +565,13 @@ class Orchestrator:
         if S["stopped"]:
             s.step(S, 0, "توقف", S["stopped"])
         s._record(task, P, cands, V, ans, verified, S)
+        if S.get("skills_used") and s.skill_hook is not None:
+            try:
+                s.skill_hook(list(S["skills_used"]), bool(verified))
+            except Exception:                                       # noqa: BLE001
+                pass
         return {"answer": ans, "model": ", ".join("%s×%d" % kv for kv in S["models"].items()), "tools": S["tools"], "steps": S["steps"],
-                "llm_calls": S["calls"], "tokens": S["tokens"], "verified": verified}
+                "llm_calls": S["calls"], "tokens": S["tokens"], "verified": verified, "skills_used": list(S.get("skills_used") or [])}
 
     def _record(s, task, P, cands, V, ans, verified, S):
         """سجل حقيقي لآخر 20 حل (لمركز التحكم): الفرضيات (المرشحين)، أدلتهم، حكم التحقق، القرار، والتكلفة. مسائل الفحص الداخلي (probe) ما تنعرض."""
@@ -679,18 +709,21 @@ class Orchestrator:
                   "Return only the code in a ```python block.") % (
             self._lesson_txt(lessons), ("Plan: " + " -> ".join(sub) + "\n") if sub else "",
             ("A previous attempt was rejected: %s\n" % critique) if critique else "", q)
-        out = self.llm(S, "program", prompt, max_tokens=700, temperature=temperature, difficulty=difficulty)
+        sk_doc, sk_code = self._skills(S, q)
+        out = self.llm(S, "program", sk_doc + prompt, max_tokens=700, temperature=temperature, difficulty=difficulty)
         code = _code(out)
         if not code:
             return {"evidence": "ما طلع كود"}
-        r = pyexec(code, q)
+        r = pyexec(sk_code + code, q)
+        self._note_skill_use(S, code)
         S["tools"].append("python")
         if (not r["ok"] or answer_line(r["out"]) is None) and not S["stopped"]:     # تصحيح ذاتي مرة وحدة من الخطأ الحقيقي
             err = r["err"][-500:] if not r["ok"] else "it printed no line starting with 'ANSWER:'. Output was:\n" + r["out"][-300:]
             out = self.llm(S, "program", "%s\n\nThis program failed: %s\nReturn the corrected program in a ```python block." % (code, err),
                            max_tokens=700, difficulty=difficulty)
             code = _code(out) or code
-            r = pyexec(code, q)
+            r = pyexec(sk_code + code, q)
+            self._note_skill_use(S, code)
         raw = answer_line(r["out"])
         return {"answer": raw, "raw": raw, "key": _key(raw), "code": code, "tool_ok": r["ok"] and raw is not None,
                 "evidence": "تنفيذ بايثون: %s" % ("نجح" if r["ok"] else r["err"][-120:])}
@@ -710,12 +743,16 @@ class Orchestrator:
              "strip spaces) instead of retyping them.\n") if data else
             "- Write the numbers given in the task directly as Python variables, one per line with a comment saying what each is.\n",
             expect, ("Plan: " + " -> ".join(sub) + "\n") if sub else "", ("A previous attempt was rejected: %s\n" % critique) if critique else "", q)
+        sk_doc, sk_code = self._skills(S, q)
+        if sk_doc:
+            prompt = sk_doc + prompt
         out = self.llm(S, "program", prompt, max_tokens=800, temperature=temperature, difficulty=difficulty)
         code = _code(out)
         r = {"ok": False, "out": "", "err": "no code"}
         for attempt in range(3):
             if code:
-                r = pyexec(code, q)
+                r = pyexec(sk_code + code, q)
+                self._note_skill_use(S, code)
                 S["tools"].append("python")
                 if r["ok"] and answer_line(r["out"]) is not None:
                     break
@@ -725,8 +762,8 @@ class Orchestrator:
                 out = self.llm(S, "program", prompt + "\nReturn ONLY a ```python code block.", max_tokens=800, temperature=0.5, difficulty=difficulty)
             else:
                 err = r["err"][-600:] if not r["ok"] else "it printed no line starting with 'ANSWER:'. Output was:\n" + r["out"][-300:]
-                out = self.llm(S, "program", "This program failed: %s\n\nProgram:\n```python\n%s\n```\n\nTASK it must solve:\n%s\n\nReturn the "
-                                             "corrected full program in a ```python block." % (err, code, q if not data else q[:1500]),
+                out = self.llm(S, "program", "This program failed: %s\n\n%sProgram:\n```python\n%s\n```\n\nTASK it must solve:\n%s\n\nReturn the "
+                                             "corrected full program in a ```python block." % (err, sk_doc, code, q if not data else q[:1500]),
                                max_tokens=800, difficulty=difficulty)
             code = _code(out) or code
         raw = answer_line(r["out"])

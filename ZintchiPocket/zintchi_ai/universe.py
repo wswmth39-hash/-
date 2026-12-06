@@ -28,7 +28,7 @@ from .teams import Civilization
 from .twin import Twin
 
 VERSION = "5.8"
-TASKS = ("daily_cycle", "project_tick", "selfplay", "science_cycle", "genome", "twin_eval", "discover", "mem2_maint", "bench2", "eng_scan", "role_eval")
+TASKS = ("daily_cycle", "project_tick", "selfplay", "science_cycle", "genome", "twin_eval", "discover", "mem2_maint", "bench2", "eng_scan", "role_eval", "skill_factory")
 STEPS = ["فحص حالة النظام", "مراجعة نتائج العمل السابق", "اكتشاف نقاط الضعف", "تحديد فرص التحسين", "اختيار مهام ذات قيمة", "إنشاء فرق العمل",
          "البحث والتجربة", "تطوير الأدوات والمهارات", "اختبار النتائج", "حفظ المعرفة", "إعداد التقرير", "أهداف الدورة التالية"]
 
@@ -130,6 +130,9 @@ class Universe:
         core.res2 = ResourceIntel(core)
         from .reason import Orchestrator
         core.reasoner = Orchestrator(core)                  # منسّق التفكير العميق (12 مرحلة)
+        from .skillfactory import SkillFactory
+        core.skillf = SkillFactory(core)                    # مصنع المهارات العامة: يكتشف ويبني ويختبر ويقيس بنفسه
+        core.skillf.attach(core.reasoner)                   # المهارات المكتسبة متاحة للمنسّق وأداؤها الفعلي مراقَب
         core.reload_agents()
 
     # ---------------- الجدولة (يستدعيها القائد) ----------------
@@ -158,6 +161,8 @@ class Universe:
             n += bool(submit("genome", {}, 2, key="genome:%d" % (now // 21600)))
         if due("twin_eval", 12 * 3600) and s._changed("twin_eval", c.st.val("SELECT COUNT(*) FROM tasks WHERE started IS NOT NULL", (), 0)):
             n += bool(submit("twin_eval", {}, 2, key="twin_eval:%d" % (now // 43200)))
+        if not smoke and c.router.enabled and due("skill_factory", 900):    # 🧩 بدون زر: خطوة من مصنع المهارات كل 15 دقيقة
+            n += bool(submit("skill_factory", {"budget": 600}, 2, key="skill_factory:%d" % (now // 900), heavy=True))
         s.core.res2.breakers()
         if due("unload_idle", 600):
             s.core.res2.unload_idle()                         # يرجع فورًا لو ما فيه كرت شاشة أو الذاكرة تكفي
@@ -201,6 +206,14 @@ class Universe:
             out = bench2.run_subprocess()
             bench2.record(c, out)
             return out.get("total")
+        if kind == "skill_factory":
+            t0, out = time.time(), []
+            while time.time() - t0 < p.get("budget", 600):
+                r = c.skillf.step()
+                out.append(r)
+                if "idle" in r or "skipped" in r or "error" in r:
+                    break
+            return {"steps": len(out), "last": out[-1] if out else None}
         if kind == "eng_scan":
             a = c.eng.architecture()
             return {"cycles": a["cycles"], "review_high": sum(1 for v in c.eng.review().values() for f in v if f["severity"] == "high")}
