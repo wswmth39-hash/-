@@ -107,3 +107,34 @@ vote K=5
 vote_2b test 0.42 {"logic": 0.25, "math": 0.625, "data": 0.125, "bug_find": 0.5, "bug_fix": 0.75, "research": 0.5, "ambiguous": 1.0, "planning": 0.5, "contradiction": 0.125, "learn": 0.125}
 2026-12-06T23:08:48Z end vote_2b rc=0
 records 96 zero-token 0 of which timeout (infra-affected) [] unexplained []
+ALL_DONE
+2026-12-06T23:09:04Z TESTWIN start agent_quality_real (real local Ollama; benchmark finished: ALL_DONE)
+2026-12-06T23:09:08Z TESTWIN start agent_quality_real (real local Ollama; benchmark finished: ALL_DONE)
+2026-12-06T23:09:44Z TESTWIN abort agent_quality_real: two instances started concurrently by mistake (23:09); both killed, output kept in benchmark_agents/discarded_concurrent_start (not used); restarting one clean run
+2026-12-06T23:09:44Z TESTWIN start agent_quality_real (real local Ollama; benchmark finished: ALL_DONE)
+On branch ccr-1e5149ca-r7wfo2
+Your branch is up to date with 'origin/ccr-1e5149ca-r7wfo2'.
+
+Untracked files:
+  (use "git add <file>..." to include in what will be committed)
+	ZintchiPocket/benchmark_agents/discarded_concurrent_start/
+	ZintchiPocket/benchmark_agents/quality_real.json
+	ZintchiPocket/benchmark_agents/quality_real_calls.jsonl
+
+nothing added to commit but untracked files present (use "git add" to track)
+2026-12-06T23:43:45Z TESTWIN end agent_quality_real
+2026-12-06T23:44:41Z TESTWIN start agent_quality_real rerun of case_skill_creator_real only (run 1 was hit by an OOM kill of the Ollama runner: 3/3 calls timed out)
+On branch ccr-1e5149ca-r7wfo2
+Your branch is up to date with 'origin/ccr-1e5149ca-r7wfo2'.
+
+Untracked files:
+  (use "git add <file>..." to include in what will be committed)
+	ZintchiPocket/benchmark_agents/discarded_concurrent_start/
+	ZintchiPocket/benchmark_agents/quality_real.json
+	ZintchiPocket/benchmark_agents/quality_real_calls.jsonl
+	ZintchiPocket/benchmark_agents/quality_real_run1.json
+	ZintchiPocket/benchmark_agents/quality_real_run1.log
+	ZintchiPocket/benchmark_agents/quality_real_run1_calls.jsonl
+
+nothing added to commit but untracked files present (use "git add" to track)
+2026-12-06T23:50:43Z TESTWIN end
